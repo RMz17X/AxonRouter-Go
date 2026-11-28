@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.86",
+  "latestVersion": "1.10.87",
   "releaseNotes": "v1.10.86: Selecting a provider from the global search palette now opens its detail page directly instead of the provider overview."
 }
