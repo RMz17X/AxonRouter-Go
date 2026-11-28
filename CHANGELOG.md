@@ -1,5 +1,45 @@
 # Changelog
 
+## [v1.10.87] - 2026-11-28
+
+### fix(chat): honor the dashboard's Sticky Round-Robin strategy
+
+- The Profile Settings "Sticky Round-Robin" option writes `sticky-round-robin`, but the connection rotation code only recognized `sticky`. Selecting it silently fell back to DB priority order, so accounts never rotated, and session affinity was lost too.
+- Added `normalizeConnRotationStrategy` and wired it into both `applyConnectionStrategy` and `isAffinityEligibleStrategy`, so the UI value now rotates accounts with the configured sticky limit and keeps session affinity.
+- Added table-driven unit tests that run without a database or build tag.
+
+### Provider detail page cleanup
+
+- Removed the duplicate "Reset All Cooldowns" button from the connections toolbar; the header's "Reset Cooldown / Exhausted" already performs the same bulk reset.
+- Dropped two explanatory paragraphs under the model catalog that repeated the buttons' own tooltips verbatim.
+- Clarified ambiguous model actions: "Check Latest Models" is now "Find New Models" and "Sync Models" is now "Refresh Deprecated". Behavior is unchanged.
+
+### CI release-only law alignment
+
+- Section 10 enforcement text aligned with the owner's 2026-11-28 ruling: Travis PR builds are OFF (AxonGate and AxonRouter-Go), the `Travis CI - Pull Request` required check is removed from the `pr-and-checks` ruleset, and CI verification plus the version guard run in the release tag build.
+
+### Pull-request & release law (AxonGate parity)
+
+- Adopted the AxonGate PR law for this repo (AGENTS.md §10, owner's order 2026-11-28): all work lands through PRs from `pr/<slug>` branches in `.worktree/` worktrees and is merged by its author; ordinary PRs never move a version; releases are batched into `release/vX.Y.Z` PRs that bump exactly one patch and fold the pending fragments into one CHANGELOG entry.
+- Added `scripts/check-version-bump.sh`, wired into the Travis PR build: an ordinary PR that moves VERSION, version.json's latestVersion, the updater's CurrentVersion, or CHANGELOG.md now fails CI.
+- GitHub enforcement matches AxonGate exactly: `pr-and-checks` and `no-force-no-delete` rulesets on main, plus auto-delete of merged branches.
+
+### CI moved to Travis CI — one lean job, PRs and release tags only
+
+- All continuous integration for this repo now runs on Travis CI from a
+  single `.travis.yml`: one Linux job that checks the changelog fragment
+  (PRs only), builds the web SPA, runs the web tests and the svelte
+  ratchet, then `go vet` and `go test`, builds the release binary with
+  its PGO assertion, and — on release tags only — publishes
+  `ghcr.io/rmz17x/axonrouter-go` and the GitHub Release. The GitHub
+  Actions workflows are removed; there is no Actions fallback.
+- Builds fire only on pull requests and release tags. Branch pushes
+  never build (Travis repo setting), so CI stops costing per commit.
+- The `latest` image tag now moves at release tags (previously it moved
+  on main pushes); a tag publishes `<tag>`, `sha-<short>` and `latest`,
+  and the GitHub Release still carries the five binaries and
+  `SHA256SUMS.txt`.
+
 ## [v1.10.86] - 2026-11-28
 
 ### fix(dashboard): open provider details from search results
