@@ -3077,8 +3077,6 @@
             Disable dead models
           </button>
         </div>
-        <p class="text-xs text-text-muted">Test all sends a real completion per model and consumes account quota.</p>
-        <p class="text-xs text-text-muted">Remove all deletes this node's imported models and the aliases pointing at them; models that ship with the build stay.</p>
         {#if !canImportCompatible}
           <p class="text-xs text-text-muted">Add a connection to enable importing models.</p>
         {/if}
@@ -3578,7 +3576,7 @@
           title="Fetch the provider's live catalog and list models you have not added yet"
         >
           <span class="material-symbols-outlined text-sm">{isCheckingLatest ? 'progress_activity' : 'cached'}</span>
-          {isCheckingLatest ? 'Checking...' : 'Check Latest Models'}
+          {isCheckingLatest ? 'Checking...' : 'Find New Models'}
         </button>
       {/if}
 
@@ -3593,7 +3591,7 @@
           <span class="material-symbols-outlined text-sm {isSyncingModels ? 'animate-spin' : ''}">
             {isSyncingModels ? 'progress_activity' : 'sync'}
           </span>
-          {isSyncingModels ? 'Syncing...' : 'Sync Models'}
+          {isSyncingModels ? 'Syncing...' : 'Refresh Deprecated'}
         </button>
       {/if}
     </div>
