@@ -1336,13 +1336,29 @@ func (h *ChatHandler) ApplyConnectionStrategy(conns []*models.ProviderConnection
 	return h.applyConnectionStrategy(conns, strat)
 }
 
+// normalizeConnRotationStrategy maps the strategy values the dashboard can
+// write onto the canonical values the rotation code understands. The profile
+// settings select emits "sticky-round-robin" for sticky rotation, while older
+// settings and tests use "sticky"; without this alias the UI choice silently
+// fell through to DB priority order (no rotation at all).
+func normalizeConnRotationStrategy(strategy string) string {
+	switch strings.ToLower(strings.TrimSpace(strategy)) {
+	case "roundrobin":
+		return "round-robin"
+	case "sticky-round-robin", "sticky_round_robin", "sticky":
+		return "sticky"
+	default:
+		return strings.ToLower(strings.TrimSpace(strategy))
+	}
+}
+
 func (h *ChatHandler) applyConnectionStrategy(conns []*models.ProviderConnection, strat db.ProviderStrategy) []*models.ProviderConnection {
 	if len(conns) <= 1 {
 		return conns
 	}
 
-	switch strings.ToLower(strings.TrimSpace(strat.RotateStrategy)) {
-	case "round-robin", "roundrobin", "sticky":
+	switch normalizeConnRotationStrategy(strat.RotateStrategy) {
+	case "round-robin", "sticky":
 		stickyLimit := strat.StickyLimit
 		if stickyLimit <= 0 {
 			stickyLimit = 1
@@ -1358,7 +1374,7 @@ func (h *ChatHandler) applyConnectionStrategy(conns []*models.ProviderConnection
 		return rotated
 
 	default:
-		// "none", "fallback", or empty: keep DB priority order
+		// "none", "failover", or empty: keep DB priority order
 		return conns
 	}
 }

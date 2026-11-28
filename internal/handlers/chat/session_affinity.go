@@ -100,8 +100,8 @@ func hashSessionID(sessionID string) string {
 // Session affinity is designed for multi-account load balancing ("round-robin" and "sticky").
 // "random" is explicitly excluded so callers desiring per-request randomness do not get pinned.
 func isAffinityEligibleStrategy(strategy string) bool {
-	switch strings.ToLower(strings.TrimSpace(strategy)) {
-	case "round-robin", "roundrobin", "sticky":
+	switch normalizeConnRotationStrategy(strategy) {
+	case "round-robin", "sticky":
 		return true
 	default:
 		return false
