@@ -1460,16 +1460,6 @@
               <span class="material-symbols-outlined text-[15px]">restart_alt</span>
               <span>Reset Cooldown ({selectedConnIds.length})</span>
             </button>
-          {:else}
-            <button
-              type="button"
-              onclick={handleBulkResetStatus}
-              class="flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 py-1 text-xs text-text-muted hover:text-text-main hover:bg-surface-2 transition-colors cursor-pointer"
-              title="Reset status and clear all cooldowns/exhausted for this provider"
-            >
-              <span class="material-symbols-outlined text-[15px]">restart_alt</span>
-              <span>Reset All Cooldowns</span>
-            </button>
           {/if}
 
           <!-- Sensor Email Toggle Button -->
