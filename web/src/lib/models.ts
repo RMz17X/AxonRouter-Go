@@ -3949,8 +3949,24 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
   ],
   "mistral-vibe": [
     {
+      "id": "mistral-vibe-cli-latest",
+      "name": "Mistral Vibe CLI"
+    },
+    {
+      "id": "mistral-vibe-cli-fast",
+      "name": "Mistral Vibe CLI Fast"
+    },
+    {
+      "id": "mistral-vibe-cli-with-tools",
+      "name": "Mistral Vibe CLI (Tools)"
+    },
+    {
       "id": "mistral-large-4-0",
       "name": "Mistral Large 4"
+    },
+    {
+      "id": "mistral-large-4",
+      "name": "Mistral Large 4 (alias)"
     },
     {
       "id": "mistral-medium-latest",

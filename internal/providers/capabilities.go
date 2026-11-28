@@ -1004,6 +1004,7 @@ var patternCapabilities = []patternCapability{
 
 	{pattern: "*codestral*", caps: Capabilities{Tools: true}},
 	{pattern: "*devstral*", caps: Capabilities{Vision: true, Tools: true}},
+	{pattern: "mistral-vibe-cli-*", caps: Capabilities{Tools: true}},
 	{pattern: "*mistral-large*", caps: Capabilities{Vision: true, Tools: true}},
 	{pattern: "*mistral*", caps: Capabilities{Tools: true}},
 
