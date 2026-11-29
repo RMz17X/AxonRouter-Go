@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.90",
-  "releaseNotes": "v1.10.90: Add Infinall provider (inf) with rotating refresh_token persistence, dead-account auto-disable, and full OpenAI tool_calls support."
+  "latestVersion": "1.10.91",
+  "releaseNotes": "v1.10.91: Official Infinall web icon and auto-disable on REFRESH_TOKEN_REVOKED / 401/403 across fallback, combo, and hedging."
 }

@@ -666,7 +666,7 @@ func (h *ChatHandler) handleAccountFallback(
 					_ = h.Repo.DisableConnectionWithReason(connObj.ID, http.StatusBadRequest, "antigravity: no project ID — onboard the account in Antigravity (antigravity.google) then re-login")
 				}
 				h.getSessionAffinity().EvictConnection(connObj.ID)
-			} else if strings.Contains(errLower, "invalid_grant") || strings.Contains(errLower, "token revoked") || strings.Contains(errLower, "refresh_token_reused") {
+			} else if strings.Contains(errLower, "invalid_grant") || strings.Contains(errLower, "token revoked") || strings.Contains(errLower, "refresh_token_reused") || strings.Contains(errLower, "refresh_token_revoked") || strings.Contains(errLower, "refresh token has been revoked") {
 				if h.Repo != nil {
 					_ = h.Repo.DisableConnectionWithReason(connObj.ID, http.StatusUnauthorized, "OAuth token revoked or expired: "+errorText)
 				}
@@ -685,7 +685,7 @@ func (h *ChatHandler) handleAccountFallback(
 					_ = h.Repo.DisableConnectionWithReason(connObj.ID, ue.StatusCode, reason)
 				}
 				h.getSessionAffinity().EvictConnection(connObj.ID)
-			} else if provider == "infinall" && (ue.StatusCode == http.StatusUnauthorized || ue.StatusCode == http.StatusForbidden) {
+			} else if (provider == "infinall" || provider == "inf") && (ue.StatusCode == http.StatusUnauthorized || ue.StatusCode == http.StatusForbidden) {
 				if h.Repo != nil {
 					_ = h.Repo.DisableConnectionWithReason(connObj.ID, ue.StatusCode, "Infinall refresh_token expired or revoked: "+errorText)
 				}

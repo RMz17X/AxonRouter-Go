@@ -746,6 +746,15 @@ func ClassifyErrorForProvider(statusCode int, errorText string, backoffLevel int
 	if cls, ok := classifyDeepAIAuth(statusCode, lowerError, provider); ok {
 		return cls
 	}
+	if (provider == "infinall" || provider == "inf") && (statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden) ||
+		strings.Contains(lowerError, "refresh_token_revoked") || strings.Contains(lowerError, "refresh token has been revoked") {
+		return ErrorClassification{
+			ShouldFallback:  true,
+			DeactivateKey:   true,
+			CooldownMs:      0,
+			NewBackoffLevel: backoffLevel,
+		}
+	}
 
 	// Model capability mismatch (e.g. text model receiving vision/image input)
 	if statusCode == http.StatusBadRequest && strings.Contains(lowerError, "image_url") && (strings.Contains(lowerError, "unsupported") || strings.Contains(lowerError, "not supported")) {

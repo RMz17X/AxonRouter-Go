@@ -1,5 +1,12 @@
 # Changelog
 
+## [v1.10.91] - 2026-11-29
+
+### fix(infinall): auto-disable dead accounts on `REFRESH_TOKEN_REVOKED` / 401/403 across all routing paths and use official web icon
+
+- Updated `ClassifyErrorWithPolicy` (`internal/providers/errorclassify.go`), `combo.go`, and `fallback.go` so `infinall`/`inf` `401`/`403` and `REFRESH_TOKEN_REVOKED` (`"Refresh token has been revoked"`) errors always set `DeactivateKey: true` and immediately disable the connection via `DisableConnectionWithReason` across direct fallback, combo, and hedging paths.
+- Replaced the placeholder `web/public/providers/infinall.svg` with the official `logo-icon.svg` from `https://app.infinall.ai/assets/brand/logo-icon.svg`.
+
 ## [v1.10.90] - 2026-11-29
 
 ### fix(minimax): parse leaked MiniMax XML/delimiter tool calls into structured tool_calls

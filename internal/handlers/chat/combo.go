@@ -2058,7 +2058,7 @@ func (h *ChatHandler) comboLockRetryable(ctx context.Context, excludeIDs *[]stri
 		*excludeIDs = append(*excludeIDs, connID)
 		return
 	}
-	if strings.Contains(errLower, "invalid_grant") || strings.Contains(errLower, "token revoked") || strings.Contains(errLower, "refresh_token_reused") {
+	if strings.Contains(errLower, "invalid_grant") || strings.Contains(errLower, "token revoked") || strings.Contains(errLower, "refresh_token_reused") || strings.Contains(errLower, "refresh_token_revoked") || strings.Contains(errLower, "refresh token has been revoked") {
 		if h.Repo != nil {
 			_ = h.Repo.DisableConnectionWithReason(connID, http.StatusUnauthorized, "OAuth token revoked or expired: "+errText)
 		}
@@ -2081,6 +2081,15 @@ func (h *ChatHandler) comboLockRetryable(ctx context.Context, excludeIDs *[]stri
 				reason = "Dahl account expired or invalid key: " + errText
 			}
 			_ = h.Repo.DisableConnectionWithReason(connID, ue.StatusCode, reason)
+		}
+		h.getSessionAffinity().EvictConnection(connID)
+		*excludeIDs = append(*excludeIDs, connID)
+		return
+	}
+
+	if (provider == "infinall" || provider == "inf") && (ue.StatusCode == http.StatusUnauthorized || ue.StatusCode == http.StatusForbidden) {
+		if h.Repo != nil {
+			_ = h.Repo.DisableConnectionWithReason(connID, ue.StatusCode, "Infinall refresh_token expired or revoked: "+errText)
 		}
 		h.getSessionAffinity().EvictConnection(connID)
 		*excludeIDs = append(*excludeIDs, connID)
