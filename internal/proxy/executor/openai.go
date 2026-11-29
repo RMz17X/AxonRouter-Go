@@ -227,7 +227,36 @@ func execSSEStream(w http.ResponseWriter, upstream io.Reader, req *Request) erro
 		W: w, Upstream: upstream, Translate: req.TranslateResp, StartTime: startTime,
 		TTFT: req.TTFT, Buf: req.ResponseBuf, Ctx: req.Ctx, ToolNameMap: req.ToolNameMap,
 		LiftReasoningAliases: req.LiftReasoningAliases,
+		FilterMiniMaxTools:   shouldFilterMiniMaxTools(req),
 	})
+}
+
+func shouldFilterMiniMaxTools(req *Request) bool {
+	if req == nil {
+		return false
+	}
+	isMM := strings.Contains(strings.ToLower(req.ModelName), "minimax") ||
+		strings.Contains(strings.ToLower(req.Provider), "minimax")
+	if !isMM {
+		return false
+	}
+	return bytes.Contains(req.Body, []byte(`"tools"`))
+}
+
+func filterMiniMaxSSEFrame(f *translator.MiniMaxToolStreamFilter, frame []byte) []byte {
+	trimmed := bytes.TrimSpace(frame)
+	if !bytes.HasPrefix(trimmed, []byte("data:")) {
+		return frame
+	}
+	payload := bytes.TrimSpace(bytes.TrimPrefix(trimmed, []byte("data:")))
+	if len(payload) == 0 || bytes.Equal(payload, []byte("[DONE]")) {
+		return frame
+	}
+	patched, changed := f.FilterSSEPayload(payload)
+	if !changed {
+		return frame
+	}
+	return append(append([]byte("data: "), patched...), '\n', '\n')
 }
 
 // isEventStreamResponse reports whether an upstream response is an event
@@ -252,6 +281,9 @@ type sseStreamOpts struct {
 	// LiftReasoningAliases patches passthrough deltas to expose alias-shaped
 	// thinking as reasoning_content (opencode quirk).
 	LiftReasoningAliases bool
+	// FilterMiniMaxTools intercepts raw MiniMax tool-call markup in delta.content
+	// and converts it to structured delta.tool_calls.
+	FilterMiniMaxTools bool
 }
 
 // sseStream pipes SSE chunks to client with optional format translation.
@@ -367,6 +399,15 @@ func sseStream(o sseStreamOpts) error {
 			}
 			return p
 		})
+		if o.FilterMiniMaxTools {
+			mmFilter := translator.NewMiniMaxToolStreamFilter()
+			patchers = append(patchers, func(p []byte) []byte {
+				if patched, changed := mmFilter.FilterSSEPayload(p); changed {
+					return patched
+				}
+				return p
+			})
+		}
 		// Upstreams whose terminal usage chunk reports a prompt total
 		// that cannot describe the forwarded request (MiniMax streaming
 		// counts only the newest segment) leave client context meters at
@@ -409,8 +450,15 @@ func sseStream(o sseStreamOpts) error {
 	if est := translator.PromptEstimateFromContext(ctx); est > 0 {
 		translator.SeedStreamPromptEstimate(sessionKey, est)
 	}
+	var mmTranslateFilter *translator.MiniMaxToolStreamFilter
+	if o.FilterMiniMaxTools {
+		mmTranslateFilter = translator.NewMiniMaxToolStreamFilter()
+	}
 	finished := false
 	err := proxy.ScanStream(upstream, func(chunk []byte) {
+		if mmTranslateFilter != nil {
+			chunk = filterMiniMaxSSEFrame(mmTranslateFilter, chunk)
+		}
 		translated, err := translator.TranslateOpenAIToClaudeStreamSession(sessionKey, chunk)
 		if err != nil {
 			log.Error("executor", "translate error", "error", err)
@@ -487,6 +535,9 @@ func jsonResponse(ctx context.Context, w http.ResponseWriter, upstream io.Reader
 	}
 
 	body = translator.UnwrapClineEnvelope(body)
+	if filtered, changed := translator.FilterMiniMaxOpenAIJSON(body); changed {
+		body = filtered
+	}
 
 	// An SSE-only upstream ignores `stream:false` and answers with an event
 	// stream anyway. Writing that under an `application/json` header hands the
