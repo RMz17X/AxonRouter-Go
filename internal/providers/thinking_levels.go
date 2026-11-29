@@ -71,6 +71,8 @@ type thinkingPattern struct {
 // patternThinking is ordered; the first match wins
 // (thinkingLevels.js:38).
 var patternThinking = []thinkingPattern{
+	// Gemini 4 Hydrogen (agy v1.5.20+) adds a dedicated xhigh tier above high.
+	{Pattern: "*gemini*hydrogen*", Levels: []string{"low", "medium", "high", "xhigh"}},
 	// Gemini 4 (Argon) rejects "minimal" with 400 — LOW is the floor, and
 	// thinking cannot be disabled. Upstream carries the same override
 	// (thinkingLevels.js:44).
