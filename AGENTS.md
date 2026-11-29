@@ -544,10 +544,11 @@ When tasked with syncing a feature, bugfix, or provider from upstream:
      onward into `main` through a single `dev` → `main` PR. It is not a merge
      target for feature branches.
    - **Branch from clean `origin/main`**, never from `dev`, a release tag, or
-     another feature branch:
+     another feature branch, and **always place worktrees inside the repo's
+     `worktrees/` folder** (never in `../`, `/workspaces/`, or `/home/`):
      ```bash
      rtk git fetch origin
-     rtk git worktree add ../axonrouter-go-<slug> -b fix/<slug> origin/main
+     rtk git worktree add worktrees/<slug> -b pr/<slug> origin/main
      ```
    - Set the base explicitly, and pass the repo when creating the PR so a
      mismatched default cannot silently redirect it:
@@ -708,7 +709,9 @@ Where this section and an older habit disagree, this section wins.
 
 1. **Everything lands through a PR.** Work happens on a branch named
    `pr/<slug>`, cut from the newest `origin/main`, in a dedicated worktree
-   inside this repo's `.worktree/` directory. NO agent merges any PR — not its own, not a
+   **strictly inside this repo's `worktrees/` directory** (`worktrees/<slug>`;
+   creating worktrees outside `worktrees/` such as `../`, `/workspaces/`, or
+   `~/` is forbidden). NO agent merges any PR — not its own, not a
    handed-over one (owner ruling 2026-11-28, replacing the previous
    author-merges rule). The merge decision is the owner's, made manually:
    the agent opens the PR (merge commit is the merge method), presents

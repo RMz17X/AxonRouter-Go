@@ -46,6 +46,8 @@ stitch-screenshots/
 # them as embedded gitlinks. A worktree caught in a commit has to be undone
 # with `git rm --cached` before it reaches the remote.
 .worktrees/
+.worktree/
+worktrees/
 .smoke-data/
 .superpowers/
 
