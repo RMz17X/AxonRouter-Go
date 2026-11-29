@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.88",
+  "latestVersion": "1.10.89",
   "releaseNotes": "v1.10.88: Add verified Mistral Vibe CLI models to the mistral-vibe catalog with tools capability."
 }
