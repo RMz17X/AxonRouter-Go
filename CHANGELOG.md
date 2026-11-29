@@ -1,5 +1,14 @@
 # Changelog
 
+## [v1.10.90] - 2026-11-29
+
+### feat(infinall): add Infinall Chat provider (`inf`) with rotating token persistence and tool calls
+
+- Added native `infinall` (`inf`) provider executor (`internal/proxy/executor/infinall.go`, `infinall_api.go`, `infinall_stream.go`) supporting `POST /api/v1/auth/refresh`, multipart `POST /api/v1/chat/api/chat`, and SSE `GET /api/v1/chat/api/runs/<id>/events` with streaming and non-streaming responses.
+- Registered the 7 Infinall models (`claude-opus-5-5`, `claude-sonnet-5-5`, `claude-fable-5-2`, `gpt-6.2-astra`, `gpt-6.2-sol`, `FW-GLM-5.3`, `Kimi-K3.1-Pro`) in the backend catalog and dashboard UI (`web/src/lib/models.ts`, `web/public/providers/infinall.svg`).
+- Added per-connection `singleflight` token refresh, bounded in-process token/alias caches, automatic DB persistence of rotated `refresh_token` cookies via `ConnectionUpdater`, dashboard validation (`validateInfinall`), and automatic connection deactivation on `401`/`403` auth failure.
+- Added prompt-emulated OpenAI `tools`, `tool_choice`, `assistant.tool_calls`, and `role: "tool"` support while keeping non-tool requests on the zero-buffer streaming path.
+
 ## [v1.10.89] - 2026-11-29
 
 ### feat(antigravity): update agy CLI identity to v1.5.20 and add Gemini 4 Hydrogen models

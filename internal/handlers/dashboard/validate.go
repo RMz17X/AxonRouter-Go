@@ -463,6 +463,8 @@ func validateProviderKey(ctx context.Context, provider string, cfg providers.Pro
 		return validateClaudeWeb(ctx, apiKey, psd)
 	case "kimi-web":
 		return validateKimiWeb(ctx, apiKey, psd)
+	case "infinall":
+		return validateInfinall(ctx, apiKey, psd)
 	case "uc-web":
 		valid, message := media.ValidateUcWebCookie(ctx, apiKey)
 		return validateOutcome{valid: valid, supported: true, message: message}
@@ -1007,6 +1009,88 @@ func validateKimiWeb(ctx context.Context, apiKey string, psd map[string]any) val
 		return validateOutcome{supported: true, message: "refresh_token rejected — it may be expired or revoked. Re-copy it from kimi.moonshot.cn Local Storage (refresh_token), or re-sync from Chroma"}
 	}
 	return validateOutcome{supported: true, message: fmt.Sprintf("kimi.moonshot.cn answered HTTP %d — token not confirmed", status)}
+}
+
+// --- infinall: refresh_token cookie probe ---
+
+var infinallProbeURL = "https://app.infinall.ai/api/v1/auth/refresh"
+
+func validateInfinall(ctx context.Context, apiKey string, psd map[string]any) validateOutcome {
+	refreshToken := executor.InfinallRefreshTokenFromPaste(apiKey)
+	if refreshToken == "" {
+		if v, _ := psd["refreshToken"].(string); strings.TrimSpace(v) != "" {
+			refreshToken = strings.TrimSpace(v)
+		}
+	}
+	if refreshToken == "" {
+		return validateOutcome{supported: true, message: "No refresh_token found — paste the refresh_token cookie from app.infinall.ai or credential.json"}
+	}
+	ua := "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+	if v, _ := psd["userAgent"].(string); strings.TrimSpace(v) != "" {
+		ua = strings.TrimSpace(v)
+	}
+
+	probeCtx, cancel := context.WithTimeout(ctx, validateProbeTimeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodPost, infinallProbeURL, nil)
+	if err != nil {
+		return validateOutcome{supported: true, message: err.Error()}
+	}
+	req.Header.Set("User-Agent", ua)
+	req.Header.Set("Cookie", "refresh_token="+refreshToken)
+
+	client := http.DefaultClient
+	if c, ok := ctx.Value(probeClientKey{}).(*http.Client); ok && c != nil {
+		client = c
+	}
+	resp, err := client.Do(req)
+	if isProxyFailure(err, resp) {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		if directReq, dErr := http.NewRequestWithContext(probeCtx, http.MethodPost, infinallProbeURL, nil); dErr == nil {
+			directReq.Header.Set("User-Agent", ua)
+			directReq.Header.Set("Cookie", "refresh_token="+refreshToken)
+			if directResp, dErr2 := directProbeClient.Do(directReq); dErr2 == nil {
+				resp = directResp
+				err = nil
+			}
+		}
+	}
+	if err != nil {
+		return validateOutcome{supported: true, message: err.Error()}
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	switch resp.StatusCode {
+	case http.StatusOK:
+		var parsed struct {
+			Data struct {
+				AccessToken string `json:"accessToken"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(body, &parsed); err != nil || parsed.Data.AccessToken == "" {
+			return validateOutcome{supported: true, message: "app.infinall.ai returned HTTP 200 without accessToken"}
+		}
+		var newRT string
+		for _, c := range resp.Cookies() {
+			if c.Name == "refresh_token" && strings.TrimSpace(c.Value) != "" {
+				newRT = strings.TrimSpace(c.Value)
+				break
+			}
+		}
+		exp := executor.InfinallJWTExp(parsed.Data.AccessToken)
+		if exp <= 0 {
+			exp = time.Now().Unix() + 900
+		}
+		executor.RecordInfinallRefresh(refreshToken, newRT, parsed.Data.AccessToken, exp)
+		return validateOutcome{valid: true, supported: true}
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return validateOutcome{supported: true, message: "refresh_token rejected — it may be expired or rotated. Re-copy it from app.infinall.ai Cookies (refresh_token)"}
+	}
+	return validateOutcome{supported: true, message: fmt.Sprintf("app.infinall.ai answered HTTP %d — token not confirmed", resp.StatusCode)}
 }
 
 // --- perplexity-web: session cookie probe (upstream `case "perplexity-web"`) ---

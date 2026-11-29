@@ -82,6 +82,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "huggingface": "hf",
   "hyperbolic": "hyp",
   "iflow": "if",
+  "infinall": "inf",
   "inworld": "inworld",
   "jina-ai": "jina-ai",
   "kilo-gateway": "kgw",
@@ -2525,6 +2526,36 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "kimi-k1",
       "name": "Kimi K1"
+    }
+  ],
+  "infinall": [
+    {
+      "id": "claude-opus-5-5",
+      "name": "Claude Opus 5.5"
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "name": "Claude Sonnet 5.5"
+    },
+    {
+      "id": "claude-fable-5-2",
+      "name": "Claude Fable 5.2"
+    },
+    {
+      "id": "gpt-6.2-astra",
+      "name": "GPT-6.2 Astra"
+    },
+    {
+      "id": "gpt-6.2-sol",
+      "name": "GPT-6.2 Sol"
+    },
+    {
+      "id": "FW-GLM-5.3",
+      "name": "GLM 5.3"
+    },
+    {
+      "id": "Kimi-K3.1-Pro",
+      "name": "Kimi K3.1 Pro"
     }
   ],
   "gh": [

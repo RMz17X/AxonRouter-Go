@@ -915,6 +915,13 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	// Infinall Chat (app.infinall.ai) reached with a rotating refresh_token
+	// cookie exchanged for short-lived Bearer access tokens.
+	"infinall": {
+		BaseURL:    "https://app.infinall.ai/api/v1",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
 	"clinepass": {
 		BaseURL:    "https://api.cline.bot/api/v1/chat/completions",
 		AuthHeader: "Authorization",

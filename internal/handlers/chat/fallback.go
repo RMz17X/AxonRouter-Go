@@ -685,6 +685,12 @@ func (h *ChatHandler) handleAccountFallback(
 					_ = h.Repo.DisableConnectionWithReason(connObj.ID, ue.StatusCode, reason)
 				}
 				h.getSessionAffinity().EvictConnection(connObj.ID)
+			} else if provider == "infinall" && (ue.StatusCode == http.StatusUnauthorized || ue.StatusCode == http.StatusForbidden) {
+				if h.Repo != nil {
+					_ = h.Repo.DisableConnectionWithReason(connObj.ID, ue.StatusCode, "Infinall refresh_token expired or revoked: "+errorText)
+				}
+				deadRotations++
+				h.getSessionAffinity().EvictConnection(connObj.ID)
 			}
 
 			excludeIDs = append(excludeIDs, connObj.ID)
@@ -1627,6 +1633,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		// when no repo (tests), so executors fall back to memory only.
 		if h.Repo != nil {
 			execReq.Leases = h.Repo
+			execReq.ConnUpdater = h.Repo
 		}
 		fwdErr = exec(w, execReq)
 		execReq.Release()

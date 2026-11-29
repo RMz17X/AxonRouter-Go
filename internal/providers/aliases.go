@@ -70,6 +70,7 @@ var ProviderAliasMap = map[string]string{
 	"hf":         "huggingface",
 	"hyp":        "hyperbolic",
 	"if":         "iflow",
+	"inf":        "infinall",
 	"jina":       "jina-ai",
 	"kc":         "kilocode",
 	"kcf":        "kilocode-free",

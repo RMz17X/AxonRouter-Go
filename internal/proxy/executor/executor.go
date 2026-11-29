@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"axonrouter/proxy/internal/db"
+	"axonrouter/proxy/internal/models"
 	"axonrouter/proxy/internal/providers"
 )
 
@@ -18,6 +19,13 @@ type LeaseStore interface {
 	ReadLease(scope, key string) (*db.Lease, error)
 	AcquireLease(scope, key, value string, ttl time.Duration) (bool, error)
 	ReleaseLease(scope, key, value string) error
+}
+
+// ConnectionUpdater persists rotated credentials back to the connection row.
+// Implemented by *db.Repo; nil in unit tests without a database.
+type ConnectionUpdater interface {
+	GetProviderConnectionByID(id string) (*models.ProviderConnection, error)
+	UpdateConnectionData(id, data string) error
 }
 
 // Request holds all inputs for an executor.
@@ -35,6 +43,7 @@ type Request struct {
 	SessionID      string            // client session / conversation id
 	ConnData       map[string]any    // connection providerSpecificData (e.g. fingerprintId for client cloaking)
 	Leases         LeaseStore        // cross-process lease backend (nil = memory only)
+	ConnUpdater    ConnectionUpdater // optional DB persistence for rotating tokens (nil = memory only)
 	ModelName      string            // extracted model name
 	Endpoint       string            // custom URL override (azure)
 	ToolNameMap    map[string]string // claude OAuth tool-cloak map (suffixed -> original)

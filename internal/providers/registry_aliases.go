@@ -56,6 +56,7 @@ var RegistryAliases = map[string]string{
 	"huggingface":   "hf",
 	"hyperbolic":    "hyp",
 	"iflow":         "if",
+	"infinall":      "inf",
 	"jina-ai":       "jina",
 	"kilo-gateway":  "kgw",
 	"kilocode":      "kc",

@@ -106,6 +106,8 @@ var ProviderModels = map[string][]string{
 	// one of them must reach the web provider, never the API one.
 	"kimi-web": {"kimi-latest", "kimi-k3", "kimi-web", "kimi-k2", "kimi-k1.5-thinking", "kimi-k1.5", "kimi-k1"},
 	"kweb":     {"kimi-latest", "kimi-k3", "kimi-web", "kimi-k2", "kimi-k1.5-thinking", "kimi-k1.5", "kimi-k1"},
+	"infinall": {"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "gpt-6.2-astra", "gpt-6.2-sol", "FW-GLM-5.3", "Kimi-K3.1-Pro"},
+	"inf":      {"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "gpt-6.2-astra", "gpt-6.2-sol", "FW-GLM-5.3", "Kimi-K3.1-Pro"},
 	"hcnsec": {
 		"auto",
 		"DeepSeek-V4-Flash",

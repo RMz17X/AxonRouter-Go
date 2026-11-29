@@ -94,6 +94,7 @@ func RegisterAll() {
 	// whose events are named by a "type" field — the passthrough can
 	// express none of that.
 	Register("kimi-web", func() Executor { return ForwardKimiWeb })
+	Register("infinall", func() Executor { return ForwardInfinall })
 	// One executor serves both Bedrock entries: the registry entry's Format picks the
 	// wire shape (Anthropic Messages vs OpenAI Chat Completions), the way one Vertex
 	// executor serves vertex and vertex-partner.

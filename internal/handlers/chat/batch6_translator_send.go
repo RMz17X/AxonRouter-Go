@@ -153,6 +153,7 @@ func (h *ChatHandler) HandleTranslatorSend(w http.ResponseWriter, r *http.Reques
 		}
 		if h.Repo != nil {
 			execReq.Leases = h.Repo
+			execReq.ConnUpdater = h.Repo
 		}
 		capture := newTranslatorSendCapture(w)
 		execErr := exec(capture, execReq)

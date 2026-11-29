@@ -2005,6 +2005,18 @@ var ProviderRegistry = map[string]ProviderMeta{
 		ServiceKinds: []string{"llm", "webSearch", "web"},
 		Website:      "https://kimi.moonshot.cn",
 	},
+	"infinall": {
+		ID:           "infinall",
+		Name:         "Infinall",
+		Alias:        "inf",
+		Category:     CategoryWebCookie,
+		AuthType:     "token",
+		Color:        "#6366F1",
+		Icon:         "psychology",
+		AuthHint:     "Paste your refresh_token cookie value from app.infinall.ai (DevTools → Application → Cookies → refresh_token), or paste credential.json.",
+		ServiceKinds: []string{"llm"},
+		Website:      "https://app.infinall.ai",
+	},
 	"selfhosted-tts": {
 		ID:           "selfhosted-tts",
 		Name:         "Self-Hosted TTS",
