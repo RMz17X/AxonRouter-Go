@@ -1,5 +1,22 @@
 # Changelog
 
+## [v1.10.89] - 2026-11-29
+
+### feat(antigravity): update agy CLI identity to v1.5.20 and add Gemini 4 Hydrogen models
+
+- Bumped `AntigravityCLIVersion` to `1.5.20` (changelist `1012564305` unchanged).
+- Added `gemini-4-hydrogen`, `gemini-4-hydrogen-low`, `gemini-4-hydrogen-medium`, `gemini-4-hydrogen-high`, and `gemini-4-hydrogen-xhigh` to the Antigravity model catalog, translator synonyms/upstream IDs, thinking levels, pricing, dashboard quota allowlist, and UI model list.
+- Preserved `xhigh` effort resolution for Antigravity models that publish an `-xhigh` backend ID while continuing to fold `xhigh` onto `high` for models without it.
+
+### CI: Travis builds are tag-only
+
+- Added a top-level `if: tag IS present` build condition to `.travis.yml` (owner order 2026-11-29, direct commit): Travis now generates builds only for release tags. Non-tag requests are rejected before any job is generated — they appear under the Requests tab as "Skipped as per condition" — so branch pushes no longer consume the shared Travis slot or credits. Tag builds run the full verification suite and the publish leg exactly as before, and `build_pushes` stays enabled in the repo settings because tag builds ride on it.
+
+### CI: GitHub Actions on InstaBox runners (Travis port)
+
+- Added `.github/workflows/ci.yml` (manual dispatch) and `.github/workflows/release.yml` (`v*` tags + dispatch), porting the `.travis.yml` pipeline — changelog-fragment check + version guard, web build + tests + svelte ratchet, `go vet` / `go test`, release-binary PGO assertion, env-gated dashboard E2E — to ephemeral InstaBox runners (`instabox-medium`, no GitHub Actions minutes).
+- Release tags now publish from `release.yml`: `make cross`, multi-arch `Dockerfile.release` push to GHCR (`<tag>` / `latest` / `sha-<short>`), and a GitHub Release carrying the five binaries + `SHA256SUMS.txt`, all authenticated with the built-in `GITHUB_TOKEN` instead of the Travis-era PAT secrets. `.travis.yml` remains in-tree, inert, as the fallback.
+
 ## [v1.10.88] - 2026-11-28
 
 ### feat(mistral-vibe): add verified Vibe CLI models to the catalog
