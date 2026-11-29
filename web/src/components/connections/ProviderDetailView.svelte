@@ -74,6 +74,8 @@
   import type { ProviderNodeLimitsPatch, ErrorPolicy } from '../../api/client'
   import Badge from '../../lib/ui/Badge.svelte'
   import Toggle from '../../lib/ui/Toggle.svelte'
+  import Menu from '../../lib/ui/Menu.svelte'
+  import MenuItem from '../../lib/ui/MenuItem.svelte'
   import { PauseCircle } from 'lucide-svelte'
   import EditCompatibleNodeModal from './EditCompatibleNodeModal.svelte'
   import FreebuffSessionBanner from './FreebuffSessionBanner.svelte'
@@ -143,6 +145,39 @@
   let isNoAuth = $derived(selectedCatalogItem?.noAuth === true)
   let hasRiskNotice = $derived(providerId === 'antigravity' || Boolean(selectedCatalogItem?.notice?.text?.includes('RISK_NOTICE')))
 
+  // Redesign: in-page section navigation. The detail page stacks a header,
+  // notices, node details, connections and a potentially very long model list;
+  // a sticky table of contents keeps the operator oriented without hiding any
+  // of it behind tabs (which would break deep links to a model row).
+  type DetailSection = 'details' | 'connections' | 'models'
+  let activeSection = $state<DetailSection>('details')
+
+  function scrollToSection(id: DetailSection): void {
+    activeSection = id
+    document.getElementById(`provider-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  $effect(() => {
+    // Re-observe when the set of rendered sections changes.
+    void selectedNode
+    void isNoAuth
+    void providerId
+    const nodes = (['details', 'connections', 'models'] as const)
+      .map((id) => document.getElementById(`provider-${id}`))
+      .filter((node): node is HTMLElement => !!node)
+    if (nodes.length === 0) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const top = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0]
+        if (top) activeSection = top.target.id.replace('provider-', '') as DetailSection
+      },
+      { rootMargin: '-12% 0px -72% 0px', threshold: [0, 0.1, 0.5] },
+    )
+    nodes.forEach((node) => observer.observe(node))
+    return () => observer.disconnect()
+  })
 
   onMount(() => {
     return () => {
@@ -342,6 +377,26 @@
             !disabledModelIds.includes(m.id))
       )
   )
+  // Redesign: render the model list in bounded pages. A provider catalog can
+  // hold hundreds of ids; mounting one DOM node per row on a 1 vCPU box was a
+  // first-paint regression. The toolbar keeps filtering the *full* list, so a
+  // "show more" only reveals rows the operator already filtered for.
+  const MODEL_PAGE_SIZE = 36
+  let modelsVisibleLimit = $state(MODEL_PAGE_SIZE)
+  let pagedGridModels = $derived(gridModels.slice(0, modelsVisibleLimit))
+  let pagedCompatibleRows = $derived(filteredRows.slice(0, modelsVisibleLimit))
+
+  $effect(() => {
+    // A changed filter starts a fresh page; inheriting the old count would
+    // show rows the operator did not ask for.
+    void modelListFilter.query
+    void modelListFilter.sort
+    void modelListFilter.caps
+    void modelListFilter.status
+    void providerId
+    modelsVisibleLimit = MODEL_PAGE_SIZE
+  })
+
   let currentSelection = $derived(selectionState(selectedModelIds, filteredRows))
   // Which capabilities the current rows actually carry, so the chips can
   // hide the ones that would empty the list. Computed from toolbarRows —
@@ -357,6 +412,16 @@
   let selectedRowsHaveCustom = $derived(
     toolbarRows.some((r) => selectedModelIds.has(r.id) && r.source !== 'registry')
   )
+
+  // Hero stat strip: one pass over the toolbar rows, shared by both the
+  // registered and the compatible-node branch.
+  let modelStats = $derived.by(() => {
+    const rows = toolbarRows
+    const usable = rows.filter(
+      (r) => !r.disabled && !r.deprecated && r.testStatus !== 'error' && r.testStatus !== 'blocked'
+    ).length
+    return { total: rows.length, usable, flagged: rows.length - usable }
+  })
   // Suggested free models from the provider's public catalog (upstream parity).
   let suggestedModels = $state<SuggestedModel[]>([])
   let suggestedNotAdded = $derived(
@@ -2764,902 +2829,804 @@
   })
 </script>
 
-<div class="flex min-w-0 flex-col gap-6 px-1 sm:gap-8 sm:px-0">
-  <!-- 0. Header: Back button + Provider Icon & Name -->
-  <div class="min-w-0">
+<!-- Shared capability chips, rendered identically in the registered grid and
+     the compatible-node list so a glyph never means two different things. -->
+{#snippet capIcons(caps: { vision?: boolean; reasoning?: boolean; search?: boolean; jailbreak?: boolean } | undefined, includeSearch: boolean)}
+  {#if caps?.vision}
+    <div class="relative inline-flex group/tt">
+      <span class="material-symbols-outlined leading-none cursor-help text-text-muted/70" style="font-size: 13px;">visibility</span>
+      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
+        Vision — Supports image input
+      </div>
+    </div>
+  {/if}
+  {#if caps?.reasoning}
+    <div class="relative inline-flex group/tt">
+      <span class="material-symbols-outlined leading-none cursor-help text-text-muted/70" style="font-size: 13px;">neurology</span>
+      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
+        Reasoning — Supports reasoning / thinking
+      </div>
+    </div>
+  {/if}
+  {#if includeSearch && caps?.search}
+    <div class="relative inline-flex group/tt">
+      <span class="material-symbols-outlined leading-none cursor-help text-text-muted/70" style="font-size: 13px;">travel_explore</span>
+      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
+        Search — Can browse the web
+      </div>
+    </div>
+  {/if}
+  {#if caps?.jailbreak}
+    <div class="relative inline-flex group/tt">
+      <span class="material-symbols-outlined leading-none cursor-help text-red-500/80" style="font-size: 13px;">local_fire_department</span>
+      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
+        Jailbreak — Uncensored / unrestricted
+      </div>
+    </div>
+  {/if}
+{/snippet}
+
+<div class="flex min-w-0 flex-col gap-5 px-1 pb-8 sm:gap-6 sm:px-0">
+  <!-- ============================ HERO ============================ -->
+  <header class="min-w-0">
     <button
       type="button"
       onclick={onBack}
-      class="inline-flex items-center gap-1 text-sm text-text-muted hover:text-primary transition-colors mb-4 cursor-pointer"
+      class="mb-3 inline-flex items-center gap-1 text-sm text-text-muted transition-colors hover:text-primary cursor-pointer"
     >
       <span class="material-symbols-outlined text-lg">arrow_back</span>
       Back to Providers
     </button>
 
-    <div class="flex min-w-0 items-center justify-between gap-3 sm:gap-4">
-      <div class="flex min-w-0 items-center gap-3 sm:gap-4">
-        <div
-          class="flex size-12 shrink-0 items-center justify-center rounded-lg"
-          style="background-color: {providerColor}15;"
-        >
-          <ProviderIcon
-            id={providerId}
-            apiType={selectedNode?.apiType}
-            size="lg"
-            class="border-transparent bg-transparent"
-          />
+    <div class="overflow-hidden rounded-brand-lg border border-border-subtle bg-surface shadow-[var(--shadow-soft)]">
+      <div class="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+        <div class="flex min-w-0 items-center gap-3 sm:gap-4">
+          <div
+            class="flex size-14 shrink-0 items-center justify-center rounded-brand-lg"
+            style="background-color: {providerColor}15;"
+          >
+            <ProviderIcon
+              id={providerId}
+              apiType={selectedNode?.apiType}
+              size="lg"
+              class="border-transparent bg-transparent"
+            />
+          </div>
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h1 class="truncate text-2xl font-semibold tracking-tight sm:text-3xl">
+                {providerName}
+              </h1>
+              {#if providerWebsite}
+                <a
+                  href={providerWebsite}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                >
+                  <span class="material-symbols-outlined text-sm">open_in_new</span>
+                  {providerWebsiteLabel}
+                </a>
+              {/if}
+            </div>
+            <div class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5">
+              <span class="inline-flex items-center gap-1.5 rounded-sm bg-surface-2 px-2 py-0.5 text-xs text-text-muted">
+                <span class="material-symbols-outlined text-[14px]">hub</span>
+                {totalConnectionsCount} connection{totalConnectionsCount === 1 ? '' : 's'}
+              </span>
+              {#if totalConnectionsCount > 0}
+                <ProviderAccountStatusStrip connections={paginatedConnections} stats={cachedStats} healthById={connectionHealthById} showCount={false} />
+              {/if}
+              {#if isProviderAllDisabled}
+                <Badge variant="default" size="sm">
+                  <span class="flex items-center gap-1">
+                    <PauseCircle class="w-3 h-3" />
+                    Disabled
+                  </span>
+                </Badge>
+              {/if}
+            </div>
+          </div>
         </div>
 
-        <div class="min-w-0">
-          <div class="flex items-center gap-3 flex-wrap">
-            <h1 class="truncate text-2xl font-semibold tracking-tight sm:text-3xl">
-              {providerName}
-            </h1>
-            {#if providerWebsite}
-              <a
-                href={providerWebsite}
-                target="_blank"
-                rel="noopener noreferrer"
-                class="text-xs text-primary hover:underline inline-flex items-center gap-1"
-              >
-                <span class="material-symbols-outlined text-sm">open_in_new</span>
-                {providerWebsiteLabel}
-              </a>
-            {/if}
-          </div>
-          <div class="flex items-center gap-2 flex-wrap">
-            <p class="text-text-muted">
-              {totalConnectionsCount} connection{totalConnectionsCount === 1 ? '' : 's'}
-            </p>
-            {#if totalConnectionsCount > 0}
-              <ProviderAccountStatusStrip connections={paginatedConnections} stats={cachedStats} healthById={connectionHealthById} showCount={false} />
-            {/if}
-            {#if isProviderAllDisabled}
-              <Badge variant="default" size="sm">
-                <span class="flex items-center gap-1">
-                  <PauseCircle class="w-3 h-3" />
-                  Disabled
-                </span>
-              </Badge>
-            {/if}
-          </div>
-        </div>
+        {#if totalConnectionsCount > 0}
+          <label class="flex shrink-0 cursor-pointer items-center gap-2 self-start rounded-brand border border-border-subtle bg-surface-2/50 px-3 py-2 sm:self-center">
+            <span class="text-xs font-medium {isProviderActive ? 'text-emerald-500' : 'text-text-muted'}">
+              {isProviderActive ? 'Enabled' : 'Disabled'}
+            </span>
+            <Toggle
+              size="sm"
+              checked={isProviderActive}
+              onChange={handleToggleProvider}
+              title={isProviderActive ? 'Disable all connections for this provider' : 'Enable all connections for this provider'}
+            />
+          </label>
+        {/if}
       </div>
 
-      {#if totalConnectionsCount > 0}
-        <div class="flex shrink-0 items-center gap-2 self-center ml-auto">
-          <Toggle
-            size="sm"
-            checked={isProviderActive}
-            onChange={handleToggleProvider}
-            title={isProviderActive ? 'Disable all connections for this provider' : 'Enable all connections for this provider'}
-          />
+      <!-- At-a-glance counters, one row on desktop / two on phones. -->
+      <div class="grid grid-cols-2 border-t border-border-subtle sm:grid-cols-4">
+        <div class="border-b border-r border-border-subtle px-4 py-3 sm:border-b-0">
+          <p class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Connections</p>
+          <p class="mt-0.5 text-lg font-semibold tabular-nums text-text-main">{totalConnectionsCount}</p>
         </div>
-      {/if}
+        <div class="border-b border-border-subtle px-4 py-3 sm:border-b-0 sm:border-r">
+          <p class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Models</p>
+          <p class="mt-0.5 text-lg font-semibold tabular-nums text-text-main">{modelStats.total}</p>
+        </div>
+        <div class="border-r border-border-subtle px-4 py-3">
+          <p class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Usable</p>
+          <p class="mt-0.5 text-lg font-semibold tabular-nums text-emerald-500">{modelStats.usable}</p>
+        </div>
+        <div class="px-4 py-3">
+          <p class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Flagged</p>
+          <p class="mt-0.5 text-lg font-semibold tabular-nums {modelStats.flagged > 0 ? 'text-amber-500' : 'text-text-main'}">{modelStats.flagged}</p>
+        </div>
+      </div>
     </div>
-  </div>
+  </header>
 
-  <!-- 1. Risk Notice (for OAuth / subscription providers) -->
-  {#if hasRiskNotice}
-    <div class="flex items-center gap-2 px-3 py-2 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-      <span class="material-symbols-outlined text-[16px] text-yellow-500 mt-0.5 shrink-0">warning</span>
-      <p class="text-xs text-red-600 dark:text-yellow-400 leading-relaxed">
-        ⚠️ Risk Notice: This provider uses a subscription/OAuth session not officially licensed for proxy/router use. Account may be restricted or banned. Use at your own risk.
-      </p>
-    </div>
-  {/if}
-
-  <!-- 1b. Provider notice from upstream registry (apiKeyUrl → Get API Key button) -->
-  {#if providerNoticeText}
-    <div class="flex flex-col gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 sm:flex-row sm:items-center">
-      <span class="material-symbols-outlined text-[16px] text-blue-500 shrink-0">info</span>
-      <p class="min-w-0 flex-1 text-xs leading-relaxed text-blue-600 dark:text-blue-400">{providerNoticeText}</p>
-      {#if providerNoticeApiKeyUrl}
-        <a
-          href={providerNoticeApiKeyUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          class="inline-flex justify-center rounded bg-blue-500 px-2 py-1 text-xs font-medium text-white transition-colors hover:bg-blue-600 sm:py-0.5"
-        >
-          Get API Key →
-        </a>
-      {/if}
-    </div>
-  {/if}
-
-  <!-- 2. Compatible Node details (if custom node) — upstream parity: endpoint line + Add API Key / Edit / Delete -->
-  {#if selectedNode}
-    <div class="bg-surface border border-border-subtle rounded-brand-lg shadow-[var(--shadow-soft)] p-6">
-      <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div class="min-w-0">
-          <h2 class="text-lg font-semibold">
-            {isAnthropicCompatibleNode ? 'Anthropic Compatible Details' : 'OpenAI Compatible Details'}
-          </h2>
-          <p class="break-all text-sm text-text-muted">
-            {isAnthropicCompatibleNode
-              ? `Messages API · ${(selectedNode.baseUrl || '').replace(/\/$/, '')}/messages`
-              : `${isResponsesNode ? 'Responses API' : 'Chat Completions'} · ${(selectedNode.baseUrl || '').replace(/\/$/, '')}/${isResponsesNode ? 'responses' : 'chat/completions'}`}
+  <!-- ============================ NOTICES ============================ -->
+  {#if hasRiskNotice || providerNoticeText}
+    <div class="flex flex-col gap-2">
+      {#if hasRiskNotice}
+        <div class="flex items-start gap-2 rounded-brand border border-amber-500/30 bg-amber-500/10 px-3 py-2.5">
+          <span class="material-symbols-outlined mt-0.5 text-[16px] text-amber-500 shrink-0">warning</span>
+          <p class="text-xs leading-relaxed text-amber-600 dark:text-amber-400">
+            Risk Notice: This provider uses a subscription/OAuth session not officially licensed for proxy/router use. Account may be restricted or banned. Use at your own risk.
           </p>
         </div>
-        <div class="grid grid-cols-1 gap-2 sm:flex sm:items-center">
-          <button
-            type="button"
-            onclick={openAddKeyModal}
-            class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-brand-500 hover:bg-brand-600 text-white shadow-sm h-7 px-3 text-xs rounded-[8px] w-full sm:w-auto"
-          >
-            <span class="material-symbols-outlined text-[18px]">add</span>
-            Add API Key
-          </button>
-          <button
-            type="button"
-            onclick={() => (showExportKeysModal = true)}
-            class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-7 px-3 text-xs rounded-[8px] w-full sm:w-auto"
-          >
-            <span class="material-symbols-outlined text-[18px]">download</span>
-            Export Keys
-          </button>
-          <button
-            type="button"
-            onclick={() => (showShareProviderModal = true)}
-            class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-7 px-3 text-xs rounded-[8px] w-full sm:w-auto"
-          >
-            <span class="material-symbols-outlined text-[18px]">link</span>
-            Share
-          </button>
-          <button
-            type="button"
-            onclick={() => (showEditNodeModal = true)}
-            class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-7 px-3 text-xs rounded-[8px] w-full sm:w-auto"
-          >
-            <span class="material-symbols-outlined text-[18px]">edit</span>
-            Edit
-          </button>
-          <button
-            type="button"
-            onclick={() => handleDeleteProviderNode(selectedNode!.id)}
-            class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-7 px-3 text-xs rounded-[8px] w-full sm:w-auto"
-          >
-            <span class="material-symbols-outlined text-[18px]">delete</span>
-            Delete
-          </button>
-        </div>
-      </div>
-      <!-- Status only: the policy is edited in the node's dialog (the same fields as
-           Name and Base URL there), so this line answers "what is this node allowed"
-           without turning the page into a form. -->
-      <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted">
-        <span class="font-medium text-text-main">Capacity</span>
-        <span class="font-mono">{nodeLimitsSummary(nodeLimitsDraftOf(selectedNode.limits ?? null))}</span>
-        {#if selectedNode.limits}
-          <span class="text-text-subtle">·</span>
-          <span class="font-mono">{nodeLimitsUsageSummary(selectedNode.limits)}</span>
-          {#if selectedNode.limits.expired}
-            <Badge tone="error">Contract ended</Badge>
-          {:else if selectedNode.limits.tokenQuota > 0 && selectedNode.limits.usedTokens >= selectedNode.limits.tokenQuota}
-            <Badge tone="error">Quota spent</Badge>
-          {/if}
-        {/if}
-      </div>
-    </div>
-  {/if}
-
-  {#if isNoAuth}
-    <NoAuthProxyCard providerId={providerId} />
-  {:else}
-  <!-- 3. Connections Card -->
-  <ProviderConnectionsSection
-    {providerId}
-    provider={selectedCatalogItem}
-    providerNode={selectedNode}
-    {connections}
-    {providerStats}
-    {providerNodes}
-    {proxyPools}
-    bind:settings
-    bind:isRoundRobin
-    bind:stickyLimit
-    bind:lockedProxyGroup
-    bind:lockedProxyPoolId
-    bind:showAddKeyModal
-    bind:showExportKeysModal
-    bind:showShareProviderModal
-    bind:addConnectionError
-    bind:providerConnections
-    bind:paginatedConnections
-    bind:connectionHealthById
-    bind:totalConnectionsCount
-    {freebuffSessions}
-    {isAuthorizingFreebuff}
-    {onRefresh}
-    onAddConnection={handleAddConnectionClick}
-    onStartFreebuff={startFreebuffFlow}
-    onSelectFreebuffAccount={selectFreebuffAccount}
-  />
-  {/if}
-
-  <!-- 4. Models Card: compatible nodes use upstream CompatibleModelsSection layout -->
-  {#if isCompatibleNode}
-  <div class="bg-surface border border-border-subtle rounded-brand-lg shadow-[var(--shadow-soft)] p-6">
-    <div class="flex flex-col gap-4">
-      <p class="text-sm text-text-muted">
-        Add {isAnthropicCompatibleNode ? 'Anthropic' : 'OpenAI'}-compatible models manually or import them from the /models endpoint.
-      </p>
-      <!-- Row 1: the field and its own button. Row 2: the bulk actions, which
-           are a different kind of thing — they act on the whole list, not on
-           what was typed — so they get their own line instead of competing
-           with the input for width. The two cost notes stay visible under
-           row 2: they are warnings about quota and about deleting imported
-           work, and hiding them behind a hover means an operator meets the
-           consequence only after clicking. -->
-      <div class="flex flex-col gap-2 rounded-lg border border-border-subtle bg-surface-2/40 p-2.5">
-        <div class="flex flex-wrap items-end gap-2">
-          <div class="min-w-[200px] flex-1">
-            <label for="new-compatible-model-input" class="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">Model ID</label>
-            <input
-              id="new-compatible-model-input"
-              type="text"
-              bind:value={newCompatibleModel}
-              onkeydown={(e) => { if (e.key === 'Enter') handleAddCompatibleModel() }}
-              placeholder={isAnthropicCompatibleNode ? 'claude-3-opus-20240229' : 'gpt-4o — paste a list for several'}
-              class="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-text-main placeholder:text-text-muted focus:outline-none focus:border-primary"
-            />
-            {#if newCompatibleModelsPlan.ids.length > 1 || newCompatibleModelsPlan.invalid.length > 0}
-              <p class="mt-1 text-xs text-text-muted">
-                {newCompatibleModelsPlan.ids.length} id{newCompatibleModelsPlan.ids.length === 1 ? '' : 's'} to add
-                {#if newCompatibleModelsPlan.duplicates.length > 0}
-                  · {newCompatibleModelsPlan.duplicates.length} repeated
-                {/if}
-                {#if newCompatibleModelsPlan.invalid.length > 0}
-                  · {newCompatibleModelsPlan.invalid.length} rejected (no slash, pipe or quotes in an id)
-                {/if}
-              </p>
-            {/if}
-          </div>
-          <button
-            type="button"
-            onclick={handleAddCompatibleModel}
-            disabled={!newCompatibleModel.trim() || isAddingCompatibleModel}
-            class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] bg-brand-500 px-3 text-xs font-semibold text-white shadow-sm transition-all duration-150 ease-out hover:bg-brand-600 active:scale-[0.97] disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
-          >
-            <span class="material-symbols-outlined text-[16px]">add</span>
-            {isAddingCompatibleModel ? 'Adding...' : 'Add'}
-          </button>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onclick={() => handleImportCompatibleModels(false)}
-            disabled={!canImportCompatible || isImportingCompatibleModels}
-            title="Fetch this endpoint's /models and add everything it lists"
-            class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 text-xs font-medium text-text-main transition-colors hover:bg-surface-3 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
-          >
-            <span class="material-symbols-outlined text-[16px]">download</span>
-            {isImportingCompatibleModels ? 'Importing...' : 'Import from /models'}
-          </button>
-          <button
-            type="button"
-            onclick={() => handleImportCompatibleModels(true)}
-            disabled={!canImportCompatible || isImportingCompatibleModels}
-            title="Same as import, but skip anything that is not on the provider's free tier"
-            class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 text-xs font-medium text-text-main transition-colors hover:bg-surface-3 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
-          >
-            <span class="material-symbols-outlined text-[16px]">savings</span>
-            Import free only
-          </button>
-          <button
-            type="button"
-            onclick={handleTestAllCompatibleModels}
-            disabled={compatibleRows.length === 0 || compatibleTestAllRunning}
-            title="Test all sends a real completion per model and consumes account quota"
-            class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 text-xs font-medium text-text-main transition-colors hover:bg-surface-3 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
-          >
-            <span class="material-symbols-outlined text-[16px]">{compatibleTestAllRunning ? 'progress_activity' : 'science'}</span>
-            {compatibleTestAllRunning ? `Testing ${compatibleTestSummary.total}/${compatibleRows.length}...` : 'Test all models'}
-          </button>
-          <button
-            type="button"
-            onclick={handleRemoveAllCompatibleModels}
-            disabled={compatibleRows.length === 0 || isRemovingCompatibleModels || compatibleTestAllRunning}
-            title="Remove all deletes this node's imported models and the aliases pointing at them; models that ship with the build stay"
-            class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 text-xs font-medium text-text-main transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-500 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
-          >
-            <span class="material-symbols-outlined text-[16px]">{isRemovingCompatibleModels ? 'progress_activity' : 'delete_sweep'}</span>
-            {isRemovingCompatibleModels ? 'Removing...' : 'Remove all models'}
-          </button>
-          <button
-            type="button"
-            onclick={handleAutoDisableDeadModels}
-            disabled={compatibleRows.length === 0}
-            title="Disable every model whose last probe failed or whose account is in cooldown. They stop appearing in /v1/models and every model picker, and leave the combos they were in."
-            class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-medium text-amber-600 transition-colors hover:bg-amber-500/20 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed dark:text-amber-400"
-          >
-            <span class="material-symbols-outlined text-[16px]">heart_broken</span>
-            Disable dead models
-          </button>
-        </div>
-        {#if !canImportCompatible}
-          <p class="text-xs text-text-muted">Add a connection to enable importing models.</p>
-        {/if}
-      </div>
-      <!-- Toolbar: search / filter / batch selection over the rows below.
-           Same bordered panel as the registered branch, so the two lists
-           read as the same control surface rather than two inventions. -->
-      <div class="flex flex-col gap-2 rounded-lg border border-border-subtle bg-surface-2/40 p-2.5">
-        <ModelSearchBar bind:value={modelListFilter.query} onSearch={(q) => (modelListFilter = { ...modelListFilter, query: q })} />
-        <ModelFilterChips
-          filter={modelListFilter}
-          onChange={(f) => (modelListFilter = f)}
-          {availableCaps}
-        />
-        <ModelBatchBar
-          selection={currentSelection}
-          busy={compatibleTestAllRunning}
-          canDisable
-          canDelete={selectedRowsHaveCustom}
-          onToggleAll={handleToolbarToggleAll}
-          onTest={handleTestSelectedCompatibleModels}
-          onDisable={handleDisableSelectedModels}
-          onEnable={handleEnableSelectedModels}
-          onDelete={handleDeleteSelectedModels}
-          onClear={handleToolbarClearSelection}
-        />
-      </div>
-      {#if filteredRows.length === 0 && compatibleRows.length > 0}
-        <p class="text-xs text-text-muted">No models match the current search and filters.</p>
       {/if}
-      {#if compatibleRows.length > 0}
-        <div class="flex flex-col gap-3">
-          {#each filteredRows as row (row.id)}
-            {@const tStatus = compatibleTestResults[row.id]}
-            {@const tError = compatibleTestErrors[row.id]}
-            {@const isTestingRow = compatibleTesting[row.id]}
-            <div class="flex items-start gap-3 p-3 rounded-lg border {tStatus === 'ok' ? 'border-green-500/40' : tStatus === 'blocked' ? 'border-amber-500/40' : tStatus === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50">
-              <input
-                type="checkbox"
-                checked={selectedModelIds.has(row.id)}
-                onchange={() => toggleModelSelected(row.id)}
-                class="mt-1.5 size-3.5 shrink-0 accent-brand-500 cursor-pointer"
-                aria-label="Select {row.id}"
-              />
-              <span
-                class="material-symbols-outlined text-base text-text-muted mt-0.5"
-                style={tStatus === 'ok' ? 'color:#22c55e' : tStatus === 'blocked' ? 'color:#f59e0b' : tStatus === 'error' ? 'color:#ef4444' : undefined}
-              >
-                {tStatus === 'ok' ? 'check_circle' : tStatus === 'blocked' ? 'schedule' : tStatus === 'error' ? 'cancel' : 'smart_toy'}
-              </span>
-              <div class="flex-1 min-w-0">
-                <p class="text-sm font-medium truncate">{row.id}</p>
-                <div class="flex items-center gap-1 mt-1 flex-wrap">
-                  <code class="max-w-[72vw] truncate text-xs text-text-muted font-mono bg-sidebar px-1.5 py-0.5 rounded sm:max-w-[360px]">{displayAlias()}/{row.id}</code>
-                  <!-- Capability icons, mirroring the registered grid's row:
-                       the same model id can be imported into a compatible
-                       node, and a row that shows nothing there reads as a
-                       model with no capabilities at all. -->
-                  {#if row.caps.vision}
-                    <div class="relative inline-flex group/tt">
-                      <span class="material-symbols-outlined leading-none cursor-help text-text-muted/70" style="font-size: 12px;">visibility</span>
-                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
-                        Vision — Supports image input
-                      </div>
-                    </div>
-                  {/if}
-                  {#if row.caps.reasoning}
-                    <div class="relative inline-flex group/tt">
-                      <span class="material-symbols-outlined leading-none cursor-help text-text-muted/70" style="font-size: 12px;">neurology</span>
-                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
-                        Reasoning — Supports reasoning / thinking
-                      </div>
-                    </div>
-                  {/if}
-                  {#if row.caps.jailbreak}
-                    <div class="relative inline-flex group/tt">
-                      <span class="material-symbols-outlined leading-none cursor-help text-red-500/80" style="font-size: 12px;">local_fire_department</span>
-                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
-                        Jailbreak — Uncensored / unrestricted
-                      </div>
-                    </div>
-                  {/if}
-                  <div class="relative group/btn">
-                    <button
-                      type="button"
-                      onclick={() => copyCompatibleModel(row.id)}
-                      class="p-0.5 hover:bg-sidebar rounded text-text-muted hover:text-primary cursor-pointer"
-                    >
-                      <span class="material-symbols-outlined text-sm">{copiedModelId === row.id ? 'check' : 'content_copy'}</span>
-                    </button>
-                    <span class="pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity">
-                      {copiedModelId === row.id ? 'Copied!' : 'Copy'}
-                    </span>
-                  </div>
-                  {#if providerConnections.length > 0}
-                    <div class="relative group/btn">
-                      <button
-                        type="button"
-                        onclick={() => handleTestCompatibleModel(row.id)}
-                        disabled={isTestingRow}
-                        class="p-0.5 hover:bg-sidebar rounded text-text-muted hover:text-primary transition-colors cursor-pointer"
-                      >
-                        <span class="material-symbols-outlined text-sm" style={isTestingRow ? 'animation: spin 1s linear infinite' : undefined}>
-                          {isTestingRow ? 'progress_activity' : 'science'}
-                        </span>
-                      </button>
-                      <span class="pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity">
-                        {isTestingRow ? 'Testing...' : 'Test'}
-                      </span>
-                    </div>
-                  {/if}
-                  {#if tStatus && compatibleTestLatency[row.id] !== undefined}
-                    <span class="text-xs text-text-muted font-mono">{compatibleTestLatency[row.id]} ms</span>
-                  {/if}
-                  <!-- Enable/disable this one row. A disabled row stops being
-                       published by /v1/models and disappears from the pickers,
-                       which is the difference between this and Delete: the row
-                       stays here, reversible, and the import that wrote it is
-                       left alone. -->
-                  <div class="relative group/btn">
-                    <button
-                      type="button"
-                      onclick={() => (row.disabled ? handleEnableModel(row.id) : handleDisableModel(row.id))}
-                      class="p-0.5 rounded text-text-muted transition-colors hover:text-primary cursor-pointer {row.disabled ? 'text-amber-500' : ''}"
-                      title={row.disabled ? 'Enable this model — it returns to /v1/models and the pickers' : 'Disable this model — it stops appearing in /v1/models and the pickers'}
-                    >
-                      <span class="material-symbols-outlined text-sm">{row.disabled ? 'visibility_off' : 'visibility'}</span>
-                    </button>
-                    <span class="pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity">
-                      {row.disabled ? 'Disabled — enable' : 'Disable'}
-                    </span>
-                  </div>
-                </div>
-                {#if row.disabled}
-                  <div class="mt-2 flex items-start gap-1.5 text-xs text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2.5 py-1.5 rounded-md border border-amber-500/20">
-                    <span class="material-symbols-outlined text-sm shrink-0 mt-0.5">visibility_off</span>
-                    <span class="font-medium leading-relaxed">Disabled — hidden from <code class="font-mono">/v1/models</code> and every model picker. The row stays here so you can enable it again.</span>
-                  </div>
-                {/if}
-                {#if tError}
-                  <div class="mt-2 flex items-start gap-1.5 text-xs text-red-500 bg-red-500/10 px-2.5 py-1.5 rounded-md border border-red-500/20">
-                    <span class="material-symbols-outlined text-sm shrink-0 mt-0.5">error</span>
-                    <span class="break-words font-medium leading-relaxed">{tError}</span>
-                  </div>
-                {/if}
-              </div>
-              <button
-                type="button"
-                onclick={() => handleDeleteCompatibleModel(row)}
-                class="p-1 hover:bg-red-50 rounded text-red-500 cursor-pointer"
-                title="Remove model"
-              >
-                <span class="material-symbols-outlined text-sm">delete</span>
-              </button>
-            </div>
-          {/each}
+      {#if providerNoticeText}
+        <div class="flex flex-col gap-2 rounded-brand border border-blue-500/30 bg-blue-500/10 px-3 py-2.5 sm:flex-row sm:items-center">
+          <span class="material-symbols-outlined text-[16px] text-blue-500 shrink-0">info</span>
+          <p class="min-w-0 flex-1 text-xs leading-relaxed text-blue-600 dark:text-blue-400">{providerNoticeText}</p>
+          {#if providerNoticeApiKeyUrl}
+            <a
+              href={providerNoticeApiKeyUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex shrink-0 items-center justify-center gap-1 rounded-sm bg-blue-500 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-blue-600"
+            >
+              Get API Key
+              <span class="material-symbols-outlined text-[14px]">arrow_forward</span>
+            </a>
+          {/if}
         </div>
       {/if}
     </div>
-  </div>
-  {:else}
-  <div class="bg-surface border border-border-subtle rounded-brand-lg shadow-[var(--shadow-soft)] p-6">
-    <!-- Header -->
-    <div class="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-      <div class="flex items-center gap-3">
-        <h2 class="text-lg font-semibold">Available Models</h2>
-        {#if modelDeprecationCount > 0}
-          <span
-            class="inline-flex items-center gap-1 rounded-full bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning border border-warning/25"
-            title="These models were retired by the provider and cannot serve a request"
-          >
-            <span class="material-symbols-outlined text-[13px] leading-none" aria-hidden="true">error</span>
-            {modelDeprecationCount} deprecated
-          </span>
-        {/if}
-        {#if providerThinkingLevels}
-        <select
-          title="Appends (level) suffix to copied model names"
-          value={thinkingLevel}
-          onchange={handleThinkingChange}
-          class="rounded-md border border-border bg-background px-2 py-1 text-xs focus:border-primary focus:outline-none cursor-pointer"
-        >
-          {#each providerThinkingLevels as opt (opt)}
-            <option value={opt}>Thinking: {opt.charAt(0).toUpperCase() + opt.slice(1)}</option>
-          {/each}
-        </select>
-        {/if}
-      </div>
+  {/if}
 
-      <div class="flex gap-2">
-        <button
-          type="button"
-          onclick={handleToggleAllModels}
-          class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-7 px-3 text-xs rounded-[8px]"
-        >
-          <span class="material-symbols-outlined text-[18px]">block</span>
-          {allDisabled ? 'Enable All' : 'Disable All'}
-        </button>
-      </div>
-    </div>
-
-    {#if activeModelTestError}
-      {@const isBlockedSeverity = checkAllSummary?.severity === 'blocked'}
-      {@const blockedCount = getBlockedModelIds(modelTestStatuses).length}
-      <div class="mb-3 flex items-start gap-2.5 rounded-lg border {isBlockedSeverity ? 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400' : 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400'} p-3 text-xs">
-        <span class="material-symbols-outlined shrink-0 text-base">{isBlockedSeverity ? 'schedule' : 'error'}</span>
-        <div class="flex-1 font-medium leading-relaxed flex items-center justify-between gap-2 flex-wrap">
-          <span>{activeModelTestError}</span>
-          {#if blockedCount > 0}
-            <button
-              type="button"
-              onclick={handleRetryBlockedModels}
-              disabled={isCheckingAll}
-              class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-700 dark:text-amber-300 font-semibold text-xs cursor-pointer disabled:opacity-50"
-            >
-              Retry blocked ({blockedCount})
-            </button>
-          {/if}
-        </div>
-        <button
-          type="button"
-          onclick={() => { activeModelTestError = null; checkAllSummary = null; }}
-          class="hover:opacity-75 cursor-pointer shrink-0"
-          title="Dismiss"
-        >
-          <span class="material-symbols-outlined text-sm">close</span>
-        </button>
-      </div>
-    {/if}
-    {#if isFreebuff}
-      <div class="mb-4">
-        <FreebuffSessionBanner
-          session={freebuffSession}
-          isLoading={isLoadingSession}
-          expiresInMin={sessionExpiresInMin}
-          onRefresh={loadFreebuffSession}
-          models={visibleModels.map((m) => ({ id: m.id, name: m.name ?? m.id }))}
-          onSwitch={switchFreebuffModel}
-          connections={providerConnections.map((c) => {
-            const specific = c.providerSpecificData as Record<string, any> | undefined
-            return {
-              id: c.id,
-              name: formatEmailLabel(c.name || c.email || 'Freebuff Account', $emailPrivacy),
-              isActive: c.isActive === 1,
-              currentModel: freebuffSessions[c.id]?.currentModel || (specific?.freebuffModel as string) || (specific?.assignedModel as string),
-              status: freebuffSessions[c.id]?.status,
-            }
-          })}
-          selectedConnectionId={targetFreebuffConn?.id}
-          onSelectConnection={selectFreebuffAccount}
-        />
-      </div>
-    {/if}
-    <!-- Toolbar: search / filter / batch selection over the grid below.
-         One bordered panel instead of three loose blocks: the search field,
-         the two chip rows and the batch bar are one control surface, and
-         separating them made the grid look like it started twice. -->
-    <div class="mb-3 flex flex-col gap-2 rounded-lg border border-border-subtle bg-surface-2/40 p-2.5">
-      <ModelSearchBar bind:value={modelListFilter.query} onSearch={(q) => (modelListFilter = { ...modelListFilter, query: q })} />
-      <ModelFilterChips filter={modelListFilter} onChange={(f) => (modelListFilter = f)} {availableCaps} />
-      <ModelBatchBar
-        selection={currentSelection}
-        busy={isCheckingAll}
-        canDisable
-        canDelete={selectedRowsHaveCustom}
-        onToggleAll={handleToolbarToggleAll}
-        onTest={handleTestSelectedModels}
-        onDisable={handleDisableSelectedModels}
-        onEnable={handleEnableSelectedModels}
-        onDelete={handleDeleteSelectedModels}
-        onClear={handleToolbarClearSelection}
-      />
-    </div>
-    {#if gridModels.length === 0 && allAvailableModels.length > 0}
-      <p class="mb-3 text-xs text-text-muted">No models match the current search and filters.</p>
-    {/if}
-    <!-- Models flex-wrap list matching upstream -->
-    <div class="flex flex-wrap gap-3">
-      {#each gridModels as model (model.id)}
-        {@const level = resolveThinkingSuffix(model.id)}
-        {@const fullModelId = `${storageAlias}/${model.id}${level ? `(${level})` : ''}`}
-        {@const rowCaps = modelCaps[model.id] ?? model.caps}
-        {@const testStatus = modelTestStatuses[model.id]}
-        {@const isTestingThis = testStatus === 'testing'}
-        {@const isSessionActive = checkIsActiveSession(model.id)}
-        <div
-          class="group min-w-0 max-w-full rounded-lg border px-3 py-2 {testStatus === 'ok' ? 'border-green-500/40' : testStatus === 'blocked' ? 'border-amber-500/40' : testStatus === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50 transition-colors"
-        >
-          <div class="flex min-w-0 items-start gap-2 sm:items-center">
-            <input
-              type="checkbox"
-              checked={selectedModelIds.has(model.id)}
-              onchange={() => toggleModelSelected(model.id)}
-              class="mt-1 sm:mt-0 size-3.5 shrink-0 accent-brand-500 cursor-pointer"
-              aria-label="Select {model.id}"
-            />
-            <span class="material-symbols-outlined shrink-0 text-base text-text-muted">smart_toy</span>
-            <div class="flex min-w-0 flex-1 flex-col gap-1">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <code class="max-w-[72vw] truncate rounded bg-sidebar px-1.5 py-0.5 font-mono text-xs text-text-muted sm:max-w-[360px]">
-                  {fullModelId}
-                </code>
-                {#if rowCaps?.free}
-                  <span class="inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-                    FREE
-                  </span>
-                {:else if typeof rowCaps?.credit === 'number'}
-                  <span
-                    class="inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 rounded bg-surface-3 text-text-muted border border-border"
-                    title="Credits per request"
-                  >
-                    x{rowCaps.credit.toFixed(2)}
-                  </span>
-                {/if}
-                {#if isSessionActive}
-                  <span class="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                    Active Session
-                  </span>
-                {/if}
-                <DeprecatedBadge provider={providerId} model={model.id} />
-              </div>
-              <span class="flex min-w-0 items-center text-[9px] gap-1 pl-1">
-                <span class="truncate text-[9px] italic text-text-muted/70">{model.name}</span>
-                <span class="inline-flex items-center gap-0.5">
-                  {#if rowCaps?.vision}
-                    <div class="relative inline-flex group/tt">
-                      <span class="material-symbols-outlined leading-none cursor-help text-text-muted/70" style="font-size: 12px;">visibility</span>
-                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
-                        Vision — Supports image input
-                      </div>
-                    </div>
-                  {/if}
-                  {#if rowCaps?.reasoning}
-                    <div class="relative inline-flex group/tt">
-                      <span class="material-symbols-outlined leading-none cursor-help text-text-muted/70" style="font-size: 12px;">neurology</span>
-                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
-                        Reasoning — Supports reasoning / thinking
-                      </div>
-                    </div>
-                  {/if}
-                  {#if rowCaps?.jailbreak}
-                    <div class="relative inline-flex group/tt">
-                      <span class="material-symbols-outlined leading-none cursor-help text-red-500/80" style="font-size: 12px;">local_fire_department</span>
-                      <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-max max-w-56 rounded px-2 py-1 text-[11px] leading-snug bg-gray-900 text-white opacity-0 group-hover/tt:opacity-100 transition-opacity duration-150 whitespace-normal shadow-lg">
-                        Jailbreak — Uncensored / unrestricted
-                      </div>
-                    </div>
-                  {/if}
-                </span>
-              </span>
-            </div>
-              {#if modelTestErrors[model.id]}
-                <span class="text-[9px] {testStatus === 'blocked' ? 'text-amber-500 dark:text-amber-400' : 'text-red-500 dark:text-red-400'} font-medium pl-1 truncate max-w-[280px]" title={modelTestErrors[model.id]}>
-                  {modelTestErrors[model.id]}
-                </span>
-              {/if}
-
-            <!-- Test button -->
-            <div class="relative shrink-0 group/btn">
-              <button
-                type="button"
-                onclick={() => testModel(model.id)}
-                disabled={isTestingThis}
-                class="rounded p-0.5 text-text-muted transition-opacity hover:bg-sidebar hover:text-primary opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
-                title={modelTestErrors[model.id] || (testStatus === 'ok' ? 'Test Passed' : 'Test')}
-              >
-                {#if isTestingThis}
-                  <span class="material-symbols-outlined text-sm animate-spin text-primary">progress_activity</span>
-                {:else if testStatus === 'ok'}
-                  <span class="material-symbols-outlined text-sm text-green-500">check</span>
-                {:else if testStatus === 'blocked'}
-                  <span class="material-symbols-outlined text-sm text-amber-500">schedule</span>
-                {:else if testStatus === 'error'}
-                  <span class="material-symbols-outlined text-sm text-red-500">error</span>
-                {:else}
-                  <span class="material-symbols-outlined text-sm">science</span>
-                {/if}
-              </button>
-              <span class="pointer-events-none absolute mt-1 top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity z-20 bg-surface-2 px-1 rounded shadow border border-border">
-                {#if isTestingThis}
-                  Testing...
-                {:else if testStatus === 'ok'}
-                  Passed
-                {:else if testStatus === 'blocked'}
-                  {modelTestErrors[model.id] || 'Blocked — account in cooldown'}
-                {:else if testStatus === 'error'}
-                  {modelTestErrors[model.id] || 'Failed'}
-                {:else}
-                  Test
-                {/if}
-              </span>
-            </div>
-            <!-- Copy button -->
-            <div class="relative shrink-0 group/btn">
-              <button
-                type="button"
-                onclick={() => copyModelId(model.id)}
-                class="rounded p-0.5 text-text-muted hover:bg-sidebar hover:text-primary cursor-pointer"
-              >
-                {#if copiedModelId === model.id}
-                  <span class="material-symbols-outlined text-sm text-green-500">check</span>
-                {:else}
-                  <span class="material-symbols-outlined text-sm">content_copy</span>
-                {/if}
-              </button>
-              <span class="pointer-events-none absolute mt-1 top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity">
-                Copy
-              </span>
-            </div>
-
-            <!-- Disable button -->
-            <button
-              type="button"
-              onclick={() => handleDisableModel(model.id)}
-              class="ml-auto rounded p-0.5 text-text-muted opacity-100 transition-opacity hover:bg-red-500/10 hover:text-red-500 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
-              title="Disable this model"
-            >
-              <span class="material-symbols-outlined text-sm">close</span>
-            </button>
-            {#if testStatus === 'error'}
-              <!-- Unusable model: delete it. Custom models are removed from the
-                   store; built-in registry models are static, so those are
-                   disabled instead (the closest equivalent). -->
-              <button
-                type="button"
-                onclick={() => handleDeleteModel(model.id)}
-                class="rounded p-0.5 text-red-500 opacity-100 transition-opacity hover:bg-red-500/10 hover:text-red-600 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
-                title={model.isCustom ? 'Delete unusable model' : 'Unusable — disable this registry model'}
-              >
-                <span class="material-symbols-outlined text-sm">delete</span>
-              </button>
-            {/if}
-          </div>
-        </div>
-      {/each}
-
-      <!-- Add Model button inside the same flex-wrap -->
+  <!-- ====================== STICKY SECTION NAV ====================== -->
+  <nav class="sticky top-0 z-30 flex flex-wrap items-center gap-1 rounded-brand border border-border-subtle bg-bg p-1" aria-label="Provider sections">
+    {#if selectedNode}
       <button
         type="button"
-        onclick={() => (showAddCustomModelModal = true)}
-        class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-primary/40 px-3 py-2 text-xs text-primary transition-colors hover:border-primary hover:bg-primary/5 sm:w-auto cursor-pointer"
+        onclick={() => scrollToSection('details')}
+        class="inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer {activeSection === 'details' ? 'bg-brand-500/15 text-primary' : 'text-text-muted hover:bg-surface-2 hover:text-text-main'}"
       >
-        <span class="material-symbols-outlined text-sm">add</span>
-        Add Model
+        <span class="material-symbols-outlined text-[16px]">tune</span>
+        Node details
       </button>
+    {/if}
+    <button
+      type="button"
+      onclick={() => scrollToSection('connections')}
+      class="inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer {activeSection === 'connections' ? 'bg-brand-500/15 text-primary' : 'text-text-muted hover:bg-surface-2 hover:text-text-main'}"
+    >
+      <span class="material-symbols-outlined text-[16px]">link</span>
+      Connections
+      <span class="tabular-nums opacity-70">{totalConnectionsCount}</span>
+    </button>
+    <button
+      type="button"
+      onclick={() => scrollToSection('models')}
+      class="inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer {activeSection === 'models' ? 'bg-brand-500/15 text-primary' : 'text-text-muted hover:bg-surface-2 hover:text-text-main'}"
+    >
+      <span class="material-symbols-outlined text-[16px]">smart_toy</span>
+      Models
+      <span class="tabular-nums opacity-70">{modelStats.total}</span>
+    </button>
+    <span class="ml-auto hidden pr-2 text-[11px] text-text-subtle sm:inline">Jump to a section</span>
+  </nav>
 
-      {#if (providerId === 'cline' || providerId === 'clinepass' || providerId === 'qoder' || providerId === 'qoder-cn' || providerId === 'commandcode' || providerId === 'vercel-ai-gateway' || providerId === 'chutes' || providerId === 'nvidia' || providerId === 'ollama' || providerId === 'openrouter') && providerConnections.some((c) => c.isActive !== 0)}
-        <button
-          type="button"
-          onclick={handleImportLiveCatalogModels}
-          disabled={isImportingLiveCatalogModels}
-          class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 hover:bg-surface-3 px-3 py-2 text-xs text-text-main transition-colors sm:w-auto cursor-pointer disabled:opacity-50"
-        >
-          <span class="material-symbols-outlined text-sm {isImportingLiveCatalogModels ? 'animate-spin' : ''}">
-            {isImportingLiveCatalogModels ? 'progress_activity' : 'download'}
-          </span>
-          {isImportingLiveCatalogModels
-            ? 'Fetching...'
-            : providerId === 'qoder' || providerId === 'qoder-cn'
-              ? 'Fetch Qoder Models'
-              : 'Import from /models'}
-        </button>
-      {/if}
-
-      {#if visibleModels.length > 0}
-        <button
-          type="button"
-          onclick={handleCheckAllModels}
-          disabled={isCheckingAll}
-          class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 hover:bg-surface-3 px-3 py-2 text-xs text-text-main transition-colors sm:w-auto cursor-pointer disabled:opacity-50"
-          title="Send a minimal request to every model and mark the ones that fail"
-        >
-          <span class="material-symbols-outlined text-sm">{isCheckingAll ? 'progress_activity' : 'troubleshoot'}</span>
-          {isCheckingAll
-            ? `Checking ${checkAllProgress.done}/${checkAllProgress.total}...`
-            : `Check All Models (${visibleModels.length})`}
-        </button>
-        <button
-          type="button"
-          onclick={handleAutoDisableDeadModels}
-          disabled={isCheckingAll}
-          class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-3 py-2 text-xs text-amber-600 transition-colors sm:w-auto cursor-pointer disabled:opacity-50 dark:text-amber-400"
-          title="Disable every model whose last probe failed or whose account is in cooldown. They stop appearing in /v1/models and every model picker, and leave the combos they were in."
-        >
-          <span class="material-symbols-outlined text-sm">heart_broken</span>
-          Disable dead models
-        </button>
-      {/if}
-
-      {#if canListLiveModels && providerConnections.some((c) => c.isActive !== 0)}
-        <button
-          type="button"
-          onclick={handleCheckLatestModels}
-          disabled={isCheckingLatest}
-          class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 hover:bg-surface-3 px-3 py-2 text-xs text-text-main transition-colors sm:w-auto cursor-pointer disabled:opacity-50"
-          title="Fetch the provider's live catalog and list models you have not added yet"
-        >
-          <span class="material-symbols-outlined text-sm">{isCheckingLatest ? 'progress_activity' : 'cached'}</span>
-          {isCheckingLatest ? 'Checking...' : 'Find New Models'}
-        </button>
-      {/if}
-
-      {#if providerConnections.some((c) => c.isActive !== 0)}
-        <button
-          type="button"
-          onclick={handleSyncModelDeprecations}
-          disabled={isSyncingModels}
-          class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 hover:bg-surface-3 px-3 py-2 text-xs text-text-main transition-colors sm:w-auto cursor-pointer disabled:opacity-50"
-          title="Re-read the provider's live catalog and clear the Deprecated badge from any model it still serves"
-        >
-          <span class="material-symbols-outlined text-sm {isSyncingModels ? 'animate-spin' : ''}">
-            {isSyncingModels ? 'progress_activity' : 'sync'}
-          </span>
-          {isSyncingModels ? 'Syncing...' : 'Refresh Deprecated'}
-        </button>
-      {/if}
-    </div>
-
-    {#if latestModels.length > 0 || latestError}
-      <div class="w-full mt-2 rounded-lg border border-border bg-surface-2 p-3">
-        {#if latestModels.length > 0}
-          <p class="text-xs text-text-muted mb-2">{latestModels.length} new model(s) not yet added:</p>
-          <div class="flex flex-col gap-1.5">
-            {#each latestModels as m (m.id)}
-              <div class="flex items-center gap-2">
-                <code class="flex-1 truncate text-xs font-mono bg-sidebar px-1.5 py-1 rounded">{m.id}</code>
-                <button
-                  type="button"
-                  onclick={() => handleAddLatestModel(m.id, m.name)}
-                  class="shrink-0 inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-primary hover:bg-primary/10 border border-primary/40 cursor-pointer"
-                >
-                  <span class="material-symbols-outlined text-[13px]">add</span>
-                  Add
-                </button>
-              </div>
-            {/each}
+  <!-- ====================== NODE DETAILS SECTION ====================== -->
+  {#if selectedNode}
+    <section id="provider-details" class="min-w-0 scroll-mt-16">
+      <div class="rounded-brand-lg border border-border-subtle bg-surface p-4 shadow-[var(--shadow-soft)] sm:p-5">
+        <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="material-symbols-outlined text-primary text-[18px]">tune</span>
+              <h2 class="text-base font-semibold">
+                {isAnthropicCompatibleNode ? 'Anthropic Compatible Details' : 'OpenAI Compatible Details'}
+              </h2>
+            </div>
+            <p class="mt-1 break-all font-mono text-xs text-text-muted">
+              {isAnthropicCompatibleNode
+                ? `Messages API · ${(selectedNode.baseUrl || '').replace(/\/$/, '')}/messages`
+                : `${isResponsesNode ? 'Responses API' : 'Chat Completions'} · ${(selectedNode.baseUrl || '').replace(/\/$/, '')}/${isResponsesNode ? 'responses' : 'chat/completions'}`}
+            </p>
+            <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted">
+              <span class="font-medium text-text-main">Capacity</span>
+              <span class="font-mono">{nodeLimitsSummary(nodeLimitsDraftOf(selectedNode.limits ?? null))}</span>
+              {#if selectedNode.limits}
+                <span class="text-text-subtle">·</span>
+                <span class="font-mono">{nodeLimitsUsageSummary(selectedNode.limits)}</span>
+                {#if selectedNode.limits.expired}
+                  <Badge tone="error">Contract ended</Badge>
+                {:else if selectedNode.limits.tokenQuota > 0 && selectedNode.limits.usedTokens >= selectedNode.limits.tokenQuota}
+                  <Badge tone="error">Quota spent</Badge>
+                {/if}
+              {/if}
+            </div>
           </div>
-        {:else}
-          <p class="text-xs text-text-muted">{latestError}</p>
-        {/if}
-      </div>
-    {/if}
-    <!-- Suggested models from provider API — show only models not yet added -->
-    {#if suggestedNotAdded.length > 0}
-      <div class="w-full mt-2">
-        <p class="text-xs text-text-muted mb-2">Suggested free models (≥200k context):</p>
-        <div class="flex flex-wrap gap-2">
-          {#each suggestedNotAdded as m (m.id)}
+          <div class="flex shrink-0 items-center gap-2">
             <button
               type="button"
-              onclick={() => submitAddCustomModel(m.id)}
-              class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 text-xs text-text-muted hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-colors cursor-pointer"
-              title={m.contextLength ? `${m.name || m.id} · ${Math.round(m.contextLength / 1000)}k ctx` : (m.name || m.id)}
+              onclick={openAddKeyModal}
+              class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-brand-500 px-3 text-xs font-semibold text-white shadow-sm transition-all duration-150 hover:bg-brand-600 active:scale-[0.97] cursor-pointer"
             >
-              <span class="material-symbols-outlined text-[13px]">add</span>
-              {m.id.split('/').pop()}
+              <span class="material-symbols-outlined text-[16px]">add</span>
+              Add API Key
             </button>
-          {/each}
+            <Menu label="Node actions" triggerIcon="more_vert">
+              <MenuItem label="Export keys" icon="download" onSelect={() => (showExportKeysModal = true)} />
+              <MenuItem label="Share provider" icon="link" onSelect={() => (showShareProviderModal = true)} />
+              <MenuItem label="Edit node" icon="edit" onSelect={() => (showEditNodeModal = true)} />
+              <MenuItem label="Delete node" icon="delete" danger onSelect={() => handleDeleteProviderNode(selectedNode!.id)} />
+            </Menu>
+          </div>
         </div>
       </div>
-    {/if}
-
-    <!-- Disabled Models pills -->
-    {#if disabledModelIds.length > 0}
-      <div class="w-full mt-4">
-        <p class="text-xs text-text-muted mb-2">Disabled models ({disabledModelIds.length}):</p>
-        <div class="flex flex-wrap gap-2">
-          {#each disabledModelIds as dId}
-            <button
-              type="button"
-              onclick={() => handleEnableModel(dId)}
-              class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 text-xs text-text-muted hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-colors cursor-pointer"
-            >
-              <span class="material-symbols-outlined text-[13px]">add</span>
-              {dId.split('/').pop()}
-            </button>
-          {/each}
-        </div>
-      </div>
-    {/if}
-  </div>
+    </section>
   {/if}
+
+  <!-- ====================== CONNECTIONS SECTION ====================== -->
+  <section id="provider-connections" class="min-w-0 scroll-mt-16">
+    {#if isNoAuth}
+      <NoAuthProxyCard providerId={providerId} />
+    {:else}
+      <div class="mb-2.5 flex items-center gap-2">
+        <span class="material-symbols-outlined text-primary text-[18px]">link</span>
+        <h2 class="text-base font-semibold text-text-main">Connections</h2>
+        <span class="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-medium tabular-nums text-text-muted">{totalConnectionsCount}</span>
+      </div>
+      <ProviderConnectionsSection
+        {providerId}
+        provider={selectedCatalogItem}
+        providerNode={selectedNode}
+        {connections}
+        {providerStats}
+        {providerNodes}
+        {proxyPools}
+        bind:settings
+        bind:isRoundRobin
+        bind:stickyLimit
+        bind:lockedProxyGroup
+        bind:lockedProxyPoolId
+        bind:showAddKeyModal
+        bind:showExportKeysModal
+        bind:showShareProviderModal
+        bind:addConnectionError
+        bind:providerConnections
+        bind:paginatedConnections
+        bind:connectionHealthById
+        bind:totalConnectionsCount
+        {freebuffSessions}
+        {isAuthorizingFreebuff}
+        {onRefresh}
+        onAddConnection={handleAddConnectionClick}
+        onStartFreebuff={startFreebuffFlow}
+        onSelectFreebuffAccount={selectFreebuffAccount}
+      />
+    {/if}
+  </section>
+
+  <!-- ========================= MODELS SECTION ========================= -->
+  <section id="provider-models" class="min-w-0 scroll-mt-16">
+    {#if isCompatibleNode}
+      <!-- Compatible node: manual model ids + optional import from /models. -->
+      <div class="rounded-brand-lg border border-border-subtle bg-surface shadow-[var(--shadow-soft)]">
+        <div class="flex flex-col gap-3 border-b border-border-subtle p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+          <div class="flex items-center gap-2">
+            <span class="material-symbols-outlined text-primary text-[18px]">smart_toy</span>
+            <div>
+              <h2 class="text-base font-semibold text-text-main">Compatible models</h2>
+              <p class="mt-0.5 text-xs text-text-muted">
+                {compatibleRows.length} registered · {modelStats.usable} usable · {modelStats.flagged} flagged
+              </p>
+            </div>
+          </div>
+          <Menu label="Model actions" triggerIcon="more_vert">
+            <MenuItem
+              label="Import from /models"
+              icon="download"
+              disabled={!canImportCompatible || isImportingCompatibleModels}
+              onSelect={() => handleImportCompatibleModels(false)}
+            />
+            <MenuItem
+              label="Import free only"
+              icon="savings"
+              disabled={!canImportCompatible || isImportingCompatibleModels}
+              onSelect={() => handleImportCompatibleModels(true)}
+            />
+            <MenuItem
+              label={compatibleTestAllRunning ? `Testing ${compatibleTestSummary.total}/${compatibleRows.length}...` : `Test all models (${compatibleRows.length})`}
+              icon="science"
+              disabled={compatibleRows.length === 0 || compatibleTestAllRunning}
+              onSelect={handleTestAllCompatibleModels}
+            />
+            <MenuItem
+              label="Disable dead models"
+              icon="heart_broken"
+              danger
+              disabled={compatibleRows.length === 0}
+              onSelect={handleAutoDisableDeadModels}
+            />
+            <MenuItem
+              label="Remove all models"
+              icon="delete_sweep"
+              danger
+              disabled={compatibleRows.length === 0 || isRemovingCompatibleModels || compatibleTestAllRunning}
+              onSelect={handleRemoveAllCompatibleModels}
+            />
+          </Menu>
+        </div>
+
+        <div class="flex flex-col gap-4 p-4 sm:p-5">
+          <div class="flex flex-wrap items-end gap-2 rounded-brand border border-border-subtle bg-surface-2/40 p-2.5">
+            <div class="min-w-[200px] flex-1">
+              <label for="new-compatible-model-input" class="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">Model ID</label>
+              <input
+                id="new-compatible-model-input"
+                type="text"
+                bind:value={newCompatibleModel}
+                onkeydown={(e) => { if (e.key === 'Enter') handleAddCompatibleModel() }}
+                placeholder={isAnthropicCompatibleNode ? 'claude-3-opus-20240229' : 'gpt-4o — paste a list for several'}
+                class="w-full rounded-sm border border-border bg-background px-3 py-1.5 text-sm text-text-main placeholder:text-text-muted focus:border-primary focus:outline-none"
+              />
+              {#if newCompatibleModelsPlan.ids.length > 1 || newCompatibleModelsPlan.invalid.length > 0}
+                <p class="mt-1 text-xs text-text-muted">
+                  {newCompatibleModelsPlan.ids.length} id{newCompatibleModelsPlan.ids.length === 1 ? '' : 's'} to add
+                  {#if newCompatibleModelsPlan.duplicates.length > 0}
+                    · {newCompatibleModelsPlan.duplicates.length} repeated
+                  {/if}
+                  {#if newCompatibleModelsPlan.invalid.length > 0}
+                    · {newCompatibleModelsPlan.invalid.length} rejected (no slash, pipe or quotes in an id)
+                  {/if}
+                </p>
+              {/if}
+            </div>
+            <button
+              type="button"
+              onclick={handleAddCompatibleModel}
+              disabled={!newCompatibleModel.trim() || isAddingCompatibleModel}
+              class="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[8px] bg-brand-500 px-3 text-xs font-semibold text-white shadow-sm transition-all duration-150 hover:bg-brand-600 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+            >
+              <span class="material-symbols-outlined text-[16px]">add</span>
+              {isAddingCompatibleModel ? 'Adding...' : 'Add model'}
+            </button>
+          </div>
+          {#if !canImportCompatible}
+            <p class="-mt-2 text-xs text-text-muted">Add a connection to enable importing models from this endpoint.</p>
+          {/if}
+
+          <!-- Sticky control surface: search, capability/status chips, batch actions. -->
+          <div class="flex flex-col gap-2 rounded-brand border border-border-subtle bg-surface p-2.5 shadow-[var(--shadow-soft)] md:sticky md:top-12 md:z-20">
+            <ModelSearchBar bind:value={modelListFilter.query} onSearch={(q) => (modelListFilter = { ...modelListFilter, query: q })} />
+            <ModelFilterChips filter={modelListFilter} onChange={(f) => (modelListFilter = f)} {availableCaps} />
+            <ModelBatchBar
+              selection={currentSelection}
+              busy={compatibleTestAllRunning}
+              canDisable
+              canDelete={selectedRowsHaveCustom}
+              onToggleAll={handleToolbarToggleAll}
+              onTest={handleTestSelectedCompatibleModels}
+              onDisable={handleDisableSelectedModels}
+              onEnable={handleEnableSelectedModels}
+              onDelete={handleDeleteSelectedModels}
+              onClear={handleToolbarClearSelection}
+            />
+          </div>
+
+          {#if filteredRows.length === 0 && compatibleRows.length > 0}
+            <p class="text-xs text-text-muted">No models match the current search and filters.</p>
+          {/if}
+          {#if pagedCompatibleRows.length > 0}
+            <div class="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+              {#each pagedCompatibleRows as row (row.id)}
+                {@const tStatus = compatibleTestResults[row.id]}
+                {@const tError = compatibleTestErrors[row.id]}
+                {@const isTestingRow = compatibleTesting[row.id]}
+                <div class="flex min-w-0 flex-col gap-2 rounded-brand border px-3 py-2.5 transition-colors hover:bg-sidebar/40 {tStatus === 'ok' ? 'border-green-500/40' : tStatus === 'blocked' ? 'border-amber-500/40' : tStatus === 'error' ? 'border-red-500/40' : 'border-border'}">
+                  <div class="flex min-w-0 items-start gap-2">
+                    <input
+                      type="checkbox"
+                      checked={selectedModelIds.has(row.id)}
+                      onchange={() => toggleModelSelected(row.id)}
+                      class="mt-1 size-3.5 shrink-0 accent-brand-500 cursor-pointer"
+                      aria-label="Select {row.id}"
+                    />
+                    <span
+                      class="material-symbols-outlined mt-0.5 shrink-0 text-base {tStatus === 'ok' ? 'text-green-500' : tStatus === 'blocked' ? 'text-amber-500' : tStatus === 'error' ? 'text-red-500' : 'text-text-muted'}"
+                    >
+                      {tStatus === 'ok' ? 'check_circle' : tStatus === 'blocked' ? 'schedule' : tStatus === 'error' ? 'cancel' : 'smart_toy'}
+                    </span>
+                    <div class="min-w-0 flex-1">
+                      <p class="truncate text-sm font-medium">{row.id}</p>
+                      <div class="mt-0.5 flex items-center gap-1.5">
+                        <code class="max-w-full truncate rounded-sm bg-sidebar px-1.5 py-0.5 font-mono text-[11px] text-text-muted">{displayAlias()}/{row.id}</code>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="flex min-w-0 items-center gap-1.5 pl-[22px]">
+                    <div class="flex items-center gap-1">{@render capIcons({ vision: row.caps.vision, reasoning: row.caps.reasoning, search: row.caps.search, jailbreak: row.caps.jailbreak }, true)}</div>
+                    {#if compatibleTestLatency[row.id] !== undefined}
+                      <span class="font-mono text-[11px] text-text-muted">{compatibleTestLatency[row.id]} ms</span>
+                    {/if}
+                    <div class="ml-auto flex shrink-0 items-center gap-0.5">
+                      <button type="button" onclick={() => copyCompatibleModel(row.id)} class="rounded-sm p-1 text-text-muted transition-colors hover:bg-sidebar hover:text-primary cursor-pointer" title={copiedModelId === row.id ? 'Copied!' : 'Copy model id'}>
+                        <span class="material-symbols-outlined text-[15px]">{copiedModelId === row.id ? 'check' : 'content_copy'}</span>
+                      </button>
+                      {#if providerConnections.length > 0}
+                        <button type="button" onclick={() => handleTestCompatibleModel(row.id)} disabled={isTestingRow} class="rounded-sm p-1 text-text-muted transition-colors hover:bg-sidebar hover:text-primary disabled:opacity-50 cursor-pointer" title={isTestingRow ? 'Testing...' : 'Test model'}>
+                          <span class="material-symbols-outlined text-[15px] {isTestingRow ? 'animate-spin' : ''}">{isTestingRow ? 'progress_activity' : 'science'}</span>
+                        </button>
+                      {/if}
+                      <button
+                        type="button"
+                        onclick={() => (row.disabled ? handleEnableModel(row.id) : handleDisableModel(row.id))}
+                        class="rounded-sm p-1 text-text-muted transition-colors hover:bg-sidebar hover:text-primary cursor-pointer {row.disabled ? 'text-amber-500' : ''}"
+                        title={row.disabled ? 'Enable this model' : 'Disable this model'}
+                      >
+                        <span class="material-symbols-outlined text-[15px]">{row.disabled ? 'visibility_off' : 'visibility'}</span>
+                      </button>
+                      <button type="button" onclick={() => handleDeleteCompatibleModel(row)} class="rounded-sm p-1 text-text-muted transition-colors hover:bg-red-500/10 hover:text-red-500 cursor-pointer" title="Remove model">
+                        <span class="material-symbols-outlined text-[15px]">delete</span>
+                      </button>
+                    </div>
+                  </div>
+                  {#if row.disabled}
+                    <p class="flex items-start gap-1.5 rounded-sm border border-amber-500/20 bg-amber-500/10 px-2 py-1.5 text-[11px] leading-relaxed text-amber-600 dark:text-amber-400">
+                      <span class="material-symbols-outlined text-sm shrink-0">visibility_off</span>
+                      <span>Disabled — hidden from <code class="font-mono">/v1/models</code> and every model picker.</span>
+                    </p>
+                  {/if}
+                  {#if tError}
+                    <p class="flex items-start gap-1.5 rounded-sm border border-red-500/20 bg-red-500/10 px-2 py-1.5 text-[11px] leading-relaxed text-red-500">
+                      <span class="material-symbols-outlined text-sm shrink-0">error</span>
+                      <span class="break-words">{tError}</span>
+                    </p>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+          {/if}
+          {#if filteredRows.length > modelsVisibleLimit}
+            <button
+              type="button"
+              onclick={() => (modelsVisibleLimit += MODEL_PAGE_SIZE)}
+              class="w-full rounded-brand border border-dashed border-border py-2 text-xs font-medium text-text-muted transition-colors hover:border-primary/50 hover:text-primary cursor-pointer"
+            >
+              Show {Math.min(MODEL_PAGE_SIZE, filteredRows.length - modelsVisibleLimit)} more of {filteredRows.length - modelsVisibleLimit} remaining
+            </button>
+          {/if}
+        </div>
+      </div>
+    {:else}
+      <!-- Registered provider: built-in catalog + operator custom models. -->
+      <div class="rounded-brand-lg border border-border-subtle bg-surface shadow-[var(--shadow-soft)]">
+        <!-- Header: title, counts, primary action, overflow menu -->
+        <div class="flex flex-col gap-3 border-b border-border-subtle p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+          <div class="flex items-center gap-2">
+            <span class="material-symbols-outlined text-primary text-[18px]">smart_toy</span>
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-base font-semibold text-text-main">Available Models</h2>
+                {#if modelDeprecationCount > 0}
+                  <span
+                    class="inline-flex items-center gap-1 rounded-full border border-warning/25 bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning"
+                    title="These models were retired by the provider and cannot serve a request"
+                  >
+                    <span class="material-symbols-outlined text-[13px] leading-none" aria-hidden="true">error</span>
+                    {modelDeprecationCount} deprecated
+                  </span>
+                {/if}
+              </div>
+              <p class="mt-0.5 text-xs text-text-muted">
+                {modelStats.total} total · {modelStats.usable} usable · {modelStats.flagged} flagged
+              </p>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            {#if providerThinkingLevels}
+              <select
+                title="Appends (level) suffix to copied model names"
+                value={thinkingLevel}
+                onchange={handleThinkingChange}
+                class="h-8 rounded-sm border border-border bg-background px-2 text-xs focus:border-primary focus:outline-none cursor-pointer"
+              >
+                {#each providerThinkingLevels as opt (opt)}
+                  <option value={opt}>Thinking: {opt.charAt(0).toUpperCase() + opt.slice(1)}</option>
+                {/each}
+              </select>
+            {/if}
+            <button
+              type="button"
+              onclick={() => (showAddCustomModelModal = true)}
+              class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-brand-500 px-3 text-xs font-semibold text-white shadow-sm transition-all duration-150 hover:bg-brand-600 active:scale-[0.97] cursor-pointer"
+            >
+              <span class="material-symbols-outlined text-[16px]">add</span>
+              Add model
+            </button>
+            <Menu label="Model actions" triggerIcon="more_vert">
+              <MenuItem label={allDisabled ? 'Enable all models' : 'Disable all models'} icon={allDisabled ? 'check_circle' : 'block'} onSelect={handleToggleAllModels} />
+              {#if ['cline', 'clinepass', 'qoder', 'qoder-cn', 'commandcode', 'vercel-ai-gateway', 'chutes', 'nvidia', 'ollama', 'openrouter'].includes(providerId)}
+                <MenuItem
+                  label={providerId === 'qoder' || providerId === 'qoder-cn' ? 'Fetch Qoder models' : 'Import from /models'}
+                  icon="download"
+                  disabled={!providerConnections.some((c) => c.isActive !== 0) || isImportingLiveCatalogModels}
+                  onSelect={handleImportLiveCatalogModels}
+                />
+              {/if}
+              <MenuItem
+                label={`Check all models (${visibleModels.length})`}
+                icon="troubleshoot"
+                disabled={visibleModels.length === 0 || isCheckingAll}
+                onSelect={handleCheckAllModels}
+              />
+              {#if canListLiveModels}
+                <MenuItem label="Find new models" icon="cached" disabled={isCheckingLatest || !providerConnections.some((c) => c.isActive !== 0)} onSelect={handleCheckLatestModels} />
+              {/if}
+              <MenuItem label="Disable dead models" icon="heart_broken" danger disabled={isCheckingAll} onSelect={handleAutoDisableDeadModels} />
+              {#if providerConnections.some((c) => c.isActive !== 0)}
+                <MenuItem label="Refresh deprecated" icon="sync" disabled={isSyncingModels} onSelect={handleSyncModelDeprecations} />
+              {/if}
+            </Menu>
+          </div>
+        </div>
+
+        <div class="p-4 pb-0 sm:px-5">
+          {#if activeModelTestError}
+            {@const isBlockedSeverity = checkAllSummary?.severity === 'blocked'}
+            {@const blockedCount = getBlockedModelIds(modelTestStatuses).length}
+            <div class="mb-3 flex items-start gap-2.5 rounded-brand border {isBlockedSeverity ? 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400' : 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400'} p-3 text-xs">
+              <span class="material-symbols-outlined shrink-0 text-base">{isBlockedSeverity ? 'schedule' : 'error'}</span>
+              <div class="flex flex-1 flex-wrap items-center justify-between gap-2 font-medium leading-relaxed">
+                <span>{activeModelTestError}</span>
+                {#if blockedCount > 0}
+                  <button type="button" onclick={handleRetryBlockedModels} disabled={isCheckingAll} class="rounded-sm bg-amber-500/20 px-2 py-0.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/30 disabled:opacity-50 cursor-pointer dark:text-amber-300">
+                    Retry blocked ({blockedCount})
+                  </button>
+                {/if}
+              </div>
+              <button type="button" onclick={() => { activeModelTestError = null; checkAllSummary = null; }} class="shrink-0 hover:opacity-75 cursor-pointer" title="Dismiss">
+                <span class="material-symbols-outlined text-sm">close</span>
+              </button>
+            </div>
+          {/if}
+          {#if isFreebuff}
+            <div class="mb-3">
+              <FreebuffSessionBanner
+                session={freebuffSession}
+                isLoading={isLoadingSession}
+                expiresInMin={sessionExpiresInMin}
+                onRefresh={loadFreebuffSession}
+                models={visibleModels.map((m) => ({ id: m.id, name: m.name ?? m.id }))}
+                onSwitch={switchFreebuffModel}
+                connections={providerConnections.map((c) => {
+                  const specific = c.providerSpecificData as Record<string, any> | undefined
+                  return {
+                    id: c.id,
+                    name: formatEmailLabel(c.name || c.email || 'Freebuff Account', $emailPrivacy),
+                    isActive: c.isActive === 1,
+                    currentModel: freebuffSessions[c.id]?.currentModel || (specific?.freebuffModel as string) || (specific?.assignedModel as string),
+                    status: freebuffSessions[c.id]?.status,
+                  }
+                })}
+                selectedConnectionId={targetFreebuffConn?.id}
+                onSelectConnection={selectFreebuffAccount}
+              />
+            </div>
+          {/if}
+        </div>
+
+        <!-- Sticky control surface -->
+        <div class="flex flex-col gap-2 border-y border-border-subtle bg-surface px-4 py-2.5 sm:px-5 md:sticky md:top-12 md:z-20">
+          <ModelSearchBar bind:value={modelListFilter.query} onSearch={(q) => (modelListFilter = { ...modelListFilter, query: q })} />
+          <ModelFilterChips filter={modelListFilter} onChange={(f) => (modelListFilter = f)} {availableCaps} />
+          <ModelBatchBar
+            selection={currentSelection}
+            busy={isCheckingAll}
+            canDisable
+            canDelete={selectedRowsHaveCustom}
+            onToggleAll={handleToolbarToggleAll}
+            onTest={handleTestSelectedModels}
+            onDisable={handleDisableSelectedModels}
+            onEnable={handleEnableSelectedModels}
+            onDelete={handleDeleteSelectedModels}
+            onClear={handleToolbarClearSelection}
+          />
+        </div>
+
+        <div class="p-4 sm:p-5">
+          {#if gridModels.length === 0 && allAvailableModels.length > 0}
+            <p class="mb-3 text-xs text-text-muted">No models match the current search and filters.</p>
+          {/if}
+
+          {#if pagedGridModels.length > 0}
+            <div class="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+              {#each pagedGridModels as model (model.id)}
+                {@const level = resolveThinkingSuffix(model.id)}
+                {@const fullModelId = `${storageAlias}/${model.id}${level ? `(${level})` : ''}`}
+                {@const rowCaps = modelCaps[model.id] ?? model.caps}
+                {@const testStatus = modelTestStatuses[model.id]}
+                {@const isTestingThis = testStatus === 'testing'}
+                {@const isSessionActive = checkIsActiveSession(model.id)}
+                {@const isDisabled = disabledModelIds.includes(model.id)}
+                <div class="group flex min-w-0 flex-col gap-2 rounded-brand border px-3 py-2.5 transition-colors hover:bg-sidebar/40 {testStatus === 'ok' ? 'border-green-500/40' : testStatus === 'blocked' ? 'border-amber-500/40' : testStatus === 'error' ? 'border-red-500/40' : 'border-border'}">
+                  <div class="flex min-w-0 items-start gap-2">
+                    <input
+                      type="checkbox"
+                      checked={selectedModelIds.has(model.id)}
+                      onchange={() => toggleModelSelected(model.id)}
+                      class="mt-1 size-3.5 shrink-0 accent-brand-500 cursor-pointer"
+                      aria-label="Select {model.id}"
+                    />
+                    <span class="material-symbols-outlined mt-0.5 shrink-0 text-base text-text-muted">smart_toy</span>
+                    <div class="min-w-0 flex-1">
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <code class="max-w-full truncate rounded-sm bg-sidebar px-1.5 py-0.5 font-mono text-[11px] text-text-muted" title={fullModelId}>{fullModelId}</code>
+                        {#if rowCaps?.free}
+                          <span class="rounded-sm border border-emerald-500/30 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">FREE</span>
+                        {:else if typeof rowCaps?.credit === 'number'}
+                          <span class="rounded-sm border border-border bg-surface-3 px-1.5 py-0.5 text-[10px] font-semibold text-text-muted" title="Credits per request">x{rowCaps.credit.toFixed(2)}</span>
+                        {/if}
+                        {#if isSessionActive}
+                          <span class="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                            Active
+                          </span>
+                        {/if}
+                        {#if isDisabled}
+                          <span class="rounded-sm border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400">Disabled</span>
+                        {/if}
+                        <DeprecatedBadge provider={providerId} model={model.id} />
+                      </div>
+                      <p class="mt-1 truncate text-[11px] italic text-text-muted/70" title={model.name}>{model.name}</p>
+                    </div>
+                  </div>
+                  <div class="flex min-w-0 items-center gap-1.5 pl-[22px]">
+                    <div class="flex items-center gap-1">{@render capIcons(rowCaps, true)}</div>
+                    {#if modelTestLatency[model.id] !== undefined}
+                      <span class="font-mono text-[11px] text-text-muted">{modelTestLatency[model.id]} ms</span>
+                    {/if}
+                    {#if modelTestErrors[model.id]}
+                      <span class="min-w-0 truncate text-[11px] font-medium {testStatus === 'blocked' ? 'text-amber-500 dark:text-amber-400' : 'text-red-500 dark:text-red-400'}" title={modelTestErrors[model.id]}>{modelTestErrors[model.id]}</span>
+                    {/if}
+                    <div class="ml-auto flex shrink-0 items-center gap-0.5">
+                      <button type="button" onclick={() => testModel(model.id)} disabled={isTestingThis} class="rounded-sm p-1 text-text-muted transition-colors hover:bg-sidebar hover:text-primary disabled:opacity-50 cursor-pointer" title={modelTestErrors[model.id] || (testStatus === 'ok' ? 'Test passed' : 'Test model')}>
+                        {#if isTestingThis}
+                          <span class="material-symbols-outlined text-[15px] animate-spin text-primary">progress_activity</span>
+                        {:else if testStatus === 'ok'}
+                          <span class="material-symbols-outlined text-[15px] text-green-500">check</span>
+                        {:else if testStatus === 'blocked'}
+                          <span class="material-symbols-outlined text-[15px] text-amber-500">schedule</span>
+                        {:else if testStatus === 'error'}
+                          <span class="material-symbols-outlined text-[15px] text-red-500">error</span>
+                        {:else}
+                          <span class="material-symbols-outlined text-[15px]">science</span>
+                        {/if}
+                      </button>
+                      <button type="button" onclick={() => copyModelId(model.id)} class="rounded-sm p-1 text-text-muted transition-colors hover:bg-sidebar hover:text-primary cursor-pointer" title={copiedModelId === model.id ? 'Copied!' : 'Copy model id'}>
+                        <span class="material-symbols-outlined text-[15px]">{copiedModelId === model.id ? 'check' : 'content_copy'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onclick={() => (isDisabled ? handleEnableModel(model.id) : handleDisableModel(model.id))}
+                        class="rounded-sm p-1 text-text-muted transition-colors hover:bg-sidebar hover:text-primary cursor-pointer {isDisabled ? 'text-amber-500' : ''}"
+                        title={isDisabled ? 'Enable this model' : 'Disable this model'}
+                      >
+                        <span class="material-symbols-outlined text-[15px]">{isDisabled ? 'visibility_off' : 'visibility'}</span>
+                      </button>
+                      {#if testStatus === 'error'}
+                        <button type="button" onclick={() => handleDeleteModel(model.id)} class="rounded-sm p-1 text-text-muted transition-colors hover:bg-red-500/10 hover:text-red-500 cursor-pointer" title={model.isCustom ? 'Delete unusable model' : 'Unusable — disable this registry model'}>
+                          <span class="material-symbols-outlined text-[15px]">delete</span>
+                        </button>
+                      {/if}
+                    </div>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {/if}
+
+          {#if gridModels.length > modelsVisibleLimit}
+            <button
+              type="button"
+              onclick={() => (modelsVisibleLimit += MODEL_PAGE_SIZE)}
+              class="mt-3 w-full rounded-brand border border-dashed border-border py-2 text-xs font-medium text-text-muted transition-colors hover:border-primary/50 hover:text-primary cursor-pointer"
+            >
+              Show {Math.min(MODEL_PAGE_SIZE, gridModels.length - modelsVisibleLimit)} more of {gridModels.length - modelsVisibleLimit} remaining
+            </button>
+          {/if}
+
+          <!-- Secondary panels, collapsed by default so the list stays the focus. -->
+          <div class="mt-5 flex flex-col gap-3">
+            {#if latestModels.length > 0 || latestError}
+              <details class="group rounded-brand border border-border-subtle bg-surface-2/40">
+                <summary class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs font-medium text-text-main">
+                  <span class="material-symbols-outlined text-[16px] text-text-muted transition-transform group-open:rotate-90">chevron_right</span>
+                  New models found
+                  {#if latestModels.length > 0}<span class="rounded-full bg-surface-3 px-1.5 text-[11px] tabular-nums text-text-muted">{latestModels.length}</span>{/if}
+                </summary>
+                <div class="border-t border-border-subtle px-3 py-2.5">
+                  {#if latestModels.length > 0}
+                    <div class="flex flex-col gap-1.5">
+                      {#each latestModels as m (m.id)}
+                        <div class="flex items-center gap-2">
+                          <code class="flex-1 truncate rounded-sm bg-sidebar px-1.5 py-1 font-mono text-xs">{m.id}</code>
+                          <button type="button" onclick={() => handleAddLatestModel(m.id, m.name)} class="inline-flex shrink-0 items-center gap-1 rounded-sm border border-primary/40 px-2 py-1 text-xs text-primary hover:bg-primary/10 cursor-pointer">
+                            <span class="material-symbols-outlined text-[13px]">add</span>
+                            Add
+                          </button>
+                        </div>
+                      {/each}
+                    </div>
+                  {:else}
+                    <p class="text-xs text-text-muted">{latestError}</p>
+                  {/if}
+                </div>
+              </details>
+            {/if}
+
+            {#if suggestedNotAdded.length > 0}
+              <details class="group rounded-brand border border-border-subtle bg-surface-2/40">
+                <summary class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs font-medium text-text-main">
+                  <span class="material-symbols-outlined text-[16px] text-text-muted transition-transform group-open:rotate-90">chevron_right</span>
+                  Suggested free models
+                  <span class="rounded-full bg-surface-3 px-1.5 text-[11px] tabular-nums text-text-muted">{suggestedNotAdded.length}</span>
+                  <span class="ml-auto hidden text-[11px] font-normal text-text-subtle sm:inline">≥200k context</span>
+                </summary>
+                <div class="flex flex-wrap gap-2 border-t border-border-subtle px-3 py-2.5">
+                  {#each suggestedNotAdded as m (m.id)}
+                    <button
+                      type="button"
+                      onclick={() => submitAddCustomModel(m.id)}
+                      class="inline-flex items-center gap-1 rounded-brand border border-border px-2.5 py-1.5 text-xs text-text-muted transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-primary cursor-pointer"
+                      title={m.contextLength ? `${m.name || m.id} · ${Math.round(m.contextLength / 1000)}k ctx` : (m.name || m.id)}
+                    >
+                      <span class="material-symbols-outlined text-[13px]">add</span>
+                      {m.id.split('/').pop()}
+                    </button>
+                  {/each}
+                </div>
+              </details>
+            {/if}
+
+            {#if disabledModelIds.length > 0}
+              <details class="group rounded-brand border border-border-subtle bg-surface-2/40">
+                <summary class="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs font-medium text-text-main">
+                  <span class="material-symbols-outlined text-[16px] text-text-muted transition-transform group-open:rotate-90">chevron_right</span>
+                  Disabled models
+                  <span class="rounded-full bg-surface-3 px-1.5 text-[11px] tabular-nums text-text-muted">{disabledModelIds.length}</span>
+                </summary>
+                <div class="flex flex-wrap gap-2 border-t border-border-subtle px-3 py-2.5">
+                  {#each disabledModelIds as dId (dId)}
+                    <button type="button" onclick={() => handleEnableModel(dId)} class="inline-flex items-center gap-1 rounded-brand border border-border px-2.5 py-1.5 text-xs text-text-muted transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-primary cursor-pointer" title="Enable {dId}">
+                      <span class="material-symbols-outlined text-[13px]">add</span>
+                      {dId.split('/').pop()}
+                    </button>
+                  {/each}
+                </div>
+              </details>
+            {/if}
+          </div>
+        </div>
+      </div>
+    {/if}
+  </section>
 </div>
 
 <!-- Modals -->
