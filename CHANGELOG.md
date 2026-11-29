@@ -2,6 +2,13 @@
 
 ## [v1.10.90] - 2026-11-29
 
+### fix(minimax): parse leaked MiniMax XML/delimiter tool calls into structured tool_calls
+
+- Added `MiniMaxToolStreamFilter` and `FilterMiniMaxOpenAIJSON` in `internal/translator/minimax_tool_filter.go` to intercept MiniMax raw tool-call markup (`]<]minimax[>[<tool_call>`, `<minimax:tool_call>`, `<tool_call><invoke ...>`) across streaming SSE chunks and non-streaming JSON responses.
+- Wired the filter into `ForwardOpenAI` (`internal/proxy/executor/openai.go`) for MiniMax requests declaring `tools`, converting leaked `<invoke>` blocks into structured `tool_calls` and rewriting `finish_reason` from `stop` to `tool_calls`.
+
+## [v1.10.90] - 2026-11-29
+
 ### feat(infinall): add Infinall Chat provider (`inf`) with rotating token persistence and tool calls
 
 - Added native `infinall` (`inf`) provider executor (`internal/proxy/executor/infinall.go`, `infinall_api.go`, `infinall_stream.go`) supporting `POST /api/v1/auth/refresh`, multipart `POST /api/v1/chat/api/chat`, and SSE `GET /api/v1/chat/api/runs/<id>/events` with streaming and non-streaming responses.
