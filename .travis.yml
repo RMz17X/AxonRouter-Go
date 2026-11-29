@@ -69,6 +69,17 @@
 # job with "secure: unbound variable" (proven by build #5). Keep the
 # parentheses.
 
+# Tag-only builds (owner order 2026-11-29): Travis runs ONLY release
+# tag builds. This build condition rejects every non-tag request
+# before any job is generated (rejected requests show under the
+# Requests tab, not Builds), so branch pushes cost no slot time and
+# no credits. build_pushes stays ON in the repo settings on purpose:
+# tag builds ride on it. Tag builds run the verification suite and
+# the publish leg below exactly as before. (The trigger note in the
+# header above predates this: the tag gate now lives here in the
+# config, not only in settings.)
+if: tag IS present
+
 os: linux
 dist: jammy
 language: go
