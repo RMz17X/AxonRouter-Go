@@ -269,7 +269,7 @@ Unit tests call handlers directly or mount a hand-built router, so they cannot s
 
 > **Harness status (D1 port landed, review cycle 1):** the suite's bootstrap (`internal/integration/harness_test.go`) boots on PostgreSQL: `internal/db/dbtest` provisions a throwaway schema per Env in the scratch database named by `INTEGRATION_DATABASE_URL` (falling back to `DATABASE_URL`), so the suite compiles against the PostgreSQL-only tree and rule 1's command runs wherever that variable points at a reachable server. The per-package suites quarantined behind the `sqlite_legacy` tag are still unported — they adopt the same `dbtest` helper as they come back, one package at a time. The rules below describe how the suite is written and must be preserved by those ports.
 
-1. **Run them with `make test-integration`** (or `go test -tags=integration ./internal/integration/...`). The tag keeps `go test ./...` fast; the CI `integration` job runs the suite on every PR, so a regression in routing, auth, account rotation, or usage accounting fails on the PR that introduces it instead of on a user's next request.
+1. **Run them with `make test-integration`** (or `go test -tags=integration ./internal/integration/...`). The tag keeps `go test ./...` fast; the suite runs as part of release-time verification — CI runs only at release (§10.6), never on PRs — so a regression in routing, auth, account rotation, or usage accounting is caught before the release ships instead of on a user's next request.
 2. **Use the harness helpers, never raw setup.** `newProviderEnv(t)` is the common fixture: an `Env` with one DeepSeek connection aimed at a fake upstream. `newEnv(t)` is the bare gateway. Both open the database, apply the real schema bootstrap, and seed a client API key; `newEnv` also pins the token savers off so upstream payloads stay comparable byte for byte. Add connections with `env.AddConnection(t, ...)` and combos with `env.AddCombo(t, ...)`.
 3. **Every helper takes the running test as its first argument.** `Env` holds no `*testing.T`: capturing the parent would make a failing `t.Run` call `FailNow` on the parent from the subtest's goroutine, which the `testing` package reports as "subtest may have called FailNow on a parent test" and attributes to the wrong line.
 4. **Never let a test reach the network.** A provider must be an `env.NewUpstream(t, ...)` fake, and the fake must assert what the gateway sent (`upstream.Last(t).Model(t)`, `.Header`). `AddConnection` reads the stored row back and fails when the fake URL did not persist, because an empty `data.baseUrl` falls through to the real provider URL from `providers.KnownProviders`. No real provider credential may be required for the suite to pass.
@@ -534,7 +534,7 @@ When tasked with syncing a feature, bugfix, or provider from upstream:
 6. **Commit & Versioning Discipline**:
    - Commits follow standard conventional commit messages (`feat:`, `fix:`, `refactor:`, `perf:`).
    - Versioning is sequential PATCH+1. `VERSION`, `version.json`, and git tags are aligned on release.
-   - Releases trigger the unified Travis CI release job in `.travis.yml` to build binaries and push Docker images to GHCR. All CI for this repo — verification, release publishing, and the site deploy — runs on Travis CI; there are no GitHub Actions workflows.
+   - Releases trigger the unified Travis CI release job in `.travis.yml` to build binaries and push Docker images to GHCR. Verification builds and tests run on InstaBox through GitHub Actions (`ci.yml` / `release.yml` on `runs-on: instabox-medium`); Travis is tag-only and remains the release publisher (§10.6).
 
 7. **Branch & PR Targeting (`main` ONLY — MANDATORY)**:
    - **Every pull request in this repository targets `main`.** Never open a PR
@@ -761,3 +761,20 @@ Where this section and an older habit disagree, this section wins.
    (RMz17X) holds an `always` bypass on `pr-and-checks` for the owner's
    own direct work and recoveries — it is never an agent's shortcut around
    a PR.
+6. **CI & release builds (owner rule, 2026-11-29).** Travis is
+   TAG-ONLY for this repo: `.travis.yml` carries the top-level build
+   condition `if: tag IS present`, and every non-tag request (branch
+   push, PR) is rejected by Travis before a build exists — it costs
+   no slot time and no credits. Never remove or weaken this
+   condition. Never turn OFF the Travis repo setting
+   `build_pushes`: tag builds ride on it, and turning it off
+   silently kills release publishing (the AxonGate v0.1.183
+   incident). Travis settings are not the gate; the config
+   condition is. Verification builds and tests run on InstaBox
+   through GitHub Actions (`runs-on: instabox-medium`): `ci.yml` is
+   `workflow_dispatch`-only by owner decision — run it at release
+   time — and `release.yml` runs on `v*` tag pushes (plus dispatch),
+   with its publish leg gated to tag refs. Travis remains the
+   standing release publisher for this repo; how a tag push divides
+   publishing between Travis and the `release.yml` publish leg is
+   the owner's decision at the first real release.
