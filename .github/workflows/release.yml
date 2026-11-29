@@ -1,0 +1,243 @@
+name: Release
+
+# Release pipeline — the GitHub Actions port of the .travis.yml
+# publish leg, created for the InstaBox migration (2026-11-29).
+# A v* tag push runs the verify suite (identical to ci.yml), then
+# publishes: make cross -> multi-arch Dockerfile.release push to
+# ghcr.io/rmz17x/axonrouter-go (tags <tag>, sha-<short>, latest) ->
+# GitHub Release with generated notes (prerelease iff the tag
+# contains a dash) carrying the five binaries + SHA256SUMS.txt.
+# Auth is the built-in GITHUB_TOKEN — the Travis-era PAT secrets are
+# not used. workflow_dispatch runs verify only: the publish job is
+# gated to tag refs, so a manual run publishes nothing.
+# .travis.yml stays in-tree, inert, as the fallback.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: instabox-medium
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # Full history: the fragment check diffs against the PR merge base.
+          fetch-depth: 0
+
+      # -- 1. Changelog fragment + version guard (PR events only;
+      #       AGENTS.md §7.6 + §10 — identical semantics to .travis.yml,
+      #       with the PR title/base taken from the event instead of the
+      #       API fetch Travis needed) --------------------------------
+      - name: Changelog fragment check (PR only)
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          BASE="$BASE_SHA"
+          CHANGED="$(git diff --name-only "${BASE}...HEAD")"
+          echo "changed files:"
+          printf '%s\n' "${CHANGED}"
+          if printf '%s\n' "${CHANGED}" | grep -qx 'CHANGELOG.md'; then
+            echo "error: this PR edits CHANGELOG.md — fragments only (.changes/<pr>-<slug>.md)."
+            exit 1
+          fi
+          case "${PR_TITLE}" in
+            chore:*|\[ImgBot\]*)
+              echo "exempt title, no fragment required: ${PR_TITLE}"
+              ;;
+            *)
+              DOCS_ONLY=true
+              while IFS= read -r f; do
+                [ -z "${f}" ] && continue
+                case "${f}" in
+                  docs/*|*.md) ;;
+                  *) DOCS_ONLY=false; break ;;
+                esac
+              done <<< "${CHANGED}"
+              if [ "${DOCS_ONLY}" = true ]; then
+                echo "documentation-only change, no fragment required"
+              elif printf '%s\n' "${CHANGED}" | grep -qE '^\.changes/[^/]+\.md$'; then
+                echo "changelog fragment present."
+              else
+                echo "error: no changelog fragment in .changes/ (see .changes/README.md, AGENTS.md §7.6)."
+                exit 1
+              fi
+              ;;
+          esac
+
+      - name: Version guard (PR only)
+        if: github.event_name == 'pull_request'
+        env:
+          VERSION_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: VERSION_HEAD_REF="$GITHUB_HEAD_REF" bash scripts/check-version-bump.sh
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Node 24 + Bun 1.4.2, pinned exactly as in the .travis.yml
+      # before_install: the web build (Vite 8 / rolldown) needs
+      # Node >= 20.12 with node:util styleText; the tarball pin keeps
+      # the toolchain deterministic.
+      - name: Install Node 24.22.3 + Bun 1.4.2
+        run: |
+          curl -fsSL https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.gz -o /tmp/node24.tar.gz
+          mkdir -p "$HOME/.node24" && tar -xzf /tmp/node24.tar.gz -C "$HOME/.node24" --strip-components=1
+          echo "$HOME/.node24/bin" >> "$GITHUB_PATH"
+                    curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.2"
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+
+      - name: Tool versions
+        run: |
+          go version
+          node --version
+          bun --version
+
+      - name: Cache Bun downloads
+        uses: actions/cache@v5
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('web/bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      # -- 2-3. Web build, web tests, svelte ratchet -------------------
+      - name: Web build
+        working-directory: web
+        run: bun install --frozen-lockfile && bun run build
+
+      - name: Web tests
+        working-directory: web
+        run: bun test src scripts
+
+      - name: Svelte-check ratchet
+        working-directory: web
+        run: bun run ratchet:svelte
+
+      # -- 4. Vet + full Go test suite ---------------------------------
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go test
+        run: go test ./...
+
+      # -- 5. Release binary + PGO assertion ---------------------------
+      - name: Release binary + PGO assertion
+        run: |
+          go build -ldflags="-s -w" -o /tmp/axonrouter-go ./cmd/axonrouter-go/
+          go version -m /tmp/axonrouter-go | grep -q -- '-pgo=' || {
+            echo "error: PGO profile not applied to the release binary."
+            echo "Check that cmd/axonrouter-go/default.pgo is committed and that"
+            echo "no build step passes -pgo=off."
+            exit 1
+          }
+          go version -m /tmp/axonrouter-go | grep -- '-pgo='
+
+      # -- 6. Dashboard E2E (only when a scratch database is configured)
+      - name: Dashboard E2E
+        env:
+          E2E_DATABASE_URL: ${{ secrets.E2E_DATABASE_URL }}
+        run: |
+          if [ -n "${E2E_DATABASE_URL:-}" ]; then
+            set -euo pipefail
+            go build -o axonrouter-go ./cmd/axonrouter-go/
+            (cd web && bunx playwright install --with-deps chromium)
+            (cd web && DATABASE_URL="$E2E_DATABASE_URL" bun run e2e)
+          else
+            echo "E2E skipped: E2E_DATABASE_URL is not configured"
+          fi
+
+  publish:
+    name: Publish
+    needs: verify
+    # Tag refs only (see the header comment): a workflow_dispatch run
+    # verifies via the job above and publishes nothing.
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: instabox-medium
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Same pinned toolchain as the verify job: make cross depends
+      # on the Makefile web-build target, which needs Bun (and Node).
+      - name: Install Node 24.22.3 + Bun 1.4.2
+        run: |
+          curl -fsSL https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.gz -o /tmp/node24.tar.gz
+          mkdir -p "$HOME/.node24" && tar -xzf /tmp/node24.tar.gz -C "$HOME/.node24" --strip-components=1
+          echo "$HOME/.node24/bin" >> "$GITHUB_PATH"
+                    curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.2"
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+
+      # -- 7. Publish leg — release tags only (.travis.yml step 7,
+      #       with GHCR auth via the built-in GITHUB_TOKEN) -----------
+      - name: Build binaries + push image
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USERNAME: ${{ github.actor }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          export DOCKER_BUILDKIT=1
+          # Warm the module cache first (retried): the five cross
+          # builds that follow then never touch the network individually.
+          ok=""
+          for attempt in 1 2 3; do
+            if go mod download all; then ok=1; break; fi
+            echo "attempt ${attempt} failed; retrying in 5s"
+            sleep 5
+          done
+          [ -n "$ok" ] || { echo "error: go mod download failed 3 times"; exit 1; }
+          make cross
+          docker run --privileged --rm tonistiigi/binfmt --install all
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
+          IMAGE="ghcr.io/rmz17x/axonrouter-go"
+          SHORT="$(git rev-parse --short HEAD)"
+          docker buildx create --use
+          docker buildx build --platform linux/amd64,linux/arm64 \
+            -f Dockerfile.release --push \
+            -t "$IMAGE:$TAG" -t "$IMAGE:sha-$SHORT" -t "$IMAGE:latest" \
+            --label org.opencontainers.image.source=https://github.com/RMz17X/AxonRouter-Go \
+            --label org.opencontainers.image.description="AxonRouter-Go unified container image" \
+            --label org.opencontainers.image.licenses=MIT \
+            .
+
+      - name: Create GitHub Release with binaries
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ASSETS="axonrouter-go-linux-amd64 axonrouter-go-linux-arm64 axonrouter-go-darwin-amd64 axonrouter-go-darwin-arm64 axonrouter-go-windows-amd64.exe SHA256SUMS.txt"
+          PRERELEASE=""
+          case "$TAG" in *-*) PRERELEASE="--prerelease" ;; esac
+          # Generated notes; prerelease iff the tag contains a dash —
+          # the .travis.yml publish-leg semantics. On a re-run where
+          # the release already exists, upload (clobber) instead.
+          gh release create "$TAG" --title "$TAG" --generate-notes $PRERELEASE $ASSETS \
+            || gh release upload "$TAG" --clobber $ASSETS
