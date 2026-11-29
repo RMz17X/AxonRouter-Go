@@ -452,6 +452,12 @@ func StripCompetitivePrompts(req *GeminiRequest) *GeminiRequest {
 // this value, so it must stay family-shaped. Only AntigravityUpstreamModel
 // applies the effort suffix the backend actually needs.
 var AntigravityModelSynonyms = map[string]string{
+	// Gemini 4 Hydrogen (agy v1.5.20+) serves one backend id per tier, including xhigh.
+	"gemini-4-hydrogen":        "gemini-4-hydrogen-medium",
+	"gemini-4-hydrogen-xhigh":  "gemini-4-hydrogen-xhigh",
+	"gemini-4-hydrogen-high":   "gemini-4-hydrogen-high",
+	"gemini-4-hydrogen-medium": "gemini-4-hydrogen-medium",
+	"gemini-4-hydrogen-low":    "gemini-4-hydrogen-low",
 	// Gemini 4 Argon serves one backend id per tier; the bare catalog id is medium tier.
 	"gemini-4-argon":        "gemini-4-argon-medium",
 	"gemini-4-argon-high":   "gemini-4-argon-high",
@@ -523,6 +529,12 @@ func NormalizeAntigravityModel(model string) string {
 // decolua/9router#a07ed95b, refreshed by #24034f69). Every value was probed
 // live against daily-cloudcode-pa.googleapis.com on 2026-10-09.
 var antigravityUpstreamModelIDs = map[string]string{
+	// Gemini 4 Hydrogen (agy v1.5.20+) serves one backend id per tier, including xhigh.
+	"gemini-4-hydrogen":        "gemini-4-hydrogen-medium",
+	"gemini-4-hydrogen-xhigh":  "gemini-4-hydrogen-xhigh",
+	"gemini-4-hydrogen-high":   "gemini-4-hydrogen-high",
+	"gemini-4-hydrogen-medium": "gemini-4-hydrogen-medium",
+	"gemini-4-hydrogen-low":    "gemini-4-hydrogen-low",
 	// Gemini 4 Argon serves one backend id per tier; the bare catalog id is medium tier.
 	"gemini-4-argon":        "gemini-4-argon-medium",
 	"gemini-4-argon-high":   "gemini-4-argon-high",
@@ -597,8 +609,9 @@ func AntigravityUpstreamModel(model string) string {
 // xhigh/max fold onto high and minimal onto low. Empty when nothing asks for
 // a tier.
 func AntigravityEffortTier(model string, clientBody []byte) string {
+	base := stripParenthesisedSuffix(strings.ToLower(strings.TrimSpace(model)))
 	if idx := strings.Index(model, "("); idx != -1 && strings.HasSuffix(model, ")") {
-		return antigravityNormalizeTier(strings.ToLower(strings.TrimSpace(model[idx+1 : len(model)-1])))
+		return antigravityNormalizeTierForBase(base, strings.ToLower(strings.TrimSpace(model[idx+1:len(model)-1])))
 	}
 	if len(clientBody) == 0 {
 		return ""
@@ -630,7 +643,7 @@ func AntigravityEffortTier(model string, clientBody []byte) string {
 		}
 	}
 	if effort != "" {
-		return antigravityNormalizeTier(strings.ToLower(strings.TrimSpace(effort)))
+		return antigravityNormalizeTierForBase(base, strings.ToLower(strings.TrimSpace(effort)))
 	}
 	if thinking, ok := probe["thinking"].(map[string]any); ok {
 		if b, ok := antigravityToFloat(thinking["budget_tokens"]); ok && b > 0 {
@@ -647,9 +660,12 @@ func AntigravityEffortTier(model string, clientBody []byte) string {
 	return ""
 }
 
-func antigravityNormalizeTier(level string) string {
+func antigravityNormalizeTierForBase(base, level string) string {
 	switch level {
 	case "xhigh", "max":
+		if _, ok := antigravityUpstreamModelIDs[base+"-xhigh"]; ok {
+			return "xhigh"
+		}
 		return "high"
 	case "minimal":
 		return "low"

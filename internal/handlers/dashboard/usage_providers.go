@@ -1778,6 +1778,8 @@ var antigravityDashboardBaseURL = "https://cloudcode-pa.googleapis.com"
 var antigravityDailyBaseURL = "https://daily-cloudcode-pa.googleapis.com"
 
 var antigravityImportantModels = map[string]bool{
+	"gemini-4-hydrogen-xhigh": true, "gemini-4-hydrogen-high": true, "gemini-4-hydrogen-medium": true, "gemini-4-hydrogen-low": true,
+	"gemini-4-hydrogen":     true,
 	"gemini-4-argon-high": true, "gemini-4-argon-medium": true, "gemini-4-argon-low": true,
 	"gemini-4-argon":        true,
 	"gemini-3.8-flash-high": true, "gemini-3.8-flash-medium": true, "gemini-3.8-flash-low": true,
