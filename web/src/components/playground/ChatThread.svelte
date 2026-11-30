@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { copyToClipboard } from '../../lib/clipboard'
   import type { PlaygroundMessage } from './types'
   import { renderMarkdown } from './markdown'
 
@@ -73,7 +74,8 @@
 
   async function copyReply(idx: number, content: string) {
     try {
-      await navigator.clipboard.writeText(content)
+      const ok = await copyToClipboard(content)
+      if (!ok) return
       copiedIdx = idx
       setTimeout(() => {
         if (copiedIdx === idx) copiedIdx = -1

@@ -1122,7 +1122,7 @@
             {#if preview.kind === 'image'}
               <img
                 src={preview.url}
-                alt="Generated image result"
+                alt="Generated preview"
                 loading="lazy"
                 class="w-full max-h-80 rounded-brand border border-border-subtle bg-bg-alt object-contain"
               />
@@ -1134,7 +1134,7 @@
                 preload="metadata"
                 aria-label="Generated video result"
                 class="w-full max-h-80 rounded-brand border border-border-subtle bg-bg-alt"
-              ></video>
+              ><track kind="captions" /></video>
             {/if}
           {/each}
         </div>
