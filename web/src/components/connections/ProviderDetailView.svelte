@@ -2870,15 +2870,6 @@
 <div class="flex min-w-0 flex-col gap-5 px-1 pb-8 sm:gap-6 sm:px-0">
   <!-- ============================ HERO ============================ -->
   <header class="min-w-0">
-    <button
-      type="button"
-      onclick={onBack}
-      class="mb-3 inline-flex items-center gap-1 text-sm text-text-muted transition-colors hover:text-primary cursor-pointer"
-    >
-      <span class="material-symbols-outlined text-lg">arrow_back</span>
-      Back to Providers
-    </button>
-
     <div class="overflow-hidden rounded-brand-lg border border-border-subtle bg-surface shadow-[var(--shadow-soft)]">
       <div class="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
         <div class="flex min-w-0 items-center gap-3 sm:gap-4">
