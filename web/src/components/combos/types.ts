@@ -741,3 +741,26 @@ export function smartPolicyLabel(info: ComboStrategyInfo): string {
   }
   return 'Smart (≥80%)'
 }
+
+export const ROUTER_PRESETS = [
+  { id: 'liquid/d1', label: 'Liquid d1 (Recommended)' },
+  { id: 'liquid/d1.1', label: 'Liquid d1.1' },
+  { id: 'liquid/d1-ultra', label: 'Liquid d1-ultra' },
+  { id: 'oc/jev-1.13-free', label: 'OpenCode jev-1.13-free' },
+  { id: 'v1m/rev-latest', label: 'v1m Rev Latest' },
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
+] as const
+
+/** Classify combo models into Easy and Hard pools; unmatched models stay unassigned (Auto). */
+export function autoDetectSmartPools(models: string[]): { easy: string[]; hard: string[] } {
+  const easy: string[] = []
+  const hard: string[] = []
+  for (const m of models) {
+    if (isLikelyEasyModel(m)) {
+      easy.push(m)
+    } else if (isLikelyHardModel(m)) {
+      hard.push(m)
+    }
+  }
+  return { easy, hard }
+}

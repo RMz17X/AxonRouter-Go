@@ -1,13 +1,12 @@
 <script lang="ts">
-  import { Layers, Search, X } from 'lucide-svelte'
-  import { api, type Combo, type ProviderConnection, type ProviderNode, type SmartRule } from '../../api/client'
+  import { Layers } from 'lucide-svelte'
+  import { api, type Combo, type ProviderNode, type Settings, type SmartRule } from '../../api/client'
   import {
     clearJudgeModel,
     comboStrategyOptions,
     getComboModels,
     INHERIT_STRATEGY,
-    isLikelyEasyModel,
-    isLikelyHardModel,
+    autoDetectSmartPools,
     parseCapacityAdapterSettings,
     updateComboStrategy,
     updateFirstTokenGrace,
@@ -28,18 +27,19 @@
   import CapacityAdapterSection from './CapacityAdapterSection.svelte'
   import ConfirmModal from '../../lib/ui/ConfirmModal.svelte'
   import { copyToClipboard } from '../../lib/clipboard'
+  import { notifications } from '../../lib/notifications'
   interface Props {
     combos?: Combo[]
-    connections?: ProviderConnection[]
     providerNodes?: ProviderNode[]
+    settings?: Settings
     onRefresh: () => void
     isCreatingOpen?: boolean
   }
 
   let {
     combos = [],
-    connections = [],
     providerNodes = [],
+    settings,
     onRefresh,
     isCreatingOpen = $bindable(false),
   }: Props = $props()
@@ -192,24 +192,28 @@
     selectedIds = new Set()
   }
 
-  async function loadSettings() {
-    try {
-      const s = await api.getSettings()
-      if (s?.comboStrategies && typeof s.comboStrategies === 'object') {
-        comboStrategies = s.comboStrategies as Record<string, ComboStrategyInfo>
-      }
-      if (typeof s?.comboStrategy === 'string') {
-        globalComboStrategy = s.comboStrategy
-      }
-      if (s?.capacityAdapter && typeof s.capacityAdapter === 'object') {
-        capacityAdapter = parseCapacityAdapterSettings(s.capacityAdapter as Record<string, unknown>)
-      }
-    } catch (e) {
-      console.error('Failed to load settings:', e)
+  function applySettings(s: Settings | undefined) {
+    if (!s) return
+    if (s.comboStrategies && typeof s.comboStrategies === 'object') {
+      comboStrategies = s.comboStrategies as Record<string, ComboStrategyInfo>
+    }
+    if (typeof s.comboStrategy === 'string') {
+      globalComboStrategy = s.comboStrategy
+    }
+    if (s.capacityAdapter && typeof s.capacityAdapter === 'object') {
+      capacityAdapter = parseCapacityAdapterSettings(s.capacityAdapter as Record<string, unknown>)
     }
   }
 
-  $effect(() => { loadSettings() })
+  $effect(() => {
+    if (settings) {
+      applySettings(settings)
+    } else {
+      void api.getSettings().then(applySettings).catch((e) => {
+        console.error('Failed to load settings:', e)
+      })
+    }
+  })
 
   // Persona bindings (bound model/combo name -> persona name), shown as
   // chips on the combo card and its member rows. Best-effort: a failed
@@ -252,8 +256,28 @@
     }, 2000)
   }
 
+  async function patchComboStrategies(
+    updated: Record<string, ComboStrategyInfo>,
+    errorPrefix: string,
+    refreshAfter = false
+  ): Promise<boolean> {
+    const previous = comboStrategies
+    comboStrategies = updated
+    try {
+      await api.patchSettings({ comboStrategies: updated })
+      if (refreshAfter) onRefresh()
+      return true
+    } catch (e) {
+      if (comboStrategies === updated) comboStrategies = previous
+      const msg = e instanceof Error ? e.message : String(e)
+      notifications.error(`${errorPrefix}: ${msg}`)
+      return false
+    }
+  }
+
   async function handleSetStrategy(combo: Combo, newStrategy: string) {
     const updated = updateComboStrategy(comboStrategies, combo.name, newStrategy)
+    const previous = comboStrategies
     comboStrategies = updated
     try {
       await api.patchSettings({ comboStrategies: updated })
@@ -265,82 +289,33 @@
       }
       onRefresh()
     } catch (e) {
-      console.error('Failed to update combo strategy:', e)
+      if (comboStrategies === updated) comboStrategies = previous
+      notifications.error(`Failed to update combo strategy: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
-  // Respect stored order lives beside the strategy dropdown because it
-  // modifies how that strategy behaves: the rotation is skipped and the
-  // stored list is walked as-is. The capability reorder still runs, so a
-  // request that needs vision floats a capable model to the front.
+
   async function handleToggleStoredOrder(combo: Combo, respect: boolean) {
     const updated = { ...comboStrategies }
     updated[combo.name] = { ...(updated[combo.name] || {}), respectStoredOrder: respect }
-    comboStrategies = updated
-    try {
-      await api.patchSettings({ comboStrategies: updated })
-      onRefresh()
-    } catch (e) {
-      console.error('Failed to update stored-order flag:', e)
-    }
+    await patchComboStrategies(updated, 'Failed to update stored-order flag', true)
   }
 
-  // Cost-aware ordering, the toggle beside "Respect stored order" on the
-  // card: the stored bool is explicit in both directions (the JS combo
-  // modal writes the value, never an absence), and the router resolves
-  // per-combo → global comboCostAware → on.
   async function handleToggleCostAware(combo: Combo, costAware: boolean) {
     const updated = { ...comboStrategies }
     updated[combo.name] = { ...(updated[combo.name] || {}), costAware }
-    comboStrategies = updated
-    try {
-      await api.patchSettings({ comboStrategies: updated })
-      onRefresh()
-    } catch (e) {
-      console.error('Failed to update cost-aware flag:', e)
-    }
-  }
-
-  async function handleSetResponseTimeout(combo: Combo, timeoutMs: number) {
-    const previous = comboStrategies
-    const updated = updateFirstTokenTimeout(comboStrategies, combo.name, timeoutMs)
-    if (updated === previous) return
-    comboStrategies = updated
-    try {
-      await api.patchSettings({ comboStrategies: updated })
-    } catch (e) {
-      if (comboStrategies === updated) comboStrategies = previous
-      console.error('Failed to update model response timeout:', e)
-    }
+    await patchComboStrategies(updated, 'Failed to update cost-aware flag', true)
   }
 
   async function handleSetJudge(comboName: string, judgeModel: string) {
-    const updated = updateJudgeModel(comboStrategies, comboName, judgeModel)
-    comboStrategies = updated
-    try {
-      await api.patchSettings({ comboStrategies: updated })
-    } catch (e) {
-      console.error('Failed to update judge model:', e)
-    }
+    await patchComboStrategies(updateJudgeModel(comboStrategies, comboName, judgeModel), 'Failed to update judge model')
   }
 
   async function clearJudge(comboName: string) {
-    const updated = clearJudgeModel(comboStrategies, comboName)
-    comboStrategies = updated
-    try {
-      await api.patchSettings({ comboStrategies: updated })
-    } catch (e) {
-      console.error('Failed to clear judge:', e)
-    }
+    await patchComboStrategies(clearJudgeModel(comboStrategies, comboName), 'Failed to clear judge')
   }
 
   async function handleSetRouterModel(comboName: string, routerModel: string) {
-    const updated = updateRouterModel(comboStrategies, comboName, routerModel)
-    comboStrategies = updated
-    try {
-      await api.patchSettings({ comboStrategies: updated })
-    } catch (e) {
-      console.error('Failed to set smart router model:', e)
-    }
+    await patchComboStrategies(updateRouterModel(comboStrategies, comboName, routerModel), 'Failed to set smart router model')
   }
 
   async function handleSaveSmartPolicy(
@@ -354,21 +329,17 @@
       hardModels?: string[]
     }
   ) {
-    const updated = updateSmartPolicy(comboStrategies, comboName, cfg)
-    comboStrategies = updated
-    try {
-      await api.patchSettings({ comboStrategies: updated })
-    } catch (e) {
-      console.error('Failed to save smart policy:', e)
-    }
+    await patchComboStrategies(updateSmartPolicy(comboStrategies, comboName, cfg), 'Failed to save smart policy')
   }
 
   async function saveCapacityAdapter(next: CapacityAdapterState) {
+    const previous = capacityAdapter
     capacityAdapter = next
     try {
       await api.patchSettings({ capacityAdapter: next })
     } catch (e) {
-      console.error('Failed to update capacity adapter:', e)
+      if (capacityAdapter === next) capacityAdapter = previous
+      notifications.error(`Failed to update capability adapter: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
 
@@ -390,15 +361,9 @@
     let hard = strat?.hardModels ? [...strat.hardModels] : []
     const effectiveStrat = strat?.fallbackStrategy || 'fallback'
     if (effectiveStrat === 'smart' && easy.length === 0 && hard.length === 0 && models.length > 0) {
-      const detectedEasy: string[] = []
-      const detectedHard: string[] = []
-      for (const m of models) {
-        if (isLikelyEasyModel(m)) detectedEasy.push(m)
-        else if (isLikelyHardModel(m)) detectedHard.push(m)
-        else detectedEasy.push(m)
-      }
-      easy = detectedEasy
-      hard = detectedHard
+      const detected = autoDetectSmartPools(models)
+      easy = detected.easy
+      hard = detected.hard
     }
     modalEasyModels = easy
     modalHardModels = hard
@@ -590,20 +555,13 @@
   async function handleDeleteCombos() {
     if (!confirmState) return
     const ids = confirmState.ids
-    let deleted = 0
-    for (const id of ids) {
-      try {
-        await api.deleteCombo(id)
-        deleted++
-      } catch (e) {
-        console.error(`Failed to delete combo ${id}:`, e)
-      }
-    }
+    const results = await Promise.allSettled(ids.map((id) => api.deleteCombo(id)))
+    const deleted = results.filter((r) => r.status === 'fulfilled').length
     confirmState = null
     clearSelection()
     onRefresh()
     if (deleted < ids.length) {
-      alert(`Deleted ${deleted} of ${ids.length} combo(s). The rest could not be removed.`)
+      notifications.error(`Deleted ${deleted} of ${ids.length} combo(s). The rest could not be removed.`)
     }
   }
 
@@ -641,7 +599,7 @@
       bulkStrategy = ''
       onRefresh()
     } catch (e) {
-      alert(
+      notifications.error(
         'Failed to set strategy: ' + (e instanceof Error ? e.message : String(e))
       )
     }
@@ -650,35 +608,13 @@
 </script>
 
 <div class="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
-  <CombosHeader onCreateClick={openCreateModal} />
-  <div class="flex flex-wrap items-center justify-end gap-2">
-    <div class="relative w-full sm:w-64">
-      <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
-      <input
-        type="text"
-        bind:value={searchQuery}
-        placeholder="Search combos…"
-        aria-label="Search combos"
-        class="w-full rounded-brand border border-transparent bg-surface-2 py-2 pl-9 pr-9 text-sm text-text-main transition-all duration-150 ease-out placeholder-text-muted/70 focus:border-brand-500/40 focus:outline-none focus:ring-2 focus:ring-brand-500/30"
-      />
-      {#if searchQuery}
-        <button
-          type="button"
-          onclick={() => (searchQuery = '')}
-          aria-label="Clear search"
-          class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-text-muted transition-colors hover:text-text-main"
-        >
-          <X class="h-4 w-4" />
-        </button>
-      {/if}
-    </div>
-    <Button onclick={handleReconcile} variant="ghost" size="sm" loading={isReconciling}>
-      Reconcile rules
-    </Button>
-    {#if reconcileNote}
-      <span class="text-[11px] text-text-muted">{reconcileNote}</span>
-    {/if}
-  </div>
+  <CombosHeader
+    bind:searchQuery
+    {isReconciling}
+    {reconcileNote}
+    onCreateClick={openCreateModal}
+    onReconcile={handleReconcile}
+  />
 
   <!-- Upstream selection bar: the count is on the checkbox, and the bulk
        actions only exist while something is selected, so the destructive
@@ -780,7 +716,6 @@
             globalStrategy={globalComboStrategy}
             {copiedId}
             onSetStrategy={handleSetStrategy}
-            onSetResponseTimeout={handleSetResponseTimeout}
             onToggleStoredOrder={handleToggleStoredOrder}
             onToggleCostAware={handleToggleCostAware}
             onOpenJudgePicker={(c) => { editingCombo = c; openModelPicker('judge') }}
@@ -843,7 +778,6 @@
 <ModelPickerModal
   isOpen={showModelPicker}
   target={modelPickerTarget}
-  {connections}
   combos={llmCombos}
   {providerNodes}
   currentComboName={editingCombo?.name}

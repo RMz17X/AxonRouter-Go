@@ -34,8 +34,8 @@
     SMART_RULE_MODES,
     smartRuleSummary,
     sortComboMembers,
-    isLikelyEasyModel,
-    isLikelyHardModel,
+    autoDetectSmartPools,
+    ROUTER_PRESETS,
   } from './types'
   import type { ComboSortKey, ModelMetaMap } from './types'
 
@@ -104,14 +104,7 @@
     onOpenSmartPolicy,
   }: Props = $props()
 
-  const ROUTER_PRESETS = [
-    { id: '', label: 'Auto (liquid/d1)' },
-    { id: 'liquid/d1', label: 'Liquid d1 (Fast Decision)' },
-    { id: 'liquid/d1.1', label: 'Liquid d1.1' },
-    { id: 'liquid/d1-ultra', label: 'Liquid d1-ultra' },
-    { id: 'oc/jev-1.13-free', label: 'OpenCode jev-1.13-free' },
-    { id: 'v1m/rev-latest', label: 'v1m Rev Latest' },
-  ]
+  const CREATE_ROUTER_PRESETS = [{ id: '', label: 'Auto (liquid/d1)' }, ...ROUTER_PRESETS]
 
   // svelte-ignore state_referenced_locally — intentional draft seed: CombosView remounts this modal per open via {#key}, so the initial prop read IS the per-open reset.
   let modalName = $state(editingCombo?.name || '')
@@ -120,19 +113,9 @@
   let selectedStrategy = $state(initialStrategy || 'fallback')
   let strategyOptions = $derived(comboStrategyOptions(globalStrategy))
   function autoDetectPools() {
-    const newEasy: string[] = []
-    const newHard: string[] = []
-    for (const m of models) {
-      if (isLikelyEasyModel(m)) {
-        newEasy.push(m)
-      } else if (isLikelyHardModel(m)) {
-        newHard.push(m)
-      } else {
-        newEasy.push(m)
-      }
-    }
-    onUpdateEasyModels?.(newEasy)
-    onUpdateHardModels?.(newHard)
+    const { easy, hard } = autoDetectSmartPools(models)
+    onUpdateEasyModels?.(easy)
+    onUpdateHardModels?.(hard)
   }
 
   function clearPools() {
@@ -598,7 +581,7 @@
                 onchange={(e) => onUpdateRouterModel?.(e.currentTarget.value)}
                 class="bg-surface border border-border rounded px-2 py-0.5 text-xs text-text-main focus:outline-none focus:border-brand-500 cursor-pointer"
               >
-                {#each ROUTER_PRESETS as r}
+                {#each CREATE_ROUTER_PRESETS as r}
                   <option value={r.id}>{r.label}</option>
                 {/each}
               </select>

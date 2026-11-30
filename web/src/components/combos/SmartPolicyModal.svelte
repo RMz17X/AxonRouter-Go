@@ -3,7 +3,7 @@
   import Modal from '../../lib/ui/Modal.svelte'
   import Button from '../../lib/ui/Button.svelte'
   import Badge from '../../lib/ui/Badge.svelte'
-  import { hasReasoning, hasVision, isLikelyEasyModel, isLikelyHardModel } from './types'
+  import { autoDetectSmartPools, hasReasoning, hasVision, ROUTER_PRESETS } from './types'
 
   interface Props {
     isOpen: boolean
@@ -42,14 +42,6 @@
 
   const QUICK_THRESHOLDS = [60, 70, 75, 80, 85, 90]
 
-  const ROUTER_PRESETS = [
-    { id: 'liquid/d1', label: 'Liquid d1 (Recommended)' },
-    { id: 'liquid/d1.1', label: 'Liquid d1.1' },
-    { id: 'liquid/d1-ultra', label: 'Liquid d1-ultra' },
-    { id: 'oc/jev-1.13-free', label: 'OpenCode jev-1.13-free' },
-    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
-  ]
-
   let selectedPolicy = $state('smart')
   let threshold = $state(80)
   let routerModel = $state('')
@@ -81,17 +73,9 @@
   }
 
   function autoDetectPools() {
-    const newEasy: string[] = []
-    const newHard: string[] = []
-    for (const m of models) {
-      if (isLikelyEasyModel(m)) {
-        newEasy.push(m)
-      } else if (isLikelyHardModel(m)) {
-        newHard.push(m)
-      }
-    }
-    easyModels = newEasy
-    hardModels = newHard
+    const { easy, hard } = autoDetectSmartPools(models)
+    easyModels = easy
+    hardModels = hard
   }
 
   function clearPools() {
