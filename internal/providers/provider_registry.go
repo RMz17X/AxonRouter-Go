@@ -539,7 +539,7 @@ var ProviderRegistry = map[string]ProviderMeta{
 		ServiceKinds: []string{"llm"},
 		Website:      "https://freepi.ai",
 		Notice: &Notice{
-			Text:      "Free, ad-supported pi backend. Connect with the freepi.ai session token the CLI stores after sign-in; the daily allowance covers the free seats and purchased credits cover the rest.",
+			Text:      "Free, ad-supported pi backend. Two login types, same credential: sign in with your freepi.ai account (Google / email / GitHub), or paste the session token the CLI already holds. The daily allowance covers the free seats; purchased credits cover the rest.",
 			SignupURL: "https://freepi.ai",
 			APIKeyURL: "https://freepi.ai/dashboard",
 		},

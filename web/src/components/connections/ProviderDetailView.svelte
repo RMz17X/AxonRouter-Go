@@ -3840,8 +3840,10 @@
         {#if providerId === 'free-pi'}
           <div class="space-y-1.5 px-1">
             <p class="text-[11px] text-text-muted">
-              Signs in with your freepi.ai account — free-pi is ad-supported with a daily free allowance, and its
-              consent screen (coding sessions may be used to train models) applies to this connection.
+              Two login types, same credential. Signing in with your freepi.ai account is the default — free-pi
+              is ad-supported with a daily free allowance, and its consent screen (coding sessions may be used
+              to train models) applies to this connection. Pasting the session token does exactly the same job
+              without touching the sign-in endpoints.
             </p>
             <div class="flex items-center gap-1.5">
               <span class="text-[11px] text-text-subtle">Method:</span>
@@ -3871,6 +3873,7 @@
                  attempts") and the way in for an operator whose CLI is already
                  logged in. -->
             <div class="mt-1.5 border-t border-border-subtle pt-1.5">
+              <p class="text-[11px] font-semibold text-text-main">Or paste the session token</p>
               <p class="text-[11px] text-text-muted">
                 Already signed in, or rate-limited? Paste the session token instead. The CLI keeps it at
                 <code class="mx-1 rounded bg-surface-2 px-1 py-0.5 font-mono text-[10px]">~/.free-pi/agent/credentials.json</code
