@@ -3226,71 +3226,60 @@
             <p class="text-xs text-text-muted">No models match the current search and filters.</p>
           {/if}
           {#if pagedCompatibleRows.length > 0}
-            <div class="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+            <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
               {#each pagedCompatibleRows as row (row.id)}
                 {@const tStatus = compatibleTestResults[row.id]}
                 {@const tError = compatibleTestErrors[row.id]}
                 {@const isTestingRow = compatibleTesting[row.id]}
-                <div class="flex min-w-0 flex-col gap-2 rounded-brand border px-3 py-2.5 transition-colors hover:bg-sidebar/40 {tStatus === 'ok' ? 'border-green-500/40' : tStatus === 'blocked' ? 'border-amber-500/40' : tStatus === 'error' ? 'border-red-500/40' : 'border-border'}">
-                  <div class="flex min-w-0 items-start gap-2">
+                {@const fullCompatId = `${displayAlias()}/${row.id}`}
+                <div class="group flex min-w-0 flex-col justify-between gap-1.5 rounded-lg border bg-surface px-2.5 py-2 transition-all hover:bg-sidebar/50 {row.disabled ? 'opacity-65' : ''} {tStatus === 'ok' ? 'border-emerald-500/40 bg-emerald-500/[0.02]' : tStatus === 'blocked' ? 'border-amber-500/40 bg-amber-500/[0.02]' : tStatus === 'error' ? 'border-red-500/40 bg-red-500/[0.02]' : 'border-border/80 hover:border-border'}">
+                  <div class="flex min-w-0 items-center gap-2">
                     <input
                       type="checkbox"
                       checked={selectedModelIds.has(row.id)}
                       onchange={() => toggleModelSelected(row.id)}
-                      class="mt-1 size-3.5 shrink-0 accent-brand-500 cursor-pointer"
+                      class="size-3.5 shrink-0 accent-brand-500 cursor-pointer"
                       aria-label="Select {row.id}"
                     />
                     <span
-                      class="material-symbols-outlined mt-0.5 shrink-0 text-base {tStatus === 'ok' ? 'text-green-500' : tStatus === 'blocked' ? 'text-amber-500' : tStatus === 'error' ? 'text-red-500' : 'text-text-muted'}"
-                    >
-                      {tStatus === 'ok' ? 'check_circle' : tStatus === 'blocked' ? 'schedule' : tStatus === 'error' ? 'cancel' : 'smart_toy'}
-                    </span>
-                    <div class="min-w-0 flex-1">
-                      <p class="truncate text-sm font-medium">{row.id}</p>
-                      <div class="mt-0.5 flex items-center gap-1.5">
-                        <code class="max-w-full truncate rounded-sm bg-sidebar px-1.5 py-0.5 font-mono text-[11px] text-text-muted">{displayAlias()}/{row.id}</code>
-                      </div>
-                    </div>
-                  </div>
-                  <div class="flex min-w-0 items-center gap-1.5 pl-[22px]">
-                    <div class="flex items-center gap-1">{@render capIcons({ vision: row.caps.vision, reasoning: row.caps.reasoning, search: row.caps.search, jailbreak: row.caps.jailbreak }, true)}</div>
-                    {#if compatibleTestLatency[row.id] !== undefined}
-                      <span class="font-mono text-[11px] text-text-muted">{compatibleTestLatency[row.id]} ms</span>
+                      class="size-2 shrink-0 rounded-full {tStatus === 'ok' ? 'bg-emerald-500' : tStatus === 'blocked' ? 'bg-amber-500' : tStatus === 'error' ? 'bg-red-500' : 'bg-text-muted/30'}"
+                      title={tStatus === 'ok' ? 'Healthy' : tStatus === 'blocked' ? 'Blocked / cooldown' : tStatus === 'error' ? 'Error' : 'Untested'}
+                    ></span>
+                    <code class="min-w-0 flex-1 truncate font-mono text-xs font-medium text-text-main" title={fullCompatId}>{row.id}</code>
+                    {#if row.disabled}
+                      <span class="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400" title="Disabled — hidden from /v1/models and every model picker">Off</span>
                     {/if}
-                    <div class="ml-auto flex shrink-0 items-center gap-0.5">
-                      <button type="button" onclick={() => copyCompatibleModel(row.id)} class="rounded-sm p-1 text-text-muted transition-colors hover:bg-sidebar hover:text-primary cursor-pointer" title={copiedModelId === row.id ? 'Copied!' : 'Copy model id'}>
-                        <span class="material-symbols-outlined text-[15px]">{copiedModelId === row.id ? 'check' : 'content_copy'}</span>
+                  </div>
+                  <div class="flex min-w-0 items-center gap-1.5 pl-5">
+                    <div class="flex items-center gap-1 shrink-0">{@render capIcons({ vision: row.caps.vision, reasoning: row.caps.reasoning, search: row.caps.search, jailbreak: row.caps.jailbreak }, true)}</div>
+                    {#if compatibleTestLatency[row.id] !== undefined}
+                      <span class="font-mono text-[10px] text-emerald-600 dark:text-emerald-400 shrink-0">{compatibleTestLatency[row.id]}ms</span>
+                    {/if}
+                    {#if tError}
+                      <span class="min-w-0 truncate text-[10px] text-red-500" title={tError}>{tError}</span>
+                    {/if}
+                    <div class="ml-auto flex shrink-0 items-center gap-0.5 sm:opacity-65 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
+                      <button type="button" onclick={() => copyCompatibleModel(row.id)} class="rounded p-1 text-text-muted transition-colors hover:bg-surface-2 hover:text-primary cursor-pointer" title={copiedModelId === row.id ? 'Copied!' : `Copy ${fullCompatId}`}>
+                        <span class="material-symbols-outlined text-[14px]">{copiedModelId === row.id ? 'check' : 'content_copy'}</span>
                       </button>
                       {#if providerConnections.length > 0}
-                        <button type="button" onclick={() => handleTestCompatibleModel(row.id)} disabled={isTestingRow} class="rounded-sm p-1 text-text-muted transition-colors hover:bg-sidebar hover:text-primary disabled:opacity-50 cursor-pointer" title={isTestingRow ? 'Testing...' : 'Test model'}>
-                          <span class="material-symbols-outlined text-[15px] {isTestingRow ? 'animate-spin' : ''}">{isTestingRow ? 'progress_activity' : 'science'}</span>
+                        <button type="button" onclick={() => handleTestCompatibleModel(row.id)} disabled={isTestingRow} class="rounded p-1 text-text-muted transition-colors hover:bg-surface-2 hover:text-primary disabled:opacity-50 cursor-pointer" title={isTestingRow ? 'Testing...' : 'Test model'}>
+                          <span class="material-symbols-outlined text-[14px] {isTestingRow ? 'animate-spin' : ''}">{isTestingRow ? 'progress_activity' : 'science'}</span>
                         </button>
                       {/if}
                       <button
                         type="button"
                         onclick={() => (row.disabled ? handleEnableModel(row.id) : handleDisableModel(row.id))}
-                        class="rounded-sm p-1 text-text-muted transition-colors hover:bg-sidebar hover:text-primary cursor-pointer {row.disabled ? 'text-amber-500' : ''}"
+                        class="rounded p-1 text-text-muted transition-colors hover:bg-surface-2 hover:text-primary cursor-pointer {row.disabled ? 'text-amber-500' : ''}"
                         title={row.disabled ? 'Enable this model' : 'Disable this model'}
                       >
-                        <span class="material-symbols-outlined text-[15px]">{row.disabled ? 'visibility_off' : 'visibility'}</span>
+                        <span class="material-symbols-outlined text-[14px]">{row.disabled ? 'visibility_off' : 'visibility'}</span>
                       </button>
-                      <button type="button" onclick={() => handleDeleteCompatibleModel(row)} class="rounded-sm p-1 text-text-muted transition-colors hover:bg-red-500/10 hover:text-red-500 cursor-pointer" title="Remove model">
-                        <span class="material-symbols-outlined text-[15px]">delete</span>
+                      <button type="button" onclick={() => handleDeleteCompatibleModel(row)} class="rounded p-1 text-text-muted transition-colors hover:bg-red-500/10 hover:text-red-500 cursor-pointer" title="Remove model">
+                        <span class="material-symbols-outlined text-[14px]">delete</span>
                       </button>
                     </div>
                   </div>
-                  {#if row.disabled}
-                    <p class="flex items-start gap-1.5 rounded-sm border border-amber-500/20 bg-amber-500/10 px-2 py-1.5 text-[11px] leading-relaxed text-amber-600 dark:text-amber-400">
-                      <span class="material-symbols-outlined text-sm shrink-0">visibility_off</span>
-                      <span>Disabled — hidden from <code class="font-mono">/v1/models</code> and every model picker.</span>
-                    </p>
-                  {/if}
-                  {#if tError}
-                    <p class="flex items-start gap-1.5 rounded-sm border border-red-500/20 bg-red-500/10 px-2 py-1.5 text-[11px] leading-relaxed text-red-500">
-                      <span class="material-symbols-outlined text-sm shrink-0">error</span>
-                      <span class="break-words">{tError}</span>
-                    </p>
-                  {/if}
                 </div>
               {/each}
             </div>
@@ -3448,83 +3437,81 @@
           {/if}
 
           {#if pagedGridModels.length > 0}
-            <div class="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+            <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
               {#each pagedGridModels as model (model.id)}
                 {@const level = resolveThinkingSuffix(model.id)}
-                {@const fullModelId = `${storageAlias}/${model.id}${level ? `(${level})` : ''}`}
+                {@const displayId = `${model.id}${level ? `(${level})` : ''}`}
+                {@const fullModelId = `${storageAlias}/${displayId}`}
                 {@const rowCaps = modelCaps[model.id] ?? model.caps}
                 {@const testStatus = modelTestStatuses[model.id]}
                 {@const isTestingThis = testStatus === 'testing'}
                 {@const isSessionActive = checkIsActiveSession(model.id)}
                 {@const isDisabled = disabledModelIds.includes(model.id)}
-                <div class="group flex min-w-0 flex-col gap-2 rounded-brand border px-3 py-2.5 transition-colors hover:bg-sidebar/40 {testStatus === 'ok' ? 'border-green-500/40' : testStatus === 'blocked' ? 'border-amber-500/40' : testStatus === 'error' ? 'border-red-500/40' : 'border-border'}">
-                  <div class="flex min-w-0 items-start gap-2">
+                <div class="group flex min-w-0 flex-col justify-between gap-1.5 rounded-lg border bg-surface px-2.5 py-2 transition-all hover:bg-sidebar/50 {isDisabled ? 'opacity-65' : ''} {testStatus === 'ok' ? 'border-emerald-500/40 bg-emerald-500/[0.02]' : testStatus === 'blocked' ? 'border-amber-500/40 bg-amber-500/[0.02]' : testStatus === 'error' ? 'border-red-500/40 bg-red-500/[0.02]' : 'border-border/80 hover:border-border'}">
+                  <div class="flex min-w-0 items-center gap-1.5">
                     <input
                       type="checkbox"
                       checked={selectedModelIds.has(model.id)}
                       onchange={() => toggleModelSelected(model.id)}
-                      class="mt-1 size-3.5 shrink-0 accent-brand-500 cursor-pointer"
+                      class="size-3.5 shrink-0 accent-brand-500 cursor-pointer"
                       aria-label="Select {model.id}"
                     />
-                    <span class="material-symbols-outlined mt-0.5 shrink-0 text-base text-text-muted">smart_toy</span>
-                    <div class="min-w-0 flex-1">
-                      <div class="flex flex-wrap items-center gap-1.5">
-                        <code class="max-w-full truncate rounded-sm bg-sidebar px-1.5 py-0.5 font-mono text-[11px] text-text-muted" title={fullModelId}>{fullModelId}</code>
-                        {#if rowCaps?.free}
-                          <span class="rounded-sm border border-emerald-500/30 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">FREE</span>
-                        {:else if typeof rowCaps?.credit === 'number'}
-                          <span class="rounded-sm border border-border bg-surface-3 px-1.5 py-0.5 text-[10px] font-semibold text-text-muted" title="Credits per request">x{rowCaps.credit.toFixed(2)}</span>
-                        {/if}
-                        {#if isSessionActive}
-                          <span class="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                            Active
-                          </span>
-                        {/if}
-                        {#if isDisabled}
-                          <span class="rounded-sm border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400">Disabled</span>
-                        {/if}
-                        <DeprecatedBadge provider={providerId} model={model.id} />
-                      </div>
-                      <p class="mt-1 truncate text-[11px] italic text-text-muted/70" title={model.name}>{model.name}</p>
+                    <span
+                      class="size-2 shrink-0 rounded-full {isSessionActive ? 'bg-emerald-500 animate-pulse' : testStatus === 'ok' ? 'bg-emerald-500' : testStatus === 'blocked' ? 'bg-amber-500' : testStatus === 'error' ? 'bg-red-500' : 'bg-text-muted/30'}"
+                      title={isSessionActive ? 'Active session' : testStatus === 'ok' ? 'Healthy' : testStatus === 'blocked' ? 'Blocked / cooldown' : testStatus === 'error' ? 'Error' : 'Untested'}
+                    ></span>
+                    <code class="min-w-0 flex-1 truncate font-mono text-xs font-medium text-text-main" title={fullModelId}>{displayId}</code>
+                    <div class="flex shrink-0 items-center gap-1">
+                      {#if rowCaps?.free}
+                        <span class="rounded bg-emerald-500/15 px-1 py-0.5 text-[9px] font-semibold uppercase text-emerald-600 dark:text-emerald-400">Free</span>
+                      {:else if typeof rowCaps?.credit === 'number'}
+                        <span class="rounded bg-surface-3 px-1 py-0.5 text-[9px] font-semibold text-text-muted" title="Credits per request">x{rowCaps.credit.toFixed(2)}</span>
+                      {/if}
+                      {#if isDisabled}
+                        <span class="rounded bg-amber-500/15 px-1 py-0.5 text-[9px] font-semibold uppercase text-amber-600 dark:text-amber-400">Off</span>
+                      {/if}
+                      <DeprecatedBadge provider={providerId} model={model.id} />
                     </div>
                   </div>
-                  <div class="flex min-w-0 items-center gap-1.5 pl-[22px]">
-                    <div class="flex items-center gap-1">{@render capIcons(rowCaps, true)}</div>
+                  <div class="flex min-w-0 items-center gap-1.5 pl-5">
+                    <div class="flex items-center gap-1 shrink-0">{@render capIcons(rowCaps, true)}</div>
+                    {#if model.name && model.name !== model.id}
+                      <span class="min-w-0 truncate text-[11px] text-text-muted/80" title={model.name}>{model.name}</span>
+                    {/if}
                     {#if modelTestLatency[model.id] !== undefined}
-                      <span class="font-mono text-[11px] text-text-muted">{modelTestLatency[model.id]} ms</span>
+                      <span class="font-mono text-[10px] text-emerald-600 dark:text-emerald-400 shrink-0">{modelTestLatency[model.id]}ms</span>
                     {/if}
                     {#if modelTestErrors[model.id]}
-                      <span class="min-w-0 truncate text-[11px] font-medium {testStatus === 'blocked' ? 'text-amber-500 dark:text-amber-400' : 'text-red-500 dark:text-red-400'}" title={modelTestErrors[model.id]}>{modelTestErrors[model.id]}</span>
+                      <span class="min-w-0 truncate text-[10px] font-medium {testStatus === 'blocked' ? 'text-amber-500 dark:text-amber-400' : 'text-red-500 dark:text-red-400'}" title={modelTestErrors[model.id]}>{modelTestErrors[model.id]}</span>
                     {/if}
-                    <div class="ml-auto flex shrink-0 items-center gap-0.5">
-                      <button type="button" onclick={() => testModel(model.id)} disabled={isTestingThis} class="rounded-sm p-1 text-text-muted transition-colors hover:bg-sidebar hover:text-primary disabled:opacity-50 cursor-pointer" title={modelTestErrors[model.id] || (testStatus === 'ok' ? 'Test passed' : 'Test model')}>
+                    <div class="ml-auto flex shrink-0 items-center gap-0.5 sm:opacity-65 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
+                      <button type="button" onclick={() => testModel(model.id)} disabled={isTestingThis} class="rounded p-1 text-text-muted transition-colors hover:bg-surface-2 hover:text-primary disabled:opacity-50 cursor-pointer" title={modelTestErrors[model.id] || (testStatus === 'ok' ? 'Test passed' : 'Test model')}>
                         {#if isTestingThis}
-                          <span class="material-symbols-outlined text-[15px] animate-spin text-primary">progress_activity</span>
+                          <span class="material-symbols-outlined text-[14px] animate-spin text-primary">progress_activity</span>
                         {:else if testStatus === 'ok'}
-                          <span class="material-symbols-outlined text-[15px] text-green-500">check</span>
+                          <span class="material-symbols-outlined text-[14px] text-emerald-500">check</span>
                         {:else if testStatus === 'blocked'}
-                          <span class="material-symbols-outlined text-[15px] text-amber-500">schedule</span>
+                          <span class="material-symbols-outlined text-[14px] text-amber-500">schedule</span>
                         {:else if testStatus === 'error'}
-                          <span class="material-symbols-outlined text-[15px] text-red-500">error</span>
+                          <span class="material-symbols-outlined text-[14px] text-red-500">error</span>
                         {:else}
-                          <span class="material-symbols-outlined text-[15px]">science</span>
+                          <span class="material-symbols-outlined text-[14px]">science</span>
                         {/if}
                       </button>
-                      <button type="button" onclick={() => copyModelId(model.id)} class="rounded-sm p-1 text-text-muted transition-colors hover:bg-sidebar hover:text-primary cursor-pointer" title={copiedModelId === model.id ? 'Copied!' : 'Copy model id'}>
-                        <span class="material-symbols-outlined text-[15px]">{copiedModelId === model.id ? 'check' : 'content_copy'}</span>
+                      <button type="button" onclick={() => copyModelId(model.id)} class="rounded p-1 text-text-muted transition-colors hover:bg-surface-2 hover:text-primary cursor-pointer" title={copiedModelId === model.id ? 'Copied!' : `Copy ${fullModelId}`}>
+                        <span class="material-symbols-outlined text-[14px]">{copiedModelId === model.id ? 'check' : 'content_copy'}</span>
                       </button>
                       <button
                         type="button"
                         onclick={() => (isDisabled ? handleEnableModel(model.id) : handleDisableModel(model.id))}
-                        class="rounded-sm p-1 text-text-muted transition-colors hover:bg-sidebar hover:text-primary cursor-pointer {isDisabled ? 'text-amber-500' : ''}"
+                        class="rounded p-1 text-text-muted transition-colors hover:bg-surface-2 hover:text-primary cursor-pointer {isDisabled ? 'text-amber-500' : ''}"
                         title={isDisabled ? 'Enable this model' : 'Disable this model'}
                       >
-                        <span class="material-symbols-outlined text-[15px]">{isDisabled ? 'visibility_off' : 'visibility'}</span>
+                        <span class="material-symbols-outlined text-[14px]">{isDisabled ? 'visibility_off' : 'visibility'}</span>
                       </button>
                       {#if testStatus === 'error'}
-                        <button type="button" onclick={() => handleDeleteModel(model.id)} class="rounded-sm p-1 text-text-muted transition-colors hover:bg-red-500/10 hover:text-red-500 cursor-pointer" title={model.isCustom ? 'Delete unusable model' : 'Unusable — disable this registry model'}>
-                          <span class="material-symbols-outlined text-[15px]">delete</span>
+                        <button type="button" onclick={() => handleDeleteModel(model.id)} class="rounded p-1 text-text-muted transition-colors hover:bg-red-500/10 hover:text-red-500 cursor-pointer" title={model.isCustom ? 'Delete unusable model' : 'Unusable — disable this registry model'}>
+                          <span class="material-symbols-outlined text-[14px]">delete</span>
                         </button>
                       {/if}
                     </div>
