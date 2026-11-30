@@ -7,7 +7,13 @@
   every seat carries the context window and 32k output ceiling the CLI publishes instead of a family guess; the
   dashboard's Check probes the token against `GET /me` (401 = expired/revoked, not a silent pass); and the quota
   tracker renders the live allowance — today's USD cap and remaining, the credit wallets, the next refill — from
-  the same `/me` the CLI's `/usage` reads. The catalogue is the service's own 21-seat list (9 allowance-covered
+  the same `/me` the CLI's `/usage` reads.
+- **free-pi sign-in (device flow).** The dashboard's Connect button runs the same GitHub device flow the CLI runs:
+  `POST /auth/github/device` → consent recorded (`/auth/consent`, version 4, without which the token poll 403s) →
+  poll `/auth/token` until the JWT is minted, then the connection is created automatically — anchored on the
+  freepi.ai account handle from `/me`, so a re-login updates the existing row instead of duplicating it. The modal
+  shows the code with a copy button, opens the verification link, honours the server's `retry_after` pacing, and
+  states what the consent covers; denied/expired/lost-reply polls read as sentences, not status codes. The catalogue is the service's own 21-seat list (9 allowance-covered
   seats, 12 credit-priced), the dashboard suggests the allowance-covered ones live from the public
   `/client-version` feed.
   Ported from free-pi-cli 0.6.28 (`src/provider.ts`, `src/env.ts`, `src/update-check.ts`), reviewed with REA over the

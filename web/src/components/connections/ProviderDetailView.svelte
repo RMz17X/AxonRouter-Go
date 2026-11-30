@@ -137,6 +137,7 @@
     providerId === 'workbuddy' ||
     providerId === 'minimax-code' || providerId === 'minimax-code-global' || providerId === 'muse' ||
     providerId === 'nous' || providerId === 'glm' ||
+    providerId === 'free-pi' ||
     providerId === 'zcode'
   )
   // Upstream parity: only the explicit noAuth flag hides the Connections card
@@ -507,6 +508,7 @@
   let showOAuthModal = $state(false)
   let oauthAuthUrl = $state('')
   let copiedAuthUrl = $state(false)
+  let copiedUserCode = $state(false)
   let callbackInput = $state('')
   let pasteNote = $state('')
   let oauthError = $state<string | null>(null)
@@ -1585,6 +1587,16 @@
     copyToClipboard(oauthAuthUrl)
     copiedAuthUrl = true
     setTimeout(() => (copiedAuthUrl = false), 2000)
+  }
+
+  // The device code is the one thing the operator must retype on the login
+  // page, and the CLI copies it to the clipboard for them — the modal does
+  // the same instead of relying on a long-press over the big mono digits.
+  function copyUserCode() {
+    if (!deviceUserCode) return
+    copyToClipboard(deviceUserCode)
+    copiedUserCode = true
+    setTimeout(() => (copiedUserCode = false), 2000)
   }
 
   // Step 2's Paste button: pull the code straight from the clipboard
@@ -3881,10 +3893,27 @@
             />
           </div>
         {/if}
+        {#if providerId === 'free-pi'}
+          <p class="text-[11px] text-text-muted px-1">
+            Signs in with your freepi.ai account — free-pi is ad-supported with a daily free allowance, and its
+            consent screen (coding sessions may be used to train models) applies to this connection.
+          </p>
+        {/if}
         {#if deviceUserCode}
           <div class="p-3 border border-border rounded-md bg-sidebar/50 text-center">
             <p class="text-[11px] text-text-muted mb-1">Enter this code on the login page that opened:</p>
-            <p class="text-2xl font-mono font-bold tracking-[0.3em] text-text-main select-all">{deviceUserCode}</p>
+            <div class="flex items-center justify-center gap-2">
+              <p class="text-2xl font-mono font-bold tracking-[0.3em] text-text-main select-all">{deviceUserCode}</p>
+              <button
+                type="button"
+                onclick={copyUserCode}
+                class="flex h-7 items-center gap-1 px-2 text-[11px] font-semibold rounded-md border border-border bg-surface-2 hover:bg-surface-3 text-text-muted hover:text-text-main cursor-pointer"
+                aria-label="Copy the device code"
+              >
+                <span class="material-symbols-outlined text-sm">{copiedUserCode ? 'check' : 'content_copy'}</span>
+                {copiedUserCode ? 'Copied' : 'Copy'}
+              </button>
+            </div>
           </div>
         {/if}
         {#if oauthAuthUrl}

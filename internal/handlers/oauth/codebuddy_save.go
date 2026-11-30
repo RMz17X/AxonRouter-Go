@@ -32,12 +32,14 @@ func isCodebuddyFamilyProvider(provider string) bool {
 	}
 }
 
-// codebuddyExistingIdentity finds the active connection row already
-// stored for this family account (provider + email) and returns its id,
-// or "" when none exists. Same scan shape as zcodeExistingIdentity: the
-// email lives inside the row's data JSON, so rows are matched after a
-// light parse rather than by a column the device path does not write.
-func codebuddyExistingIdentity(ctx context.Context, repo *db.Repo, provider, email string) string {
+// existingIdentityByEmail finds the active connection row already stored
+// for this provider + email account and returns its id, or "" when none
+// exists. Same scan shape as zcodeExistingIdentity: the email lives inside
+// the row's data JSON, so rows are matched after a light parse rather than
+// by a column the device path does not write. The CodeBuddy family and
+// free-pi both anchor re-logins on the account this way, because their
+// credentials rotate on every sign-in while the account does not.
+func existingIdentityByEmail(ctx context.Context, repo *db.Repo, provider, email string) string {
 	email = strings.TrimSpace(email)
 	if repo == nil || email == "" || provider == "" {
 		return ""
