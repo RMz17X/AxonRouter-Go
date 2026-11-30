@@ -652,6 +652,12 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 	if name == "" {
 		name = req.DisplayName
 	}
+	// free-pi has two doors — the sign-in flow and a pasted session token — and
+	// both label the row from the same series (free-pi, free-pi 2, …) instead of
+	// the account handle, which reads as an email address or a random username.
+	if name == "" && strings.EqualFold(providers.ResolveAlias(req.Provider), "free-pi") {
+		name = h.Repo.FreePiConnectionName("")
+	}
 
 	dataMap, rawData := decodeConnectionData(req.Data)
 	if dataMap == nil {

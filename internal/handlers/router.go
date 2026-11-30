@@ -370,6 +370,9 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	r.Post("/api/connections/{id}/test", dashH.HandleTestConnection)
 	r.Post("/api/connections/{id}/reorder", dashH.HandleReorderConnection)
 	r.Post("/api/providers/{id}/reorder", dashH.HandleReorderConnection)
+	// free-pi only: store a pasted session token, bypassing its rate-limited
+	// sign-in endpoints. Registered before the {id} routes keep their meaning.
+	r.Post("/api/providers/free-pi/token", dashH.HandleFreePiTokenConnection)
 	r.Post("/api/providers/{id}/test", dashH.HandleTestConnection)
 	r.Get("/api/providers/suggested-models", HandleSuggestedModels)
 	// Backend parity batch 2 — providers family (AxonRouter contract ports,
