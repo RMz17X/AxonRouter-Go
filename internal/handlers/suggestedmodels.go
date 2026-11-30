@@ -260,6 +260,36 @@ func filterVercelFree(models []map[string]any) []suggestedModel {
 	return out
 }
 
+// filterFreePiFree keeps free-pi's allowance-covered seats. Its catalogue
+// (GET /client-version) is an envelope — {min, latest, models:[…]} — that the
+// handler already unwraps, and each row names its own access tier rather than
+// pricing: `free: true` or `access: "free_unlimited"` for a seat the daily
+// allowance covers, `access: "premium_only"` for one paid from credits. The
+// `section: "defense"` rows are the CLI's separate uncensored provider, which
+// this gateway does not register, so they stay out of the suggestion list.
+func filterFreePiFree(models []map[string]any) []suggestedModel {
+	out := []suggestedModel{}
+	for _, m := range models {
+		id := getString(m, "id")
+		if id == "" || getString(m, "section") == "defense" {
+			continue
+		}
+		access := getString(m, "access")
+		if !getBool(m, "free") && !strings.HasPrefix(access, "free") {
+			continue
+		}
+		name := getString(m, "display_name")
+		if name == "" {
+			name = getString(m, "name")
+		}
+		if name == "" {
+			name = id
+		}
+		out = append(out, suggestedModel{ID: id, Name: name})
+	}
+	return out
+}
+
 // contextLengthOf reads an optional context window for sorting.
 func contextLengthOf(m suggestedModel) int64 {
 	if m.ContextLength == nil {
@@ -295,6 +325,8 @@ func HandleSuggestedModels(w http.ResponseWriter, r *http.Request) {
 		filter = filterCommandCodeFree
 	case "vercel-free":
 		filter = filterVercelFree
+	case "freepi-free":
+		filter = filterFreePiFree
 	default:
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "Unknown filter type")
 		return

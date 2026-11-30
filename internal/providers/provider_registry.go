@@ -528,6 +528,23 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Icon:         "bolt",
 		ServiceKinds: []string{"llm"},
 	},
+	"free-pi": {
+		ID:           "free-pi",
+		Name:         "free-pi",
+		Alias:        "fp",
+		Category:     CategoryFreeTier,
+		AuthType:     "apikey",
+		Color:        "#FF6B2C",
+		Icon:         "local_fire_department",
+		ServiceKinds: []string{"llm"},
+		Website:      "https://freepi.ai",
+		Notice: &Notice{
+			Text:      "Free, ad-supported pi backend. Connect with the freepi.ai session token the CLI stores after sign-in; the daily allowance covers the free seats and purchased credits cover the rest.",
+			SignupURL: "https://freepi.ai",
+			APIKeyURL: "https://freepi.ai/dashboard",
+		},
+		ModelsFetcher: &Fetcher{URL: FreePiCatalogURL, Type: "freepi-free"},
+	},
 	"gemini-cli": {
 		ID:           "gemini-cli",
 		Name:         "Gemini CLI",

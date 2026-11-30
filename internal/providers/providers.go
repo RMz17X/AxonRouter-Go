@@ -1148,6 +1148,22 @@ var KnownProviders = map[string]ProviderConfig{
 			"User-Agent": "ai-sdk/openai-compatible/1.0/codebuff",
 		},
 	},
+	"free-pi": {
+		// free-pi's CLI registers its backend as one OpenAI-completions
+		// provider (src/provider.ts: api "openai-completions", baseUrl
+		// completionsBaseUrl(FREEPI_BASE_URL) = https://api.freepi.ai/v1),
+		// authenticated with the freepi.ai session JWT as a bearer token. The
+		// CLI also sends x-client-version, x-session-id and an ad-context
+		// header; the first two are reproduced here, the ad header is pinned to
+		// the CLI's own opt-out value because a gateway serves no ads.
+		BaseURL:    "https://api.freepi.ai/v1",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+		StaticHeaders: map[string]string{
+			"x-client-version": FreePiClientVersion,
+			"x-ad-context":     "none",
+		},
+	},
 
 	"aws-polly": {
 		BaseURL:    "https://polly.us-east-1.amazonaws.com/v1/speech",
