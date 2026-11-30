@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.96",
-  "releaseNotes": "v1.10.96: Fix provider artwork \u2014 getIconPath requests /providers/<id>.png, so seven providers that shipped only an SVG (free-pi, atmorouter, codewhale, hcnsec, infinall, runcrate, smelt) drew the initials badge instead of their logo."
+  "latestVersion": "1.10.97",
+  "releaseNotes": "v1.10.97: Provider detail streamline (#14 — Back button removed, combos dedup, compact models grid; unmatched models stay in the Easy pool), TokenSaver compression efficiency (#15), ProviderDetailView refactor + Dahl hedging (#16), and free-pi connections named free-pi, free-pi 2, … instead of the account handle (#21)."
 }

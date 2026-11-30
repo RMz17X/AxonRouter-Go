@@ -1,5 +1,42 @@
 # Changelog
 
+## [v1.10.97] - 2026-12-01
+
+### Added
+
+- **TokenSaver request compression efficiency (#15).** Avoid rewriting unchanged
+  request bodies, preserve large JSON integers, and process message compression
+  and auto-clarity bypass from one parsed request. Bound repeated tool-result
+  compression caching and cap oversized output with head/tail context, including
+  oversized errors. Reduce content-filter scans to an 8 KiB prefix while keeping
+  command matching authoritative. Default output cap for fresh installs is now
+  200 KiB (was 10 MiB); deployments with an explicit stored value are unchanged.
+- **ProviderDetailView refactor + Dahl hedging (#16).** Hero and section
+  navigation extracted into their own components, section deep-links added, and
+  model-list handling deduplicated with `Set`/`Map`. Dahl rotation now mirrors
+  TokenHarbor, hedged requests record concurrency, and the hedge cache keys on
+  the canonical model.
+
+### Changed
+
+- **ProviderDetailView streamline (#14).** The duplicate "Back to Providers"
+  button is gone (the TopBar breadcrumb already navigates back), combo UI
+  controls and helpers are deduplicated, settings come from a single source,
+  and the models grid is more compact. Auto-detect keeps unmatched models in
+  the Easy pool, as before — a regression in the first version of this change
+  had dropped them, which the backend then pushed to Hard; that fallback is
+  restored in this release.
+
+### Fixed
+
+- **free-pi connections are named like accounts, not like handles (#21).** The
+  row was labelled with the freepi.ai handle read from `/me`, which showed up
+  in the dashboard as an email address or a random username. Connections are
+  now labelled `free-pi`, `free-pi 2`, `free-pi 3`, … in the order they are
+  connected; a removed number is reused and a re-login keeps the number it
+  already holds. The handle still anchors the identity, so re-login keeps
+  updating the same row.
+
 ## [v1.10.96] - 2026-12-01
 
 ### Fixed
