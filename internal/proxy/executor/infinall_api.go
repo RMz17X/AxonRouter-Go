@@ -119,6 +119,10 @@ func infinallAccessToken(ctx context.Context, client *http.Client, baseURL strin
 
 	seed := infinallLoadSeedState(key, cred)
 	if !force && seed.accessToken != "" && seed.expiresAt-now > 120 {
+		if seed.refreshToken != "" && cred.refreshToken != "" && seed.refreshToken != cred.refreshToken &&
+			req != nil && req.ConnUpdater != nil && req.ConnectionID != "" {
+			infinallPersistRotatedToken(req.ConnUpdater, req.ConnectionID, seed)
+		}
 		return seed.accessToken, nil
 	}
 

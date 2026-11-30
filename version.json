@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.91",
-  "releaseNotes": "v1.10.91: Official Infinall web icon and auto-disable on REFRESH_TOKEN_REVOKED / 401/403 across fallback, combo, and hedging."
+  "latestVersion": "1.10.92",
+  "releaseNotes": "v1.10.92: Route Infinall directly via api.infinall.ai/api/v1 to bypass app.infinall.ai CloudFront/ELB 503."
 }

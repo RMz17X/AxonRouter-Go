@@ -1,5 +1,11 @@
 # Changelog
 
+## [v1.10.92] - 2026-11-30
+
+### fix(infinall): switch upstream BaseURL to `https://api.infinall.ai/api/v1`
+
+- Switched Infinall's upstream API and auth refresh base URL from `https://app.infinall.ai/api/v1` (whose CloudFront/ELB `/chat/api/chat` proxy was returning `503 Service Temporarily Unavailable`) directly to `https://api.infinall.ai/api/v1` in `internal/providers/providers.go`, `internal/proxy/executor/infinall.go`, and `internal/handlers/dashboard/validate.go`.
+
 ## [v1.10.91] - 2026-11-29
 
 ### fix(infinall): auto-disable dead accounts on `REFRESH_TOKEN_REVOKED` / 401/403 across all routing paths and use official web icon

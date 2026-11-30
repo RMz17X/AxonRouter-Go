@@ -918,7 +918,7 @@ var KnownProviders = map[string]ProviderConfig{
 	// Infinall Chat (app.infinall.ai) reached with a rotating refresh_token
 	// cookie exchanged for short-lived Bearer access tokens.
 	"infinall": {
-		BaseURL:    "https://app.infinall.ai/api/v1",
+		BaseURL:    "https://api.infinall.ai/api/v1",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},

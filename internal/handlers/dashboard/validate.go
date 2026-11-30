@@ -1013,7 +1013,7 @@ func validateKimiWeb(ctx context.Context, apiKey string, psd map[string]any) val
 
 // --- infinall: refresh_token cookie probe ---
 
-var infinallProbeURL = "https://app.infinall.ai/api/v1/auth/refresh"
+var infinallProbeURL = "https://api.infinall.ai/api/v1/auth/refresh"
 
 func validateInfinall(ctx context.Context, apiKey string, psd map[string]any) validateOutcome {
 	refreshToken := executor.InfinallRefreshTokenFromPaste(apiKey)

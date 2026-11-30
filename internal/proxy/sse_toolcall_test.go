@@ -211,3 +211,30 @@ func TestStreamToolCallIDFill_DropsEmptyPlaceholders(t *testing.T) {
 		t.Error("empty tool_calls not removed")
 	}
 }
+
+func TestStreamToolCallIDFill_PinRotatingIDs(t *testing.T) {
+	// Hexide/gateway rotates the tool-call id on every SSE fragment of
+	// the same call; strict clients (jcode) treat the change as a new
+	// call and drop the nameless fragments. Fill must pin every
+	// fragment of one index to the first id seen.
+	f := NewStreamToolCallIDFill()
+	fragments := []string{
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_first","type":"function","function":{"name":"get_weather","arguments":""}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_second","function":{"arguments":"{\""}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_third","function":{"arguments":"city"}}]}}]}`,
+	}
+	for i, frag := range fragments {
+		out, _ := f.Fill([]byte(frag))
+		if !strings.Contains(string(out), `"id":"call_first"`) {
+			t.Errorf("fragment %d not pinned to first id: %s", i, out)
+		}
+		if strings.Contains(string(out), "call_second") || strings.Contains(string(out), "call_third") {
+			t.Errorf("fragment %d kept rotated id: %s", i, out)
+		}
+	}
+	// A genuinely new index keeps its own id.
+	out, _ := f.Fill([]byte(`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_other","type":"function","function":{"name":"other","arguments":""}}]}}]}`))
+	if !strings.Contains(string(out), `"id":"call_other"`) {
+		t.Errorf("new index id rewritten: %s", out)
+	}
+}

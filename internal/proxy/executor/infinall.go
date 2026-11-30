@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	infinallDefaultBaseURL = "https://app.infinall.ai/api/v1"
+	infinallDefaultBaseURL = "https://api.infinall.ai/api/v1"
 	infinallDefaultUA      = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
 	infinallChatTimeout    = 90 * time.Second
 	infinallStreamTimeout  = 900 * time.Second
