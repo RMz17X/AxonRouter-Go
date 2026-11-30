@@ -278,9 +278,6 @@ func IsFilterEnabled(f *RTKFilter, cfg RTKConfig) bool {
 // Detection is therefore done on the payload itself: anything that parses as
 // JSON is passed through untouched.
 
-// reStructuredJSON matches a complete JSON document spanning the whole input.
-var reStructuredJSON = regexp.MustCompile(`\A\s*[[{][\s\S]*[\]}]\s*\z`)
-
 // isStructuredOutput reports whether text is a single JSON document, i.e. the
 // kind of payload a line-based filter would corrupt.
 //
@@ -291,7 +288,11 @@ var reStructuredJSON = regexp.MustCompile(`\A\s*[[{][\s\S]*[\]}]\s*\z`)
 // reader accepts, leaving only genuine syntax errors to reject the payload.
 func isStructuredOutput(text string) bool {
 	trimmed := strings.TrimSpace(text)
-	if !reStructuredJSON.MatchString(trimmed) {
+	if len(trimmed) < 2 {
+		return false
+	}
+	first, last := trimmed[0], trimmed[len(trimmed)-1]
+	if !((first == '{' && last == '}') || (first == '[' && last == ']')) {
 		return false
 	}
 	return jsontext.Value(trimmed).IsValid(jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
@@ -342,17 +343,18 @@ func normalizeCommand(cmd string) string {
 }
 
 func MatchFilter(text string, command string, cfg RTKConfig) *RTKFilter {
-	filters := LoadFilters()
-	trimmedCmd := normalizeCommand(strings.TrimSpace(command))
-
-	// The guard runs before every selection path, so a command that names a
-	// filter does not make the body prose. json-output is the case that
-	// matters: it is the one filter whose command list names commands that
-	// produce JSON, and its includePatterns keep the structural lines and a
-	// few named keys, so applying it deletes every other data line and the
-	// result no longer parses.
 	if isStructuredOutput(text) {
 		return nil
+	}
+	return matchFilter(text, command, cfg)
+}
+
+func matchFilter(text string, command string, cfg RTKConfig) *RTKFilter {
+	filters := LoadFilters()
+	trimmedCmd := normalizeCommand(strings.TrimSpace(command))
+	contentPrefix := text
+	if len(contentPrefix) > 8*1024 {
+		contentPrefix = contentPrefix[:8*1024]
 	}
 
 	// Phase 1: Try command matching if command is provided
@@ -392,7 +394,7 @@ func MatchFilter(text string, command string, cfg RTKConfig) *RTKFilter {
 			continue
 		}
 		for _, patRe := range f.Patterns {
-			if patRe.MatchString(text) {
+			if patRe.MatchString(contentPrefix) {
 				return f
 			}
 		}

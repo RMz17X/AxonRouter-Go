@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	// RawCap is upstream's RAW_CAP (10 MiB). Outputs larger than this are skipped or truncated.
-	RawCap = 10 * 1024 * 1024
+	// RawCap bounds the default compressed output to a practical 200 KiB.
+	RawCap = 200 * 1024
 )
 
 // RTKConfig defines settings for RTK tool output compression.
@@ -17,7 +17,7 @@ type RTKConfig struct {
 	Mode         string          `json:"mode,omitempty"`         // "simple" | "advance"
 	Intensity    string          `json:"intensity,omitempty"`    // "minimal" | "standard" | "aggressive"
 	MaxLines     int             `json:"maxLines,omitempty"`     // default 250 (SmartTruncMin)
-	MaxChars     int             `json:"maxChars,omitempty"`     // default 10MB (RawCap)
+	MaxChars     int             `json:"maxChars,omitempty"`     // default 200 KiB (RawCap)
 	Deduplicate  bool            `json:"deduplicate,omitempty"`  // default true
 	Categories   map[string]bool `json:"categories,omitempty"`   // git, build, test, package, docker, system
 	Filters      map[string]bool `json:"filters,omitempty"`      // per-filter ID toggle overrides
@@ -375,7 +375,7 @@ func smartTruncateLines(lines []string, maxLines int, f *RTKFilter) string {
 
 // CompressTextWithConfig compresses text according to RTKConfig settings.
 func CompressTextWithConfig(text string, cfg RTKConfig) string {
-	return CompressTextDetailed(text, cfg).Text
+	return cachedCompressText(text, "", cfg)
 }
 
 // CompressTextWithCommand compresses text that is known to be the output of
@@ -387,7 +387,7 @@ func CompressTextWithConfig(text string, cfg RTKConfig) string {
 // what the filter keys on. A text that merely mentions it is a different
 // command's output.
 func CompressTextWithCommand(text string, command string, cfg RTKConfig) string {
-	return CompressTextDetailedWithCommand(text, command, cfg).Text
+	return cachedCompressText(text, command, cfg)
 }
 
 // CompressTextDetailed runs RTK compression and returns comprehensive metrics and metadata.
@@ -412,6 +412,16 @@ func CompressTextDetailedWithCommand(text string, command string, cfg RTKConfig)
 			TechniquesUsed:   []string{"none"},
 		}
 	}
+	if isStructuredOutput(text) {
+		tokens := (origLen + 3) / 4
+		return RTKCompressResult{
+			OriginalTokens:   tokens,
+			CompressedTokens: tokens,
+			Text:             text,
+			DetectedCategory: DetectCategory(strings.TrimSpace(text)),
+			TechniquesUsed:   []string{"none"},
+		}
+	}
 
 	maxLines, maxChars := resolveLimits(cfg)
 	techniques := make([]string, 0, 4)
@@ -426,10 +436,9 @@ func CompressTextDetailedWithCommand(text string, command string, cfg RTKConfig)
 	}
 
 	trimmed := strings.TrimSpace(curr)
-	cat := DetectCategory(trimmed)
-
 	// 2. Filter matching (OmniRoute 55 RTK Filters & category filtering)
-	matchedFilter := MatchFilter(trimmed, command, cfg)
+	matchedFilter := matchFilter(trimmed, command, cfg)
+	cat := ""
 	if matchedFilter != nil {
 		cat = matchedFilter.Category
 		filtered, filterTechs := ApplyRTKFilter(matchedFilter, trimmed, maxLines)
@@ -437,81 +446,84 @@ func CompressTextDetailedWithCommand(text string, command string, cfg RTKConfig)
 			curr = filtered
 			techniques = append(techniques, filterTechs...)
 		}
-	} else if isCatEnabled(cfg, cat) {
-		switch cat {
-		case "git":
-			if isGitDiff(trimmed) {
-				c := compressGitDiff(trimmed)
-				if c != trimmed {
-					curr = c
-					techniques = append(techniques, "git-diff-filter")
-				}
-			} else if isGitLog(trimmed) {
-				c := compressGitLog(trimmed)
-				if c != trimmed {
-					curr = c
-					techniques = append(techniques, "git-log-filter")
-				}
-			} else if strings.Contains(trimmed, "On branch ") || strings.Contains(trimmed, "Changes to be committed:") {
-				c := CompressGitStatus(trimmed)
-				if c != trimmed {
-					curr = c
-					techniques = append(techniques, "git-status-filter")
-				}
-			}
-		case "build":
-			c := CompressBuildOutput(trimmed, maxLines)
-			if c != trimmed {
-				curr = c
-				techniques = append(techniques, "build-filter")
-			}
-		case "test":
-			c := CompressTestOutput(trimmed, maxLines)
-			if c != trimmed {
-				curr = c
-				techniques = append(techniques, "test-filter")
-			}
-		case "package":
-			c := CompressPackageOutput(trimmed, maxLines)
-			if c != trimmed {
-				curr = c
-				techniques = append(techniques, "package-filter")
-			}
-		case "docker", "system":
-			if isTreeOutput(trimmed) {
-				c := compressTree(trimmed)
-				if c != trimmed {
-					curr = c
-					techniques = append(techniques, "tree-filter")
-				}
-			} else if isGrepOutput(trimmed) {
-				c := compressGrep(trimmed)
-				if c != trimmed {
-					curr = c
-					techniques = append(techniques, "grep-filter")
-				}
-			} else if reDockerPsHeader.MatchString(trimmed) || reKubectlGetHeader.MatchString(trimmed) || rePsAuxHeader.MatchString(trimmed) || reLsLine.MatchString(trimmed) {
-				c := CompressContainerOutput(trimmed, maxLines)
-				if c != trimmed {
-					curr = c
-					techniques = append(techniques, "system-table-filter")
-				}
-			}
-		default:
-			// General fallback
-			if len(trimmed) >= MinCompressSize {
+	} else {
+		cat = DetectCategory(trimmed)
+		if isCatEnabled(cfg, cat) {
+			switch cat {
+			case "git":
 				if isGitDiff(trimmed) {
-					curr = compressGitDiff(trimmed)
-					techniques = append(techniques, "git-diff-filter")
+					c := compressGitDiff(trimmed)
+					if c != trimmed {
+						curr = c
+						techniques = append(techniques, "git-diff-filter")
+					}
 				} else if isGitLog(trimmed) {
-					curr = compressGitLog(trimmed)
-					techniques = append(techniques, "git-log-filter")
+					c := compressGitLog(trimmed)
+					if c != trimmed {
+						curr = c
+						techniques = append(techniques, "git-log-filter")
+					}
+				} else if strings.Contains(trimmed, "On branch ") || strings.Contains(trimmed, "Changes to be committed:") {
+					c := CompressGitStatus(trimmed)
+					if c != trimmed {
+						curr = c
+						techniques = append(techniques, "git-status-filter")
+					}
+				}
+			case "build":
+				c := CompressBuildOutput(trimmed, maxLines)
+				if c != trimmed {
+					curr = c
+					techniques = append(techniques, "build-filter")
+				}
+			case "test":
+				c := CompressTestOutput(trimmed, maxLines)
+				if c != trimmed {
+					curr = c
+					techniques = append(techniques, "test-filter")
+				}
+			case "package":
+				c := CompressPackageOutput(trimmed, maxLines)
+				if c != trimmed {
+					curr = c
+					techniques = append(techniques, "package-filter")
+				}
+			case "docker", "system":
+				if isTreeOutput(trimmed) {
+					c := compressTree(trimmed)
+					if c != trimmed {
+						curr = c
+						techniques = append(techniques, "tree-filter")
+					}
 				} else if isGrepOutput(trimmed) {
-					curr = compressGrep(trimmed)
-					techniques = append(techniques, "grep-filter")
-				} else if isTreeOutput(trimmed) {
-					curr = compressTree(trimmed)
-					techniques = append(techniques, "tree-filter")
+					c := compressGrep(trimmed)
+					if c != trimmed {
+						curr = c
+						techniques = append(techniques, "grep-filter")
+					}
+				} else if reDockerPsHeader.MatchString(trimmed) || reKubectlGetHeader.MatchString(trimmed) || rePsAuxHeader.MatchString(trimmed) || reLsLine.MatchString(trimmed) {
+					c := CompressContainerOutput(trimmed, maxLines)
+					if c != trimmed {
+						curr = c
+						techniques = append(techniques, "system-table-filter")
+					}
+				}
+			default:
+				// General fallback
+				if len(trimmed) >= MinCompressSize {
+					if isGitDiff(trimmed) {
+						curr = compressGitDiff(trimmed)
+						techniques = append(techniques, "git-diff-filter")
+					} else if isGitLog(trimmed) {
+						curr = compressGitLog(trimmed)
+						techniques = append(techniques, "git-log-filter")
+					} else if isGrepOutput(trimmed) {
+						curr = compressGrep(trimmed)
+						techniques = append(techniques, "grep-filter")
+					} else if isTreeOutput(trimmed) {
+						curr = compressTree(trimmed)
+						techniques = append(techniques, "tree-filter")
+					}
 				}
 			}
 		}
@@ -530,12 +542,7 @@ func CompressTextDetailedWithCommand(text string, command string, cfg RTKConfig)
 
 	// 4. Character truncation if still over maxChars
 	if len(curr) > maxChars {
-		// Cut at newline boundary near maxChars if possible
-		cutIdx := maxChars
-		if idx := strings.LastIndex(curr[:maxChars], "\n"); idx > maxChars/2 {
-			cutIdx = idx
-		}
-		curr = curr[:cutIdx] + fmt.Sprintf("\n... (output truncated at %d chars)", maxChars)
+		curr = truncateHeadTail(curr, maxChars)
 		techniques = append(techniques, "char-truncation")
 	}
 
