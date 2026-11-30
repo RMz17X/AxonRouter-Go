@@ -278,6 +278,12 @@ func filterFreePiFree(models []map[string]any) []suggestedModel {
 		if !getBool(m, "free") && !strings.HasPrefix(access, "free") {
 			continue
 		}
+		// The feed can bench a seat without removing it (`unavailable`), which is
+		// also what a `model_at_capacity` refusal means at request time: the row
+		// stays in the catalogue, the picker just stops offering it.
+		if getBool(m, "unavailable") {
+			continue
+		}
 		name := getString(m, "display_name")
 		if name == "" {
 			name = getString(m, "name")

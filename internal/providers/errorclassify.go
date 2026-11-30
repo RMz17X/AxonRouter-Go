@@ -732,6 +732,14 @@ func ClassifyErrorForProvider(statusCode int, errorText string, backoffLevel int
 		return cls
 	}
 
+	// free-pi: the code in its refusal envelope is the verdict, and every one of
+	// them is model-scoped — a busy seat or a credit-gated seat must not park the
+	// account that still serves the rest of the catalogue.
+	if provider == "free-pi" {
+		if cls, ok := classifyFreePi(statusCode, errorText, backoffLevel); ok {
+			return cls
+		}
+	}
 	if cls, ok := classifyTokenHarbor(statusCode, lowerError, backoffLevel, provider); ok {
 		return cls
 	}
