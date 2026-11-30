@@ -35,10 +35,14 @@ func TestDahlConcurrencyCache(t *testing.T) {
 	}
 
 	canonical := canonicalLockModel("dahl", model)
-	dahlConcurrencyMu.Lock()
-	if len(dahlModelBlockedUntil) != 1 {
-		t.Fatalf("cache entries = %d, want one canonical entry", len(dahlModelBlockedUntil))
+	dahlConcurrencyMu.RLock()
+	cacheEntries := len(dahlModelBlockedUntil)
+	dahlConcurrencyMu.RUnlock()
+	if cacheEntries != 1 {
+		t.Fatalf("cache entries = %d, want one canonical entry", cacheEntries)
 	}
+
+	dahlConcurrencyMu.Lock()
 	dahlModelBlockedUntil[canonical] = time.Time{}
 	dahlConcurrencyMu.Unlock()
 

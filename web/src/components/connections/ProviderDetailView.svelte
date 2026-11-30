@@ -2935,7 +2935,7 @@
 
   <!-- ====================== NODE DETAILS SECTION ====================== -->
   {#if selectedNode}
-    <section id="provider-details" class="min-w-0 scroll-mt-16">
+    <section id="provider-details" class="min-w-0 scroll-mt-24 sm:scroll-mt-16">
       <div class="rounded-brand-lg border border-border-subtle bg-surface p-4 shadow-[var(--shadow-soft)] sm:p-5">
         <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div class="min-w-0">
@@ -2986,7 +2986,7 @@
   {/if}
 
   <!-- ====================== CONNECTIONS SECTION ====================== -->
-  <section id="provider-connections" class="min-w-0 scroll-mt-16">
+  <section id="provider-connections" class="min-w-0 scroll-mt-24 sm:scroll-mt-16">
     {#if isNoAuth}
       <NoAuthProxyCard providerId={providerId} />
     {:else}
@@ -3027,7 +3027,7 @@
   </section>
 
   <!-- ========================= MODELS SECTION ========================= -->
-  <section id="provider-models" class="min-w-0 scroll-mt-16">
+  <section id="provider-models" class="min-w-0 scroll-mt-24 sm:scroll-mt-16">
     {#if isCompatibleNode}
       <!-- Compatible node: manual model ids + optional import from /models. -->
       <div class="rounded-brand-lg border border-border-subtle bg-surface shadow-[var(--shadow-soft)]">

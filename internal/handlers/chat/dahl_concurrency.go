@@ -21,10 +21,10 @@ func RecordDahlModelConcurrencyBlocked(model string, duration time.Duration) {
 	}
 	canonical := canonicalLockModel("dahl", model)
 	until := time.Now().Add(duration)
-	now := time.Now()
 
 	dahlConcurrencyMu.Lock()
 	defer dahlConcurrencyMu.Unlock()
+	now := time.Now()
 	for key, expiry := range dahlModelBlockedUntil {
 		if !now.Before(expiry) {
 			delete(dahlModelBlockedUntil, key)

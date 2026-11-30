@@ -7,7 +7,6 @@ import (
 
 	"axonrouter/proxy/internal/models"
 	"axonrouter/proxy/internal/proxy"
-	"axonrouter/proxy/internal/providers"
 )
 
 func TestRecordHedgeCandidateFailureTokenHarbor429NoRepo(t *testing.T) {
@@ -20,30 +19,34 @@ func TestRecordHedgeCandidateFailureTokenHarbor429NoRepo(t *testing.T) {
 }
 
 func TestRecordHedgeCandidateFailureDahlConcurrency(t *testing.T) {
-	ResetDahlModelConcurrency()
-	defer ResetDahlModelConcurrency()
-
-	const model = "zai-org/GLM-5.3-Flash"
-	h := &ChatHandler{}
-	err := &proxy.UpstreamError{
-		StatusCode: 429,
-		Body:       []byte(`{"error":{"code":"model_concurrency","message":"model concurrency limit reached"}}`),
+	tests := []struct {
+		name        string
+		body        string
+		wantBlocked bool
+	}{
+		{
+			name:        "model concurrency blocks the canonical model",
+			body:        `{"error":{"code":"model_concurrency","message":"model concurrency limit reached"}}`,
+			wantBlocked: true,
+		},
+		{
+			name: "ordinary rate limit does not block the model",
+			body: `{"error":{"message":"ordinary rate limit"}}`,
+		},
 	}
 
-	h.recordHedgeCandidateFailure(nil, "dahl", model, "conn-1", err)
-	if !IsDahlModelConcurrencyBlocked(model) {
-		t.Fatal("expected Dahl hedged concurrency failure to block the model")
-	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ResetDahlModelConcurrency()
+			defer ResetDahlModelConcurrency()
 
-	ResetDahlModelConcurrency()
-	err.Body = []byte(`{"error":{"message":"ordinary rate limit"}}`)
-	h.recordHedgeCandidateFailure(nil, "dahl", model, "conn-1", err)
-	if IsDahlModelConcurrencyBlocked(model) {
-		t.Fatal("ordinary Dahl 429 must not block the model")
-	}
-
-	if !providers.IsModelConcurrencyError(err.StatusCode, []byte(`{"error":{"code":"model_concurrency"}}`)) {
-		t.Fatal("test concurrency body should classify as model concurrency")
+			const model = "zai-org/GLM-5.3-Flash"
+			err := &proxy.UpstreamError{StatusCode: 429, Body: []byte(tt.body)}
+			(&ChatHandler{}).recordHedgeCandidateFailure(nil, "dahl", model, "conn-1", err)
+			if got := IsDahlModelConcurrencyBlocked(model); got != tt.wantBlocked {
+				t.Fatalf("model blocked = %v, want %v", got, tt.wantBlocked)
+			}
+		})
 	}
 }
 
@@ -73,25 +76,6 @@ func TestPickHedgeCandidatesTokenHarborRotates(t *testing.T) {
 	for i := range conns {
 		conns[i] = &models.ProviderConnection{ID: fmt.Sprintf("conn-%02d", i), IsActive: 1}
 	}
-
-	func TestPickHedgeCandidatesDahlRotates(t *testing.T) {
-		conns := make([]*models.ProviderConnection, 20)
-		for i := range conns {
-			conns[i] = &models.ProviderConnection{ID: fmt.Sprintf("conn-%02d", i), IsActive: 1}
-		}
-		dahlHedgeCursor.Store(0)
-
-		h := &ChatHandler{}
-		first := h.pickHedgeCandidates(conns, "dahl", "zai-org/GLM-5.3-Flash", 4)
-		second := h.pickHedgeCandidates(conns, "dahl-inference", "zai-org/GLM-5.3-Flash", 4)
-
-		if len(first) != 4 || len(second) != 4 {
-			t.Fatalf("candidate counts = %d/%d, want 4/4", len(first), len(second))
-		}
-		if first[0].ID == second[0].ID {
-			t.Fatalf("Dahl hedge reused the same first account %q", first[0].ID)
-		}
-	}
 	tokenharborHedgeCursor.Store(0)
 
 	h := &ChatHandler{}
@@ -112,5 +96,24 @@ func TestPickHedgeCandidatesTokenHarborRotates(t *testing.T) {
 		if stableA[i].ID != stableB[i].ID {
 			t.Fatalf("non-tokenharbor rotation changed candidate %d: %q vs %q", i, stableA[i].ID, stableB[i].ID)
 		}
+	}
+}
+
+func TestPickHedgeCandidatesDahlRotates(t *testing.T) {
+	conns := make([]*models.ProviderConnection, 20)
+	for i := range conns {
+		conns[i] = &models.ProviderConnection{ID: fmt.Sprintf("conn-%02d", i), IsActive: 1}
+	}
+	dahlHedgeCursor.Store(0)
+
+	h := &ChatHandler{}
+	first := h.pickHedgeCandidates(conns, "dahl", "zai-org/GLM-5.3-Flash", 4)
+	second := h.pickHedgeCandidates(conns, "dahl-inference", "zai-org/GLM-5.3-Flash", 4)
+
+	if len(first) != 4 || len(second) != 4 {
+		t.Fatalf("candidate counts = %d/%d, want 4/4", len(first), len(second))
+	}
+	if first[0].ID == second[0].ID {
+		t.Fatalf("Dahl hedge reused the same first account %q", first[0].ID)
 	}
 }
