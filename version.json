@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.93",
-  "releaseNotes": "v1.10.93: Provider detail redesign, frontend cleanup with lazy-loaded routes, and pinned tool-call ids for rotating SSE ids."
+  "latestVersion": "1.10.94",
+  "releaseNotes": "v1.10.94: Add /v1/search support for MiniMax (minimax, minimax-cn, minimax-code, minimax-code-global) via /v1/coding_plan/search."
 }

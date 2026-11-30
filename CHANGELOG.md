@@ -1,5 +1,12 @@
 # Changelog
 
+## [v1.10.94] - 2026-11-30
+
+### feat(search): add MiniMax `/v1/search` support (`minimax`, `minimax-cn`, `minimax-code`, `minimax-code-global`)
+
+- Added `handleMiniMaxSearch` and `tryMiniMaxSearchConn` (`internal/handlers/media/minimax_search.go`) calling `POST https://api.minimax.io/v1/coding_plan/search` (Global) and `POST https://api.minimaxi.com/v1/coding_plan/search` (CN), mapping `organic[]` results to `SearchResponse` and handling `base_resp` status codes (`1004` → `401`).
+- Wired MiniMax search routing into `internal/handlers/media/media.go` (both Combo and direct paths) and added `"webSearch"` to `ServiceKinds` for `minimax-code`, `minimax-code-global`, and `minimax-cn` in `internal/providers/provider_registry.go`.
+
 ## [v1.10.93] - 2026-11-30
 
 ### Redesign
