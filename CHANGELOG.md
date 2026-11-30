@@ -1,5 +1,23 @@
 # Changelog
 
+## [v1.10.93] - 2026-11-30
+
+### Redesign
+
+- Redesigned the shared provider-detail page used by every provider, including Infinall, without changing the Axon design tokens or any route.
+- Added an at-a-glance hero with connection/model/usable/flagged counters and a labelled enable/disable control, plus a sticky in-page section nav with smooth scrolling.
+- Consolidated secondary model actions into overflow menus, made the model toolbar sticky on desktop, and switched the model list to a responsive grid with always-visible row actions and bounded paging instead of one DOM node per model.
+- Collapsed the new/suggested/disabled model panels and shared the capability chips between the registered and compatible-node branches.
+
+### fix(proxy): pin rotating tool-call ids per index in SSE stream
+
+- Pinned every SSE fragment of one tool call to the first id seen for its index in `StreamToolCallIDFill` (`internal/proxy/sse_toolcall.go`): upstreams that rotate the tool-call id on every fragment (hexide/gateway) no longer make strict clients treat each fragment as a new call and drop the nameless fragments.
+
+### chore(web): lazy-load routes, remove dead code, and clean up provider views
+
+- Lazy-loaded all dashboard routes in `App.svelte` via dynamic `import()` and removed dead code: unused view wrappers (`AnalyticsView`, `CombosView`, `ConnectionsView`), `SettingsView`, `ThemeToggle`, `MediaConnectionCard`, `MediaModelCard`, unused assets, and unused dependencies (`clsx`, `lucide-react`, `tailwind-merge`).
+- Replaced `alert()` calls with notifications in `ProviderDetailView`, cleaned up redundant UI in provider and provider-detail views, and added a GitHub repository link on the login page.
+
 ## [v1.10.92] - 2026-11-30
 
 ### fix(infinall): switch upstream BaseURL to `https://api.infinall.ai/api/v1`

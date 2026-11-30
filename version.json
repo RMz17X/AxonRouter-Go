@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.92",
-  "releaseNotes": "v1.10.92: Route Infinall directly via api.infinall.ai/api/v1 to bypass app.infinall.ai CloudFront/ELB 503."
+  "latestVersion": "1.10.93",
+  "releaseNotes": "v1.10.93: Provider detail redesign, frontend cleanup with lazy-loaded routes, and pinned tool-call ids for rotating SSE ids."
 }
