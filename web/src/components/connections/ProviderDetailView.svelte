@@ -3840,10 +3840,10 @@
         {#if providerId === 'free-pi'}
           <div class="space-y-1.5 px-1">
             <p class="text-[11px] text-text-muted">
-              Two login types, same credential. Signing in with your freepi.ai account is the default — free-pi
-              is ad-supported with a daily free allowance, and its consent screen (coding sessions may be used
-              to train models) applies to this connection. Pasting the session token does exactly the same job
-              without touching the sign-in endpoints.
+              Three ways in, one credential. Sign in with your freepi.ai account (Google, email or GitHub), use
+              the GitHub device code, or paste the session token — free-pi is ad-supported with a daily free
+              allowance, and its consent screen (coding sessions may be used to train models) applies to this
+              connection whichever door you use.
             </p>
             <div class="flex items-center gap-1.5">
               <span class="text-[11px] text-text-subtle">Method:</span>
