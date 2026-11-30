@@ -4,8 +4,9 @@
   endpoint the free-pi CLI drives, so `free-pi/<model>` and `fp/<model>` route to it with the operator's freepi.ai
   session token as the connection key. The catalogue is the service's own 21-seat list (9 allowance-covered seats,
   12 credit-priced), the dashboard suggests the allowance-covered ones live from the public `/client-version` feed,
-  and the two headers the CLI always sends (`x-client-version`, plus the ad-context opt-out, since the gateway
-  serves no ads) are applied per request.
+  and the non-ad headers the CLI sends (`x-client-version`, plus the ad-context
+  opt-out, since the gateway serves no ads; the CLI's per-session `x-session-id`
+  is deliberately omitted) are applied per request.
   Ported from free-pi-cli 0.6.28 (`src/provider.ts`, `src/env.ts`, `src/update-check.ts`), reviewed with REA over the
   extracted modules, and confirmed against the live service: only `/v1/chat/completions` exists — `/v1/models`,
   `/v1/messages`, `/v1/responses` and `/v1/embeddings` all answer 404, so this provider has one lane and no sync
