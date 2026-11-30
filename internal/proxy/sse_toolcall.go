@@ -14,7 +14,10 @@ import (
 // in a late fragment and omit the id entirely, and strict OpenAI-compatible
 // clients answer with "Expected 'id' to be a string" and abort the whole
 // turn. The id is remembered per tool-call index so a later fragment for the
-// same index reuses it. Upstream parity: decolua/9router 95c9d03e
+// same index reuses it. Other providers rotate the id on every fragment of
+// the same call; those fragments are pinned to the first id seen for the
+// index, since strict clients treat an id change as a new call and drop the
+// nameless fragments. Upstream parity: decolua/9router 95c9d03e
 // (ensureStreamToolCallIds).
 type StreamToolCallIDFill struct {
 	seen map[int]string
@@ -115,7 +118,18 @@ func (f *StreamToolCallIDFill) Fill(payload []byte) ([]byte, bool) {
 			idx, hasIdx := streamToolCallIndex(tc)
 			if id, ok := tc["id"].(string); ok && id != "" {
 				if hasIdx {
-					f.seen[idx] = id
+					if prev, known := f.seen[idx]; known && prev != id {
+						// The upstream rotated the call id mid-call
+						// (hexide/gateway: every SSE fragment carries a
+						// fresh id). Strict clients treat an id change
+						// on one index as a new call and drop the
+						// nameless fragments, so pin the whole call
+						// to the first id seen for this index.
+						tc["id"] = prev
+						changed = true
+					} else {
+						f.seen[idx] = id
+					}
 				}
 				continue
 			}
