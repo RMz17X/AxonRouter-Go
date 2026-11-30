@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.95",
-  "releaseNotes": "v1.10.95: Add the free-pi provider (free, ad-supported pi backend): OpenAI-completions lane, CLI-identical session headers, per-seat context limits, dashboard sign-in (browser/Google/email/GitHub device), live allowance tracking, and per-model error policy that parks a seat instead of the account."
+  "latestVersion": "1.10.96",
+  "releaseNotes": "v1.10.96: Fix provider artwork \u2014 getIconPath requests /providers/<id>.png, so seven providers that shipped only an SVG (free-pi, atmorouter, codewhale, hcnsec, infinall, runcrate, smelt) drew the initials badge instead of their logo."
 }
