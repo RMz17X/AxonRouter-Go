@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Download, Play, Plus, Search, Server } from 'lucide-svelte'
+  import { Download, Plus, Search, Server } from 'lucide-svelte'
   import type { ProviderConnection, ProviderNode } from '../../api/client'
   import Button from '../../lib/ui/Button.svelte'
   import { PROVIDER_CATALOG, isChatProvider } from '../../lib/providers'
@@ -141,9 +141,6 @@
     <div class="flex flex-col gap-4">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 class="text-lg sm:text-xl font-semibold leading-tight text-text-main">OAuth Providers</h2>
-        <Button size="sm" variant="outline" class="text-xs w-full sm:w-auto text-text-muted hover:text-text-main" onclick={() => alert('Testing OAuth connections...')}>
-          <Play class="w-3.5 h-3.5 mr-1 text-text-muted" /> Test All
-        </Button>
       </div>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
         {#each oauthProviders as p (p.id)}
@@ -164,9 +161,6 @@
     <div class="flex flex-col gap-4">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 class="text-lg sm:text-xl font-semibold leading-tight text-text-main">Free Tier Providers</h2>
-        <Button size="sm" variant="outline" class="text-xs w-full sm:w-auto text-text-muted hover:text-text-main" onclick={() => alert('Testing Free Tier connections...')}>
-          <Play class="w-3.5 h-3.5 mr-1 text-text-muted" /> Test All
-        </Button>
       </div>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
         {#each freeTierProviders as p (p.id)}
@@ -188,9 +182,6 @@
     <div class="flex flex-col gap-4">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 class="text-lg sm:text-xl font-semibold leading-tight text-text-main">API Key Providers</h2>
-        <Button size="sm" variant="outline" class="text-xs w-full sm:w-auto text-text-muted hover:text-text-main" onclick={() => alert('Testing API Key connections...')}>
-          <Play class="w-3.5 h-3.5 mr-1 text-text-muted" /> Test All
-        </Button>
       </div>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
         {#each visibleApikeyProviders as p (p.id)}

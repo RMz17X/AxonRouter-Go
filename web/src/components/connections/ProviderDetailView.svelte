@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
+  import { notifications } from '../../lib/notifications'
   import {
     api,
     type FreebuffSessionStatusResponse,
@@ -2250,7 +2251,7 @@
     if (isImportingLiveCatalogModels) return
     const active = providerConnections.find((c) => c.isActive !== 0)
     if (!active) {
-      alert('Add an active connection first to fetch models.')
+      notifications.warning('Add an active connection first to fetch models.')
       return
     }
     isImportingLiveCatalogModels = true
@@ -2397,7 +2398,7 @@
     const pid = providerId
     const active = providerConnections.find((c) => c.isActive !== 0)
     if (!active) {
-      alert('Add an active connection first to fetch models.')
+      notifications.warning('Add an active connection first to fetch models.')
       return
     }
     isCheckingLatest = true
@@ -2745,10 +2746,10 @@
       await refreshDeprecations()
       if (res.revived > 0) {
         await reloadDeprecations()
-        alert(`Sync complete — ${res.revived} model(s) are serving again and no longer marked Deprecated.`)
+        notifications.success(`Sync complete — ${res.revived} model(s) are serving again and no longer marked Deprecated.`)
       } else {
         await reloadDeprecations()
-        alert('Sync complete. Models the provider no longer serves stay marked until a live request confirms they are gone.')
+        notifications.info('Sync complete. Models the provider no longer serves stay marked until a live request confirms they are gone.')
       }
     } catch (err) {
       alert(`Model sync failed: ${err instanceof Error ? err.message : String(err)}`)
@@ -2767,15 +2768,6 @@
 <div class="flex min-w-0 flex-col gap-6 px-1 sm:gap-8 sm:px-0">
   <!-- 0. Header: Back button + Provider Icon & Name -->
   <div class="min-w-0">
-    <button
-      type="button"
-      onclick={onBack}
-      class="inline-flex items-center gap-1 text-sm text-text-muted hover:text-primary transition-colors mb-4 cursor-pointer"
-    >
-      <span class="material-symbols-outlined text-lg">arrow_back</span>
-      Back to Providers
-    </button>
-
     <div class="flex min-w-0 items-center justify-between gap-3 sm:gap-4">
       <div class="flex min-w-0 items-center gap-3 sm:gap-4">
         <div
