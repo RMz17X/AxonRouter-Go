@@ -18,8 +18,7 @@ func TestDahlConcurrencyCache(t *testing.T) {
 		t.Fatal("expected quotaCacheBlocked to return false initially")
 	}
 
-	// Record block with 50ms cooldown
-	RecordDahlModelConcurrencyBlocked(model, 50*time.Millisecond)
+	RecordDahlModelConcurrencyBlocked(model, time.Minute)
 
 	if !IsDahlModelConcurrencyBlocked(model) {
 		t.Fatal("expected model to be blocked after recording concurrency saturation")
@@ -27,8 +26,6 @@ func TestDahlConcurrencyCache(t *testing.T) {
 	if !quotaCacheBlocked("dahl", "conn-1", model) {
 		t.Fatal("expected quotaCacheBlocked to return true while model is concurrency-blocked")
 	}
-
-	// Other models should NOT be blocked
 	otherModel := "MiniMaxAI/MiniMax-M2.7"
 	if IsDahlModelConcurrencyBlocked(otherModel) {
 		t.Fatal("other model must NOT be blocked")
@@ -37,11 +34,22 @@ func TestDahlConcurrencyCache(t *testing.T) {
 		t.Fatal("other model must NOT be quotaCacheBlocked")
 	}
 
-	// Wait for expiration
-	time.Sleep(60 * time.Millisecond)
+	canonical := canonicalLockModel("dahl", model)
+	dahlConcurrencyMu.Lock()
+	if len(dahlModelBlockedUntil) != 1 {
+		t.Fatalf("cache entries = %d, want one canonical entry", len(dahlModelBlockedUntil))
+	}
+	dahlModelBlockedUntil[canonical] = time.Time{}
+	dahlConcurrencyMu.Unlock()
 
 	if IsDahlModelConcurrencyBlocked(model) {
-		t.Fatal("expected model block to expire after cooldown duration")
+		t.Fatal("expected expired model block to be unblocked")
+	}
+	dahlConcurrencyMu.RLock()
+	_, stillCached := dahlModelBlockedUntil[canonical]
+	dahlConcurrencyMu.RUnlock()
+	if stillCached {
+		t.Fatal("expired model block should be lazily removed from the cache")
 	}
 	if quotaCacheBlocked("dahl", "conn-1", model) {
 		t.Fatal("expected quotaCacheBlocked to return false after expiration")

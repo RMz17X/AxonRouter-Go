@@ -13,7 +13,10 @@ import (
 	"axonrouter/proxy/internal/providers"
 )
 
-var tokenharborHedgeCursor atomic.Uint64
+var (
+	tokenharborHedgeCursor atomic.Uint64
+	dahlHedgeCursor        atomic.Uint64
+)
 
 // tokenharborWaveBudget bounds one hedge wave. A wave that has not committed
 // within this window is abandoned and a fresh set of accounts is tried; the
@@ -304,10 +307,15 @@ func (h *ChatHandler) pickHedgeCandidates(allConns []*ProviderConnection, provid
 	var candidates []*ProviderConnection
 	lockKey := canonicalLockModel(provider, model)
 	start := 0
-	if providers.ResolveAlias(provider) == "tokenharbor" && len(allConns) > max {
+	if len(allConns) > max {
 		// A process-local cursor spreads concurrent requests over the pool
 		// without a shared map or a lock on the hot path.
-		start = int(tokenharborHedgeCursor.Add(1) % uint64(len(allConns)))
+		switch providers.ResolveAlias(provider) {
+		case "tokenharbor":
+			start = int(tokenharborHedgeCursor.Add(1) % uint64(len(allConns)))
+		case "dahl":
+			start = int(dahlHedgeCursor.Add(1) % uint64(len(allConns)))
+		}
 	}
 	for i := 0; i < len(allConns) && len(candidates) < max; i++ {
 		c := allConns[(start+i)%len(allConns)]
@@ -659,6 +667,12 @@ func (h *ChatHandler) recordHedgeCandidateFailure(ctx context.Context, provider,
 	// One parse for every branch below: extractErrorText unmarshals the whole
 	// body, and the old chain re-parsed it once per predicate.
 	errText := extractErrorText(ue.Body)
+	if providers.ResolveAlias(provider) == "dahl" && providers.IsModelConcurrencyError(ue.StatusCode, ue.Body) {
+		RecordDahlModelConcurrencyBlocked(model, 10*time.Second)
+		log.WarnCtx(ctx, "hedging", "Dahl model concurrency saturated, cooling down model",
+			"provider", provider, "model", model, "cooldown", (10 * time.Second).String())
+		return
+	}
 	if providers.IsTokenHarborEmailVerificationRequired(errText) {
 		if h.Repo != nil {
 			_ = h.Repo.DisableConnectionWithReason(connID, ue.StatusCode, "Disabled by provider error policy: "+errText)
