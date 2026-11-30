@@ -24,10 +24,13 @@ func RecordDahlModelConcurrencyBlocked(model string, duration time.Duration) {
 
 	dahlConcurrencyMu.Lock()
 	defer dahlConcurrencyMu.Unlock()
-	dahlModelBlockedUntil[canonical] = until
-	if canonical != model {
-		dahlModelBlockedUntil[model] = until
+	now := time.Now()
+	for key, expiry := range dahlModelBlockedUntil {
+		if !now.Before(expiry) {
+			delete(dahlModelBlockedUntil, key)
+		}
 	}
+	dahlModelBlockedUntil[canonical] = until
 }
 
 // IsDahlModelConcurrencyBlocked reports whether a Dahl model is currently
@@ -39,20 +42,26 @@ func IsDahlModelConcurrencyBlocked(model string) bool {
 	canonical := canonicalLockModel("dahl", model)
 
 	dahlConcurrencyMu.RLock()
-	defer dahlConcurrencyMu.RUnlock()
+	until, ok := dahlModelBlockedUntil[canonical]
+	dahlConcurrencyMu.RUnlock()
+	if !ok {
+		return false
+	}
+	now := time.Now()
+	if now.Before(until) {
+		return true
+	}
 
-	if until, ok := dahlModelBlockedUntil[canonical]; ok {
-		if time.Now().Before(until) {
-			return true
-		}
+	dahlConcurrencyMu.Lock()
+	defer dahlConcurrencyMu.Unlock()
+	until, ok = dahlModelBlockedUntil[canonical]
+	if !ok {
+		return false
 	}
-	if canonical != model {
-		if until, ok := dahlModelBlockedUntil[model]; ok {
-			if time.Now().Before(until) {
-				return true
-			}
-		}
+	if now.Before(until) {
+		return true
 	}
+	delete(dahlModelBlockedUntil, canonical)
 	return false
 }
 

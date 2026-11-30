@@ -47,8 +47,15 @@
     type SuggestedModel
   } from './types'
   import { type ConnectionHealth } from './connectionHealth'
-  import ProviderAccountStatusStrip from './ProviderAccountStatusStrip.svelte'
   import ProviderConnectionsSection from './ProviderConnectionsSection.svelte'
+  import ProviderDetailHero from './ProviderDetailHero.svelte'
+  import ProviderDetailSectionNav from './ProviderDetailSectionNav.svelte'
+  import {
+    PROVIDER_DETAIL_SECTIONS,
+    providerDetailSectionElementId,
+    providerDetailSectionFromElementId,
+    type ProviderDetailSection,
+  } from './providerDetailSections'
   import NoAuthProxyCard from '../media/NoAuthProxyCard.svelte'
   import {
     formatCheckAllSummary,
@@ -74,13 +81,10 @@
   import { nodeLimitsDraftOf, nodeLimitsSummary, nodeLimitsUsageSummary } from '../../lib/node-limits'
   import type { ProviderNodeLimitsPatch, ErrorPolicy } from '../../api/client'
   import Badge from '../../lib/ui/Badge.svelte'
-  import Toggle from '../../lib/ui/Toggle.svelte'
   import Menu from '../../lib/ui/Menu.svelte'
   import MenuItem from '../../lib/ui/MenuItem.svelte'
-  import { PauseCircle } from 'lucide-svelte'
   import EditCompatibleNodeModal from './EditCompatibleNodeModal.svelte'
   import FreebuffSessionBanner from './FreebuffSessionBanner.svelte'
-  import ProviderIcon from './ProviderIcon.svelte'
 
   interface Props {
     providerId: string
@@ -151,21 +155,20 @@
   // notices, node details, connections and a potentially very long model list;
   // a sticky table of contents keeps the operator oriented without hiding any
   // of it behind tabs (which would break deep links to a model row).
-  type DetailSection = 'details' | 'connections' | 'models'
-  let activeSection = $state<DetailSection>('details')
+  let activeSection = $state<ProviderDetailSection>('details')
 
-  function scrollToSection(id: DetailSection): void {
+  function scrollToSection(id: ProviderDetailSection): void {
     activeSection = id
-    document.getElementById(`provider-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    const elementId = providerDetailSectionElementId(id)
+    window.history.replaceState(null, '', `#${elementId}`)
+    document.getElementById(elementId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
   $effect(() => {
-    // Re-observe when the set of rendered sections changes.
+    // The node details section is the only section whose presence can change.
     void selectedNode
-    void isNoAuth
-    void providerId
-    const nodes = (['details', 'connections', 'models'] as const)
-      .map((id) => document.getElementById(`provider-${id}`))
+    const nodes = PROVIDER_DETAIL_SECTIONS
+      .map((section) => document.getElementById(providerDetailSectionElementId(section)))
       .filter((node): node is HTMLElement => !!node)
     if (nodes.length === 0) return
     const observer = new IntersectionObserver(
@@ -173,7 +176,10 @@
         const top = entries
           .filter((entry) => entry.isIntersecting)
           .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0]
-        if (top) activeSection = top.target.id.replace('provider-', '') as DetailSection
+        if (top) {
+          const section = providerDetailSectionFromElementId(top.target.id)
+          if (section) activeSection = section
+        }
       },
       { rootMargin: '-12% 0px -72% 0px', threshold: [0, 0.1, 0.5] },
     )
@@ -220,6 +226,7 @@
       ? cachedStats.connected > 0
       : providerConnections.some((c) => c.isActive === 1)
   )
+  let hasActiveProviderConnections = $derived(providerConnections.some((c) => c.isActive !== 0))
 
   async function handleToggleProvider(targetActive: boolean) {
     try {
@@ -250,10 +257,12 @@
   let allAvailableModels = $derived<ModelItem[]>(
     buildAvailableModels(builtInModels, providerCustomModels)
   )
+  let disabledModelIdSet = $derived(new Set(disabledModelIds))
+  let allAvailableModelsById = $derived(new Map(allAvailableModels.map((model) => [model.id, model])))
   // Registry order, like upstream: `models` there is getModelsByProviderId()
   // verbatim (providers/[id]/page.js:158) with custom models appended after the
   // catalog, so the rows read in the same sequence on both dashboards.
-  let visibleModels = $derived(allAvailableModels.filter((m) => !disabledModelIds.includes(m.id)))
+  let visibleModels = $derived(allAvailableModels.filter((m) => !disabledModelIdSet.has(m.id)))
   // ── Model list toolbar state (search / filter / batch selection) ──
   // One filter object drives both lists below: the registered-provider grid
   // and the compatible-node list. Selection is id-based so it survives a
@@ -319,7 +328,7 @@
         },
         thinkingLevels: modelCaps[m.id]?.thinkingLevels ?? [],
         deprecated: deprecationFor(providerId, m.id) !== null,
-        disabled: disabledModelIds.includes(m.id),
+        disabled: disabledModelIdSet.has(m.id),
         testStatus: modelTestStatuses[m.id],
         latencyMs: modelTestLatency[m.id],
       }
@@ -349,7 +358,7 @@
         // registered branch uses. The gate itself already hides these rows
         // from /v1/models (see models_list.go appendConnectionModels); this
         // flag is what makes them selectable and filterable in the UI.
-        disabled: disabledModelIds.includes(r.id),
+        disabled: disabledModelIdSet.has(r.id),
         testStatus: compatibleTestResults[r.id],
         latencyMs: compatibleTestLatency[r.id],
         addedAt: r.addedAt,
@@ -370,13 +379,13 @@
   // because its template reads isCustom and the static caps.
   let gridModels = $derived<ModelItem[]>(
     filteredRows
-      .map((r) => allAvailableModels.find((m) => m.id === r.id))
+      .map((r) => allAvailableModelsById.get(r.id))
       .filter(
         (m): m is ModelItem =>
           !!m &&
           (modelListFilter.status.disabled ||
             modelListFilter.status.unavailable ||
-            !disabledModelIds.includes(m.id))
+            !disabledModelIdSet.has(m.id))
       )
   )
   // Redesign: render the model list in bounded pages. A provider catalog can
@@ -426,13 +435,10 @@
   })
   // Suggested free models from the provider's public catalog (upstream parity).
   let suggestedModels = $state<SuggestedModel[]>([])
-  let suggestedNotAdded = $derived(
-    suggestedModels.filter(
-      (m) =>
-        !builtInModels.some((b) => b.id === m.id) &&
-        !providerCustomModels.some((c) => c.id === m.id)
-    )
+  let availableModelIds = $derived(
+    new Set([...builtInModels, ...providerCustomModels].map((model) => model.id))
   )
+  let suggestedNotAdded = $derived(suggestedModels.filter((model) => !availableModelIds.has(model.id)))
   let allDisabled = $derived(
     allAvailableModels.length > 0 && disabledModelIds.length >= allAvailableModels.length
   )
@@ -476,7 +482,7 @@
   let compatibleTestLatency = $state<Record<string, number>>({})
   let compatibleTestAllRunning = $state(false)
   let isRemovingCompatibleModels = $state(false)
-  let canImportCompatible = $derived(providerConnections.some((c) => c.isActive !== 0))
+  let canImportCompatible = $derived(hasActiveProviderConnections)
 
   // Settings & Strategies
   let settings = $state<Settings | null>(null)
@@ -2890,94 +2896,22 @@
 
 <div class="flex min-w-0 flex-col gap-5 px-1 pb-8 sm:gap-6 sm:px-0">
   <!-- ============================ HERO ============================ -->
-  <header class="min-w-0">
-    <div class="overflow-hidden rounded-brand-lg border border-border-subtle bg-surface shadow-[var(--shadow-soft)]">
-      <div class="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-        <div class="flex min-w-0 items-center gap-3 sm:gap-4">
-          <div
-            class="flex size-14 shrink-0 items-center justify-center rounded-brand-lg"
-            style="background-color: {providerColor}15;"
-          >
-            <ProviderIcon
-              id={providerId}
-              apiType={selectedNode?.apiType}
-              size="lg"
-              class="border-transparent bg-transparent"
-            />
-          </div>
-          <div class="min-w-0">
-            <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <h1 class="truncate text-2xl font-semibold tracking-tight sm:text-3xl">
-                {providerName}
-              </h1>
-              {#if providerWebsite}
-                <a
-                  href={providerWebsite}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="inline-flex items-center gap-1 text-xs text-primary hover:underline"
-                >
-                  <span class="material-symbols-outlined text-sm">open_in_new</span>
-                  {providerWebsiteLabel}
-                </a>
-              {/if}
-            </div>
-            <div class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5">
-              <span class="inline-flex items-center gap-1.5 rounded-sm bg-surface-2 px-2 py-0.5 text-xs text-text-muted">
-                <span class="material-symbols-outlined text-[14px]">hub</span>
-                {totalConnectionsCount} connection{totalConnectionsCount === 1 ? '' : 's'}
-              </span>
-              {#if totalConnectionsCount > 0}
-                <ProviderAccountStatusStrip connections={paginatedConnections} stats={cachedStats} healthById={connectionHealthById} showCount={false} />
-              {/if}
-              {#if isProviderAllDisabled}
-                <Badge variant="default" size="sm">
-                  <span class="flex items-center gap-1">
-                    <PauseCircle class="w-3 h-3" />
-                    Disabled
-                  </span>
-                </Badge>
-              {/if}
-            </div>
-          </div>
-        </div>
-
-        {#if totalConnectionsCount > 0}
-          <label class="flex shrink-0 cursor-pointer items-center gap-2 self-start rounded-brand border border-border-subtle bg-surface-2/50 px-3 py-2 sm:self-center">
-            <span class="text-xs font-medium {isProviderActive ? 'text-emerald-500' : 'text-text-muted'}">
-              {isProviderActive ? 'Enabled' : 'Disabled'}
-            </span>
-            <Toggle
-              size="sm"
-              checked={isProviderActive}
-              onChange={handleToggleProvider}
-              title={isProviderActive ? 'Disable all connections for this provider' : 'Enable all connections for this provider'}
-            />
-          </label>
-        {/if}
-      </div>
-
-      <!-- At-a-glance counters, one row on desktop / two on phones. -->
-      <div class="grid grid-cols-2 border-t border-border-subtle sm:grid-cols-4">
-        <div class="border-b border-r border-border-subtle px-4 py-3 sm:border-b-0">
-          <p class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Connections</p>
-          <p class="mt-0.5 text-lg font-semibold tabular-nums text-text-main">{totalConnectionsCount}</p>
-        </div>
-        <div class="border-b border-border-subtle px-4 py-3 sm:border-b-0 sm:border-r">
-          <p class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Models</p>
-          <p class="mt-0.5 text-lg font-semibold tabular-nums text-text-main">{modelStats.total}</p>
-        </div>
-        <div class="border-r border-border-subtle px-4 py-3">
-          <p class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Usable</p>
-          <p class="mt-0.5 text-lg font-semibold tabular-nums text-emerald-500">{modelStats.usable}</p>
-        </div>
-        <div class="px-4 py-3">
-          <p class="text-[10px] font-semibold uppercase tracking-wide text-text-subtle">Flagged</p>
-          <p class="mt-0.5 text-lg font-semibold tabular-nums {modelStats.flagged > 0 ? 'text-amber-500' : 'text-text-main'}">{modelStats.flagged}</p>
-        </div>
-      </div>
-    </div>
-  </header>
+  <ProviderDetailHero
+    {providerId}
+    {providerName}
+    {providerColor}
+    {providerWebsite}
+    {providerWebsiteLabel}
+    apiType={selectedNode?.apiType}
+    {totalConnectionsCount}
+    {paginatedConnections}
+    {cachedStats}
+    {connectionHealthById}
+    {isProviderAllDisabled}
+    {isProviderActive}
+    {modelStats}
+    onToggleProvider={handleToggleProvider}
+  />
 
   <!-- ============================ NOTICES ============================ -->
   {#if hasRiskNotice || providerNoticeText}
@@ -3011,41 +2945,17 @@
   {/if}
 
   <!-- ====================== STICKY SECTION NAV ====================== -->
-  <nav class="sticky top-0 z-30 flex flex-wrap items-center gap-1 rounded-brand border border-border-subtle bg-bg p-1" aria-label="Provider sections">
-    {#if selectedNode}
-      <button
-        type="button"
-        onclick={() => scrollToSection('details')}
-        class="inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer {activeSection === 'details' ? 'bg-brand-500/15 text-primary' : 'text-text-muted hover:bg-surface-2 hover:text-text-main'}"
-      >
-        <span class="material-symbols-outlined text-[16px]">tune</span>
-        Node details
-      </button>
-    {/if}
-    <button
-      type="button"
-      onclick={() => scrollToSection('connections')}
-      class="inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer {activeSection === 'connections' ? 'bg-brand-500/15 text-primary' : 'text-text-muted hover:bg-surface-2 hover:text-text-main'}"
-    >
-      <span class="material-symbols-outlined text-[16px]">link</span>
-      Connections
-      <span class="tabular-nums opacity-70">{totalConnectionsCount}</span>
-    </button>
-    <button
-      type="button"
-      onclick={() => scrollToSection('models')}
-      class="inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer {activeSection === 'models' ? 'bg-brand-500/15 text-primary' : 'text-text-muted hover:bg-surface-2 hover:text-text-main'}"
-    >
-      <span class="material-symbols-outlined text-[16px]">smart_toy</span>
-      Models
-      <span class="tabular-nums opacity-70">{modelStats.total}</span>
-    </button>
-    <span class="ml-auto hidden pr-2 text-[11px] text-text-subtle sm:inline">Jump to a section</span>
-  </nav>
+  <ProviderDetailSectionNav
+    {activeSection}
+    hasNodeDetails={!!selectedNode}
+    {totalConnectionsCount}
+    modelCount={modelStats.total}
+    onNavigate={scrollToSection}
+  />
 
   <!-- ====================== NODE DETAILS SECTION ====================== -->
   {#if selectedNode}
-    <section id="provider-details" class="min-w-0 scroll-mt-16">
+    <section id="provider-details" class="min-w-0 scroll-mt-24 sm:scroll-mt-16">
       <div class="rounded-brand-lg border border-border-subtle bg-surface p-4 shadow-[var(--shadow-soft)] sm:p-5">
         <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div class="min-w-0">
@@ -3096,7 +3006,7 @@
   {/if}
 
   <!-- ====================== CONNECTIONS SECTION ====================== -->
-  <section id="provider-connections" class="min-w-0 scroll-mt-16">
+  <section id="provider-connections" class="min-w-0 scroll-mt-24 sm:scroll-mt-16">
     {#if isNoAuth}
       <NoAuthProxyCard providerId={providerId} />
     {:else}
@@ -3137,7 +3047,7 @@
   </section>
 
   <!-- ========================= MODELS SECTION ========================= -->
-  <section id="provider-models" class="min-w-0 scroll-mt-16">
+  <section id="provider-models" class="min-w-0 scroll-mt-24 sm:scroll-mt-16">
     {#if isCompatibleNode}
       <!-- Compatible node: manual model ids + optional import from /models. -->
       <div class="rounded-brand-lg border border-border-subtle bg-surface shadow-[var(--shadow-soft)]">
@@ -3368,7 +3278,7 @@
                 <MenuItem
                   label={providerId === 'qoder' || providerId === 'qoder-cn' ? 'Fetch Qoder models' : 'Import from /models'}
                   icon="download"
-                  disabled={!providerConnections.some((c) => c.isActive !== 0) || isImportingLiveCatalogModels}
+                  disabled={!hasActiveProviderConnections || isImportingLiveCatalogModels}
                   onSelect={handleImportLiveCatalogModels}
                 />
               {/if}
@@ -3379,10 +3289,10 @@
                 onSelect={handleCheckAllModels}
               />
               {#if canListLiveModels}
-                <MenuItem label="Find new models" icon="cached" disabled={isCheckingLatest || !providerConnections.some((c) => c.isActive !== 0)} onSelect={handleCheckLatestModels} />
+                <MenuItem label="Find new models" icon="cached" disabled={isCheckingLatest || !hasActiveProviderConnections} onSelect={handleCheckLatestModels} />
               {/if}
               <MenuItem label="Disable dead models" icon="heart_broken" danger disabled={isCheckingAll} onSelect={handleAutoDisableDeadModels} />
-              {#if providerConnections.some((c) => c.isActive !== 0)}
+              {#if hasActiveProviderConnections}
                 <MenuItem label="Refresh deprecated" icon="sync" disabled={isSyncingModels} onSelect={handleSyncModelDeprecations} />
               {/if}
             </Menu>
@@ -3467,7 +3377,7 @@
                 {@const testStatus = modelTestStatuses[model.id]}
                 {@const isTestingThis = testStatus === 'testing'}
                 {@const isSessionActive = checkIsActiveSession(model.id)}
-                {@const isDisabled = disabledModelIds.includes(model.id)}
+                {@const isDisabled = disabledModelIdSet.has(model.id)}
                 <div class="group flex min-w-0 flex-col justify-between gap-1.5 rounded-lg border bg-surface px-2.5 py-2 transition-all hover:bg-sidebar/50 {isDisabled ? 'opacity-65' : ''} {testStatus === 'ok' ? 'border-emerald-500/40 bg-emerald-500/[0.02]' : testStatus === 'blocked' ? 'border-amber-500/40 bg-amber-500/[0.02]' : testStatus === 'error' ? 'border-red-500/40 bg-red-500/[0.02]' : 'border-border/80 hover:border-border'}">
                   <div class="flex min-w-0 items-center gap-1.5">
                     <input
@@ -4135,5 +4045,3 @@
     selectedNode = selectedNode ? { ...selectedNode, limits } : selectedNode
   }}
 />
-
-
