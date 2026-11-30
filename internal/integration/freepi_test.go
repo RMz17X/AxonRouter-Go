@@ -41,6 +41,11 @@ func TestFreePiChatRoutesWithItsRegistryHeaders(t *testing.T) {
 	if got := sent.Header.Get("x-ad-context"); got != "none" {
 		t.Errorf("x-ad-context = %q, want \"none\" (the CLI's opt-out value)", got)
 	}
+	// The gateway is one long-lived free-pi session: a stable per-process id,
+	// the same value on every request, standing in for the CLI's session id.
+	if got, want := sent.Header.Get("x-session-id"), providers.FreePiSessionID(); got == "" || got != want {
+		t.Errorf("x-session-id = %q, want the process's stable session id %q", got, want)
+	}
 }
 
 // TestFreePiAliasRoutesToTheSameProvider covers the short prefix the dashboard

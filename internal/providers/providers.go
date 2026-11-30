@@ -1165,6 +1165,7 @@ var KnownProviders = map[string]ProviderConfig{
 		StaticHeaders: map[string]string{
 			"x-client-version": FreePiClientVersion,
 			"x-ad-context":     "none",
+			"x-session-id":     freePiSessionID,
 		},
 	},
 

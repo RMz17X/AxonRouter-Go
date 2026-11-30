@@ -1178,6 +1178,16 @@ func GetCapabilitiesForModel(provider, model string) Capabilities {
 		return res
 	}
 
+	// free-pi: same short-circuit, same reason - its ids name families the
+	// pattern table would mis-dialect, and the CLI publishes its own limits.
+	if isFreePiProvider(provider) {
+		res := freePiCapabilities(model)
+		capsCacheMu.Lock()
+		capsCache[key] = res
+		capsCacheMu.Unlock()
+		return res
+	}
+
 	// 1. Provider-specific override
 	var res Capabilities
 	resolved := false

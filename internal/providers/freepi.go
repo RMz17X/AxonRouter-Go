@@ -1,5 +1,7 @@
 package providers
 
+import "github.com/google/uuid"
+
 // free-pi (https://freepi.ai) is a free, ad-supported distribution of the pi
 // coding agent. Its CLI is an OpenAI-completions client in front of one backend,
 // so the gateway only needs the wire facts the CLI itself uses — all read out of
@@ -32,7 +34,23 @@ const (
 	// `min` would be refused; it tracks the free-pi-cli release this provider was
 	// ported against and only needs a bump when the service raises its floor.
 	FreePiClientVersion = "0.6.28"
+
+	// FreePiMeURL is the account endpoint the CLI polls for allowance and
+	// credits (GET {baseUrl}/me, Bearer). It lives at the origin, outside the
+	// /v1 completions root, and is what the dashboard's Check button and quota
+	// tracker read.
+	FreePiMeURL = "https://api.freepi.ai/me"
 )
+
+// freePiSessionID is this gateway process's free-pi session id, generated once
+// at startup. The CLI sends its local pi-session id as x-session-id on every
+// completion call; a gateway is one long-lived session, so one stable id per
+// process is the honest equivalent — the backend sees a consistent session
+// instead of a new anonymous one per request.
+var freePiSessionID = uuid.NewString()
+
+// FreePiSessionID returns the session id this process sends as x-session-id.
+func FreePiSessionID() string { return freePiSessionID }
 
 // FreePiModels is the catalogue published at FreePiCatalogURL, minus the
 // `section: "defense"` entries — the CLI serves those under a second provider

@@ -93,3 +93,46 @@ func TestFreePiModelsRouteAndResolve(t *testing.T) {
 		t.Errorf("ResolveAlias(\"fp\") = %q; want free-pi", canonical)
 	}
 }
+
+// TestFreePiCapabilities pins the limits and dialect the CLI publishes for its
+// seats: the CONTEXT_WINDOWS map wins over the family rule, the deepseek-v4.1
+// family rule fills the bare id, unlisted seats get UNKNOWN_MODEL_WINDOW, and —
+// the reason the short-circuit exists — no free-pi id inherits the thinking
+// format of the family its name comes from.
+func TestFreePiCapabilities(t *testing.T) {
+	tests := []struct {
+		name    string
+		model   string
+		wantCtx int
+	}{
+		{name: "explicit map entry", model: "particle", wantCtx: 420000},
+		{name: "deepseek v4.1 family rule", model: "deepseek-v4.1-flash", wantCtx: 420000},
+		{name: "explicit entry beats the family rule", model: "deepseek-v4.1-flash-1017-ultrafast", wantCtx: 200000},
+		{name: "smallest advertised window", model: "gpt-oss-20b", wantCtx: 131072},
+		{name: "qwen window", model: "qwen3.7-flash", wantCtx: 185000},
+		{name: "unlisted seat gets the unknown-model default", model: "solar-pro-4", wantCtx: 262144},
+		{name: "provider prefix is stripped first", model: "free-pi/particle", wantCtx: 420000},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := GetCapabilitiesForModel("free-pi", tt.model)
+			if got.ContextWindow != tt.wantCtx {
+				t.Errorf("ContextWindow = %d, want %d", got.ContextWindow, tt.wantCtx)
+			}
+			if got.MaxOutput != freePiMaxOutput {
+				t.Errorf("MaxOutput = %d, want %d", got.MaxOutput, freePiMaxOutput)
+			}
+			if !got.Reasoning {
+				t.Error("Reasoning = false, want true (the CLI marks every seat reasoning)")
+			}
+			if got.ThinkingFormat != "" {
+				t.Errorf("ThinkingFormat = %q, want empty: a free-pi seat must not inherit the wire dialect of the family its id is named after", got.ThinkingFormat)
+			}
+		})
+	}
+
+	// The alias resolves to the same block.
+	if got := GetCapabilitiesForModel("fp", "particle"); got.ContextWindow != 420000 {
+		t.Errorf("fp/particle ContextWindow = %d, want 420000", got.ContextWindow)
+	}
+}
