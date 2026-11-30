@@ -221,13 +221,19 @@ describe('providers & media separation', () => {
     // moment `deepai-free` was aliased to `deepai` and CI started failing on
     // a provider the dashboard renders correctly.
     const aliased = new Set(Object.keys(ICON_ALIASES))
+    // getIconPath builds a `.png` URL and nothing else, so an `.svg`-only
+    // provider renders the initials badge: seven providers (free-pi,
+    // atmorouter, codewhale, hcnsec, infinall, runcrate, smelt) shipped an SVG
+    // and no PNG, and their artwork was invisible on every surface while this
+    // assertion accepted it. The SVG stays as the editable source; the PNG is
+    // what the runtime actually serves.
     const missing = PROVIDER_CATALOG.filter(
-      (p) => !aliased.has(p.id) && !assets.has(`${p.id}.png`) && !assets.has(`${p.id}.svg`)
+      (p) => !aliased.has(p.id) && !assets.has(`${p.id}.png`)
     ).map((p) => p.id)
     assert.deepStrictEqual(missing, [], `providers without artwork: ${missing.join(', ')}`)
     // An alias is only safe while its target artwork exists.
     const dangling = Object.entries(ICON_ALIASES)
-      .filter(([, target]) => !assets.has(`${target}.png`) && !assets.has(`${target}.svg`))
+      .filter(([, target]) => !assets.has(`${target}.png`))
       .map(([alias, target]) => `${alias} -> ${target}`)
     assert.deepStrictEqual(dangling, [], `icon aliases without artwork: ${dangling.join(', ')}`)
   })
