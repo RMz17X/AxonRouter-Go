@@ -1429,13 +1429,22 @@
 
   let isPollingDevice = $state(false)
 
-  async function openDeviceOAuth() {
+  // free-pi accepts GitHub, Google and email; only its browser flow covers all
+  // three (the device code is GitHub-only, the CLI's --device-login). Default to
+  // the browser flow and let the modal switch to the code when asked.
+  let freePiSignInMode = $state<'browser' | 'device'>('browser')
+
+  async function openDeviceOAuth(authMethod?: 'browser' | 'device') {
     oauthError = null
     callbackInput = ''
     copiedAuthUrl = false
     stopDevicePoll()
+    if (providerId === 'free-pi') freePiSignInMode = authMethod ?? 'browser'
     try {
-      const res = await api.deviceStart(providerId)
+      const res = await api.deviceStart(
+        providerId,
+        providerId === 'free-pi' ? { authMethod: freePiSignInMode } : undefined
+      )
       oauthAuthUrl = res.verification_uri_complete || res.verification_uri || ''
       deviceUserCode = res.user_code || ''
       deviceCode = res.device_code || ''
@@ -3894,10 +3903,35 @@
           </div>
         {/if}
         {#if providerId === 'free-pi'}
-          <p class="text-[11px] text-text-muted px-1">
-            Signs in with your freepi.ai account — free-pi is ad-supported with a daily free allowance, and its
-            consent screen (coding sessions may be used to train models) applies to this connection.
-          </p>
+          <div class="space-y-1.5 px-1">
+            <p class="text-[11px] text-text-muted">
+              Signs in with your freepi.ai account — free-pi is ad-supported with a daily free allowance, and its
+              consent screen (coding sessions may be used to train models) applies to this connection.
+            </p>
+            <div class="flex items-center gap-1.5">
+              <span class="text-[11px] text-text-subtle">Method:</span>
+              <button
+                type="button"
+                onclick={() => openDeviceOAuth('browser')}
+                disabled={isConnecting || freePiSignInMode === 'browser'}
+                class="px-2 py-1 text-[11px] font-semibold rounded-md border cursor-pointer disabled:cursor-default {freePiSignInMode === 'browser'
+                  ? 'border-primary text-primary bg-primary/10'
+                  : 'border-border text-text-muted hover:bg-surface-2 disabled:opacity-60'}"
+              >
+                Browser · Google / email / GitHub
+              </button>
+              <button
+                type="button"
+                onclick={() => openDeviceOAuth('device')}
+                disabled={isConnecting || freePiSignInMode === 'device'}
+                class="px-2 py-1 text-[11px] font-semibold rounded-md border cursor-pointer disabled:cursor-default {freePiSignInMode === 'device'
+                  ? 'border-primary text-primary bg-primary/10'
+                  : 'border-border text-text-muted hover:bg-surface-2 disabled:opacity-60'}"
+              >
+                GitHub code
+              </button>
+            </div>
+          </div>
         {/if}
         {#if deviceUserCode}
           <div class="p-3 border border-border rounded-md bg-sidebar/50 text-center">

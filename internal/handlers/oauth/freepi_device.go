@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"runtime"
 	"strings"
 	"time"
+
+	"axonrouter/proxy/internal/providers"
 )
 
 // free-pi sign-in — the same GitHub device flow the CLI runs
@@ -75,6 +78,53 @@ func freepiStart(ctx context.Context) (map[string]any, error) {
 	return out, nil
 }
 
+// freepiConnectStart begins the browser sign-in — the CLI's default flow, and the
+// only one that accepts every method free-pi offers: GitHub, Google or email are
+// all chosen on the freepi.ai page the URL opens. The device flow next door is the
+// GitHub-only fallback (what `--device-login` does).
+//
+//	POST /auth/connect/start {consent_version, client}  (x-freepi-signin-exp: 1)
+//	  → {session_id, poll_secret, confirm_code, connect_url, expires_in, interval}
+func freepiConnectStart(ctx context.Context) (map[string]any, error) {
+	resp, status, err := postJSON(ctx, freePiAuthBase+"/auth/connect/start", map[string]any{
+		"consent_version": freePiConsentVersion,
+		"client":          map[string]any{"os": runtime.GOOS, "cli_version": providers.FreePiClientVersion},
+	}, map[string]string{"x-freepi-signin-exp": "1"})
+	if err != nil {
+		return nil, fmt.Errorf("free-pi sign-in start failed: %w", err)
+	}
+	if status == http.StatusForbidden {
+		return nil, fmt.Errorf("free-pi sign-in refused: %s", refusalText(status, resp))
+	}
+	if status < 200 || status >= 300 {
+		return nil, fmt.Errorf("free-pi sign-in start failed (HTTP %d)", status)
+	}
+	sessionID := strVal(resp, "session_id")
+	connectURL := strVal(resp, "connect_url")
+	if sessionID == "" || connectURL == "" {
+		return nil, fmt.Errorf("free-pi sign-in start returned an unexpected reply")
+	}
+	interval := 5
+	if v, ok := resp["interval"].(float64); ok && v > 0 {
+		interval = int(v)
+	}
+	out := map[string]any{
+		"device_code":      sessionID,
+		"session":          map[string]any{"session_id": sessionID, "poll_secret": strVal(resp, "poll_secret"), "mode": "connect"},
+		"verification_uri": connectURL,
+		"interval":         interval,
+	}
+	// confirm_code is the short code the freepi.ai page may ask for; showing it
+	// (and letting the modal copy it) is what the CLI's own prompt does.
+	if cc := strVal(resp, "confirm_code"); cc != "" {
+		out["user_code"] = cc
+	}
+	if v, ok := resp["expires_in"].(float64); ok && v > 0 {
+		out["expires_in"] = int(v)
+	}
+	return out, nil
+}
+
 func freepiPoll(ctx context.Context, code string, session map[string]any) (deviceTokens, error) {
 	sessionID := strings.TrimSpace(code)
 	if sessionID == "" {
@@ -87,7 +137,13 @@ func freepiPoll(ctx context.Context, code string, session map[string]any) (devic
 	if ps := strVal(session, "poll_secret"); ps != "" {
 		body["poll_secret"] = ps
 	}
-	resp, status, err := postJSON(ctx, freePiAuthBase+"/auth/token", body, nil)
+	// The browser flow polls its own endpoint (the CLI's runConnectLogin passes
+	// endpoint "/auth/connect/poll"); the GitHub device flow uses /auth/token.
+	endpoint := "/auth/token"
+	if strVal(session, "mode") == "connect" {
+		endpoint = "/auth/connect/poll"
+	}
+	resp, status, err := postJSON(ctx, freePiAuthBase+endpoint, body, nil)
 	if err != nil {
 		// Transient network trouble: the CLI keeps polling through it, so the
 		// dashboard should too rather than tearing the modal down.

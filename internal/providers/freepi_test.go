@@ -36,11 +36,13 @@ func TestFreePiProviderRegistration(t *testing.T) {
 	if !ok {
 		t.Fatal("free-pi is missing from KnownProviders, so no request can route to it")
 	}
-	if got, want := cfg.BaseURL, FreePiBaseURL; got != want {
+	if got, want := cfg.BaseURL, FreePiChatURL; got != want {
 		t.Errorf("baseURL = %q, want %q", got, want)
 	}
-	if !strings.HasSuffix(cfg.BaseURL, "/v1") {
-		t.Errorf("baseURL %q must keep the /v1 suffix the CLI's completionsBaseUrl adds", cfg.BaseURL)
+	// The OpenAI forwarder dials BaseURL verbatim, so the lane path has to be on
+	// it: registering the bare root answered 404 live (2026-11-30).
+	if !strings.HasSuffix(cfg.BaseURL, "/v1/chat/completions") {
+		t.Errorf("baseURL %q must carry the /v1/chat/completions path", cfg.BaseURL)
 	}
 	if cfg.AuthHeader != "Authorization" || cfg.AuthScheme != "bearer" {
 		t.Errorf("auth = %q/%q, want Authorization/bearer", cfg.AuthHeader, cfg.AuthScheme)

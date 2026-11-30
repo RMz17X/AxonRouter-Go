@@ -2102,7 +2102,7 @@ func (h *ChatHandler) comboLockRetryable(ctx context.Context, excludeIDs *[]stri
 			nodePolicy = nodeData.ErrorPolicy
 		}
 	}
-	cls := providers.ClassifyErrorWithPolicy(ue.StatusCode, errText, currentLevel, provider, nodePolicy)
+	cls := providers.ClassifyErrorWithPolicyAndBody(ue.StatusCode, errText, ue.Body, currentLevel, provider, nodePolicy)
 	if cls.DeactivateKey {
 		if h.Repo != nil {
 			_ = h.Repo.DisableConnectionWithReason(connID, ue.StatusCode, "Disabled by provider error policy: "+errText)
@@ -2148,7 +2148,13 @@ func (h *ChatHandler) comboLockRetryable(ctx context.Context, excludeIDs *[]stri
 			log.Warn("combo", "rate limit lock failed", "conn", connID, "error", err)
 		}
 	}
-	*excludeIDs = append(*excludeIDs, connID)
+	// A model-scoped verdict parks the seat on this connection, not the
+	// connection itself: excluding it here would take every other member that
+	// dials the same account down with it. The per-model lock already keeps this
+	// member off this connection for the next selection.
+	if !cls.ModelScoped {
+		*excludeIDs = append(*excludeIDs, connID)
+	}
 	log.Warn("combo", "locked on retryable error", "provider", provider, "model", model, "lockKey", lockKey, "conn", connID, "status", ue.StatusCode, "cooldown_s", cooldownSec)
 }
 

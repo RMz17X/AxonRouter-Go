@@ -1159,7 +1159,7 @@ var KnownProviders = map[string]ProviderConfig{
 		// it is the CLI's local pi-session id, a per-session value a gateway
 		// cannot fake honestly, and the backend treats it as session
 		// telemetry — revisit only if a live call proves otherwise.
-		BaseURL:    "https://api.freepi.ai/v1",
+		BaseURL:    FreePiChatURL,
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 		StaticHeaders: map[string]string{

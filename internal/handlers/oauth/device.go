@@ -213,7 +213,12 @@ func deviceStart(ctx context.Context, provider, region, startURL, authMethod str
 	case "zcode":
 		return zcodeStartContext(ctx, provider)
 	case "free-pi":
-		return freepiStart(ctx)
+		// "browser" is the CLI's default and the only flow that accepts Google
+		// and email as well as GitHub; "device" is the GitHub-code fallback.
+		if strings.EqualFold(strings.TrimSpace(authMethod), "device") {
+			return freepiStart(ctx)
+		}
+		return freepiConnectStart(ctx)
 	default:
 		return nil, fmt.Errorf("unsupported provider")
 	}

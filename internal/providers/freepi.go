@@ -24,6 +24,12 @@ const (
 	// (src/env.ts DEFAULT_BASE_URL + completionsBaseUrl).
 	FreePiBaseURL = "https://api.freepi.ai/v1"
 
+	// FreePiChatURL is the lane requests actually go to. A registry entry's
+	// BaseURL is dialed as-is by the OpenAI forwarder (freebuff registers its
+	// full /chat/completions path the same way), so the endpoint — not just the
+	// root — belongs here. Registering the bare root answered 404 live.
+	FreePiChatURL = FreePiBaseURL + "/chat/completions"
+
 	// FreePiCatalogURL is the public catalogue/version feed the CLI reads at
 	// startup (src/update-check.ts: GET /client-version). It needs no token and
 	// carries the `models[]` list this provider is built from.

@@ -14,6 +14,9 @@
   freepi.ai account handle from `/me`, so a re-login updates the existing row instead of duplicating it. The modal
   shows the code with a copy button, opens the verification link, honours the server's `retry_after` pacing, and
   states what the consent covers; denied/expired/lost-reply polls read as sentences, not status codes.
+  **Browser sign-in is the default flow** (freepi.ai/connect, which accepts Google and email as well as
+  GitHub — the CLI's own default); the GitHub device code is the alternative picked with
+  `authMethod: "device"`.
 - **free-pi error policy is per model, never per account.** The service answers a refusal as one JSON
   envelope whose `code` — not the HTTP status — is the verdict (`model_at_capacity`, `model_requires_credits`,
   `premium_allowance`, `reward_required`, `daily_cap`, `rolling_cap`, `hourly_ceiling`, `queue_wait`,
@@ -22,7 +25,9 @@
   (bounded to a day): one busy or credit-gated seat parks itself in `modelLock_<model>` and the account keeps
   serving the rest of the catalogue. The connection is never auto-disabled, and no account-wide cooldown is
   written — a free-tier refusal says nothing about the credential. Request-level codes (`context_too_long`,
-  `payload_too_large`, …) lock nothing at all. The catalogue is the service's own 21-seat list (9 allowance-covered
+  `payload_too_large`, …) lock nothing at all. The combo path honours the same rule: a model-scoped
+  verdict no longer excludes the connection, so a combo falls through to the next member on the same
+  account instead of failing the request. The catalogue is the service's own 21-seat list (9 allowance-covered
   seats, 12 credit-priced), the dashboard suggests the allowance-covered ones live from the public
   `/client-version` feed.
   Ported from free-pi-cli 0.6.28 (`src/provider.ts`, `src/env.ts`, `src/update-check.ts`), reviewed with REA over the

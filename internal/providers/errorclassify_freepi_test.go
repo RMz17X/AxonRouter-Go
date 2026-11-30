@@ -171,3 +171,30 @@ func TestFreePiRefusalMessageKeepsTheServerSentence(t *testing.T) {
 		t.Fatal("a non-envelope body must not invent a message")
 	}
 }
+
+// TestClassifyFreePiFromRawBody is the regression for the live failure on
+// 2026-11-30: extractErrorText keeps only the refusal's human `message`, so a
+// classifier that reads the code out of that text sees nothing and falls back to
+// the generic 403 rules — which wrote an account-wide cooldown and took the
+// whole provider down for one credit-gated seat. The body-aware entry point must
+// keep the verdict model-scoped.
+func TestClassifyFreePiFromRawBody(t *testing.T) {
+	body := []byte(`{"code":"model_requires_credits","message":"This model needs premium credits.","error":{"code":"model_requires_credits","message":"This model needs premium credits.","type":"free_pi_error"},"limit":"model_requires_credits","remaining_credits_today":4000}`)
+	extracted := "This model needs premium credits."
+
+	cls := ClassifyErrorWithBody(http.StatusForbidden, extracted, body, 0, "free-pi")
+	if !cls.ModelScoped {
+		t.Fatalf("ModelScoped = false for a credit-gated seat (%+v): the account must not be cooled down", cls)
+	}
+	if cls.DeactivateKey {
+		t.Fatal("DeactivateKey = true; a credit-gated seat must not disable the connection")
+	}
+	if got := cls.CooldownMs / 1000; got != freePiDefaultCooldowns["model_requires_credits"] {
+		t.Fatalf("cooldown = %ds, want %ds", got, freePiDefaultCooldowns["model_requires_credits"])
+	}
+
+	// The text-only path still degrades to the generic rules for other providers.
+	if got := ClassifyErrorWithBody(http.StatusForbidden, extracted, body, 0, "freebuff"); got.ModelScoped {
+		t.Fatal("freebuff picked up the free-pi body verdict")
+	}
+}
