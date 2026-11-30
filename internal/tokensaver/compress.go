@@ -347,12 +347,12 @@ func compressRequestItems(items []any, cfg RTKConfig) bool {
 				}
 				command = cmdMap[callID]
 			}
-			if isErrorToolResult(msg) {
-				compressed = truncateErrorToolResult(msg, maxChars) || compressed
-				continue
-			}
 			if isProtectedTool(name) {
 				// Protected tool output (Read, Grep, Edit, Write, etc.) is never rewritten.
+				continue
+			}
+			if isErrorToolResult(msg) {
+				compressed = truncateErrorToolResult(msg, maxChars) || compressed
 				continue
 			}
 			if output, ok := msg["output"].(string); ok && len(output) > MinCompressSize {
@@ -381,12 +381,12 @@ func compressRequestItems(items []any, cfg RTKConfig) bool {
 				}
 				command = cmdMap[callID]
 			}
-			if isErrorToolResult(msg) {
-				compressed = truncateErrorToolResult(msg, maxChars) || compressed
-				continue
-			}
 			if isProtectedTool(name) {
 				// Protected tool output (Read, Grep, Edit, Write, etc.) is never rewritten.
+				continue
+			}
+			if isErrorToolResult(msg) {
+				compressed = truncateErrorToolResult(msg, maxChars) || compressed
 				continue
 			}
 			if content, ok := msg["content"].(string); ok && len(content) > MinCompressSize {
@@ -424,12 +424,12 @@ func compressRequestItems(items []any, cfg RTKConfig) bool {
 					}
 					command = cmdMap[toolUseID]
 				}
-				if isErrorToolResult(block) {
-					compressed = truncateErrorToolResult(block, maxChars) || compressed
-					continue
-				}
 				if isProtectedTool(name) {
 					// Protected tool output (Read, Grep, Edit, Write, etc.) is never rewritten.
+					continue
+				}
+				if isErrorToolResult(block) {
+					compressed = truncateErrorToolResult(block, maxChars) || compressed
 					continue
 				}
 

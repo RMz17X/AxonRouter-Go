@@ -124,6 +124,19 @@ func TestCompressMessages_OversizedErrorKeepsHeadAndTail(t *testing.T) {
 	}
 }
 
+func TestCompressMessages_ProtectedOversizedErrorRemainsUntouched(t *testing.T) {
+	content := "Error: " + strings.Repeat("trace frame\n", RawCap/12)
+	body := []byte(fmt.Sprintf(`{"messages":[{"role":"tool","name":"Read","content":%q}]}`, content))
+
+	out, changed := CompressMessages(body)
+	if changed {
+		t.Fatal("protected tool error was changed")
+	}
+	if string(out) != string(body) {
+		t.Fatal("protected tool error request bytes changed")
+	}
+}
+
 func TestCompressMessages_OversizedStructuredJSONIsPreserved(t *testing.T) {
 	content := `{"value":"` + strings.Repeat("x", RawCap) + `"}`
 	body := []byte(fmt.Sprintf(`{"messages":[{"role":"tool","content":%q}]}`, content))
