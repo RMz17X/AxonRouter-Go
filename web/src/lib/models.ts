@@ -69,6 +69,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "fireworks": "fireworks",
   "fish-audio": "fish-audio",
   "freebuff": "fb",
+  "free-pi": "fp",
   "gemini": "gemini",
   "gemini-cli": "gc",
   "gemini-web": "gweb",
@@ -156,6 +157,32 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "perch": "pc",
 };
 
+const FREE_PI_MODELS: ProviderModel[] = [
+  // Allowance-covered seats (free / free_unlimited in GET /client-version).
+  { "id": "particle", "name": "Particle-1", "capabilities": ["reasoning"] },
+  { "id": "deepseek-v4.1-flash", "name": "DeepSeek V4.1 Flash", "capabilities": ["reasoning"] },
+  { "id": "glm-5.3-flash", "name": "GLM 5.3 Flash", "capabilities": ["reasoning"] },
+  { "id": "gpt-oss-20b", "name": "GPT-OSS 20B", "capabilities": ["reasoning"] },
+  { "id": "hy4-flash", "name": "Hy4 Flash", "capabilities": ["reasoning"] },
+  { "id": "ling-3.0-flash", "name": "Ling 3.0 Flash", "capabilities": ["reasoning"] },
+  { "id": "ling-3.1-flash", "name": "Ling 3.1 Flash", "capabilities": ["reasoning"] },
+  { "id": "qwen3.7-flash", "name": "Qwen 3.7 Flash", "capabilities": ["reasoning"] },
+  { "id": "solar-mini-4", "name": "Solar Mini 4", "capabilities": ["reasoning"] },
+  // Credit-priced seats (premium_only).
+  { "id": "deepseek-v4.1-flash-1017-ultrafast", "name": "DeepSeek V4.1 Flash 600tps", "capabilities": ["reasoning"] },
+  { "id": "deepseek-v4-pro", "name": "DeepSeek V4 Pro", "capabilities": ["reasoning"] },
+  { "id": "gemini-4-carbon", "name": "Gemini 4 Carbon", "capabilities": ["reasoning"] },
+  { "id": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen", "capabilities": ["reasoning"] },
+  { "id": "gemini-4-neon", "name": "Gemini 4 Neon", "capabilities": ["reasoning"] },
+  { "id": "gpt-6.2-astra", "name": "GPT-6.2 Astra", "capabilities": ["reasoning"] },
+  { "id": "inkling-2-mini", "name": "Inkling 2 Mini", "capabilities": ["reasoning"] },
+  { "id": "kimi-k3.1-pro", "name": "Kimi K3.1 Pro", "capabilities": ["reasoning"] },
+  { "id": "mimo-v2.6-flash", "name": "MiMo V2.6 Flash (Xiaomi)", "capabilities": ["reasoning"] },
+  { "id": "qwen3.5-35b-darkbloom", "name": "Qwen3.5 35B (Darkbloom)", "capabilities": ["reasoning"] },
+  { "id": "solar-pro-4", "name": "Solar Pro 4", "capabilities": ["reasoning"] },
+  { "id": "ultra-ultra-fast-credits", "name": "Ultra Ultra Fast (credits)", "capabilities": ["reasoning"] }
+];
+
 const FREEBUFF_MODELS: ProviderModel[] = [
   {
     "id": "z-ai/glm-5.3-flash",
@@ -195,6 +222,7 @@ const FREEBUFF_MODELS: ProviderModel[] = [
 ];
 
 export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
+  "fp": FREE_PI_MODELS,
   "fb": FREEBUFF_MODELS,
   "br": [
     {

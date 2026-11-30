@@ -595,7 +595,7 @@ func (h *ChatHandler) handleAccountFallback(
 					nodePolicy = nodeData.ErrorPolicy
 				}
 			}
-			classification := providers.ClassifyErrorWithPolicy(ue.StatusCode, errorText, currentBackoffLevel, provider, nodePolicy)
+			classification := providers.ClassifyErrorWithPolicyAndBody(ue.StatusCode, errorText, ue.Body, currentBackoffLevel, provider, nodePolicy)
 			if !classification.ShouldFallback {
 				// Request-level refusal (upstream shouldFallback: false —
 				// a safety review, a content filter): the request is at

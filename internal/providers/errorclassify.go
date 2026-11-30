@@ -635,6 +635,34 @@ type ErrorPolicy struct {
 	Rules []CustomErrorRule `json:"rules,omitempty"`
 }
 
+// ClassifyErrorWithBody classifies an upstream failure from the raw response body
+// as well as the extracted error text. free-pi is the reason it exists: its
+// refusal is one JSON envelope whose `code` is the verdict, and extractErrorText
+// keeps only the human `message`, so the code is gone by the time the text-based
+// classifier runs. Providers with no body-aware rule get the text path unchanged.
+func ClassifyErrorWithBody(statusCode int, errorText string, body []byte, backoffLevel int, provider string) ErrorClassification {
+	if strings.EqualFold(ResolveAlias(provider), "free-pi") {
+		if len(body) > 0 {
+			if cls, ok := classifyFreePi(statusCode, string(body), backoffLevel); ok {
+				return cls
+			}
+		}
+		if cls, ok := classifyFreePi(statusCode, errorText, backoffLevel); ok {
+			return cls
+		}
+	}
+	return ClassifyErrorForProvider(statusCode, errorText, backoffLevel, provider)
+}
+
+// ClassifyErrorWithPolicyAndBody is ClassifyErrorWithPolicy with the raw body
+// carried through to the body-aware classifiers.
+func ClassifyErrorWithPolicyAndBody(statusCode int, errorText string, body []byte, backoffLevel int, provider string, policy *ErrorPolicy) ErrorClassification {
+	if strings.EqualFold(ResolveAlias(provider), "free-pi") {
+		return ClassifyErrorWithBody(statusCode, errorText, body, backoffLevel, provider)
+	}
+	return ClassifyErrorWithPolicy(statusCode, errorText, backoffLevel, provider, policy)
+}
+
 // ClassifyErrorWithPolicy classifies an error checking custom provider policy rules first.
 // If no custom rule matches, it falls through to ClassifyErrorForProvider.
 func ClassifyErrorWithPolicy(statusCode int, errorText string, backoffLevel int, provider string, policy *ErrorPolicy) ErrorClassification {
@@ -732,6 +760,14 @@ func ClassifyErrorForProvider(statusCode int, errorText string, backoffLevel int
 		return cls
 	}
 
+	// free-pi: the code in its refusal envelope is the verdict, and every one of
+	// them is model-scoped — a busy seat or a credit-gated seat must not park the
+	// account that still serves the rest of the catalogue.
+	if provider == "free-pi" {
+		if cls, ok := classifyFreePi(statusCode, errorText, backoffLevel); ok {
+			return cls
+		}
+	}
 	if cls, ok := classifyTokenHarbor(statusCode, lowerError, backoffLevel, provider); ok {
 		return cls
 	}
