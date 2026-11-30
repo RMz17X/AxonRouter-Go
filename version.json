@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.94",
-  "releaseNotes": "v1.10.94: Add /v1/search support for MiniMax (minimax, minimax-cn, minimax-code, minimax-code-global) via /v1/coding_plan/search."
+  "latestVersion": "1.10.95",
+  "releaseNotes": "v1.10.95: Add the free-pi provider (free, ad-supported pi backend): OpenAI-completions lane, CLI-identical session headers, per-seat context limits, dashboard sign-in (browser/Google/email/GitHub device), live allowance tracking, and per-model error policy that parks a seat instead of the account."
 }
