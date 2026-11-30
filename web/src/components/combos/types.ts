@@ -751,7 +751,7 @@ export const ROUTER_PRESETS = [
   { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
 ] as const
 
-/** Classify combo models into Easy and Hard pools; unmatched models stay unassigned (Auto). */
+/** Classify combo models into Easy and Hard pools; unmatched models fall back to Easy. */
 export function autoDetectSmartPools(models: string[]): { easy: string[]; hard: string[] } {
   const easy: string[] = []
   const hard: string[] = []
@@ -760,6 +760,12 @@ export function autoDetectSmartPools(models: string[]): { easy: string[]; hard: 
       easy.push(m)
     } else if (isLikelyHardModel(m)) {
       hard.push(m)
+    } else {
+      // Pre-#14 behavior (CombosView / CreateComboModal): an unmatched model
+      // landed in Easy. Dropping it left it unassigned, and the backend
+      // partitionByTier then pushed it to Hard — silently moving generic
+      // models out of the cheap pool. Keep the old fallback.
+      easy.push(m)
     }
   }
   return { easy, hard }

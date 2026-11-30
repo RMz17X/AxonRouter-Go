@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import {
+  autoDetectSmartPools,
   clearJudgeModel,
   COMBO_SORT_OPTIONS,
   COMBO_STRATEGIES,
@@ -402,5 +403,17 @@ describe('timeout grace period', () => {
     const cleared = updateFirstTokenGrace(set, 'primary', undefined)
     expect(cleared.primary).toEqual(current.primary)
     expect(updateFirstTokenGrace(current, 'primary', -5)).toBe(current)
+  })
+})
+
+describe('autoDetectSmartPools', () => {
+  it('falls back unmatched models to Easy, never drops them', () => {
+    // Regression pin for the #14 B1: the helper used to drop unmatched models,
+    // and the backend partitionByTier then pushed them to Hard.
+    expect(autoDetectSmartPools(['gpt-4o-mini', 'claude-opus-4', 'some-generic-model'])).toEqual({
+      easy: ['gpt-4o-mini', 'some-generic-model'],
+      hard: ['claude-opus-4'],
+    })
+    expect(autoDetectSmartPools([])).toEqual({ easy: [], hard: [] })
   })
 })
