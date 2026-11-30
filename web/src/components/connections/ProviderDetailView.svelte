@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
+  import { notifications } from '../../lib/notifications'
   import {
     api,
     type FreebuffSessionStatusResponse,
@@ -2315,7 +2316,7 @@
     if (isImportingLiveCatalogModels) return
     const active = providerConnections.find((c) => c.isActive !== 0)
     if (!active) {
-      alert('Add an active connection first to fetch models.')
+      notifications.warning('Add an active connection first to fetch models.')
       return
     }
     isImportingLiveCatalogModels = true
@@ -2462,7 +2463,7 @@
     const pid = providerId
     const active = providerConnections.find((c) => c.isActive !== 0)
     if (!active) {
-      alert('Add an active connection first to fetch models.')
+      notifications.warning('Add an active connection first to fetch models.')
       return
     }
     isCheckingLatest = true
@@ -2810,10 +2811,10 @@
       await refreshDeprecations()
       if (res.revived > 0) {
         await reloadDeprecations()
-        alert(`Sync complete — ${res.revived} model(s) are serving again and no longer marked Deprecated.`)
+        notifications.success(`Sync complete — ${res.revived} model(s) are serving again and no longer marked Deprecated.`)
       } else {
         await reloadDeprecations()
-        alert('Sync complete. Models the provider no longer serves stay marked until a live request confirms they are gone.')
+        notifications.info('Sync complete. Models the provider no longer serves stay marked until a live request confirms they are gone.')
       }
     } catch (err) {
       alert(`Model sync failed: ${err instanceof Error ? err.message : String(err)}`)

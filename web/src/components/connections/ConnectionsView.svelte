@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, type ProviderConnection, type ProviderNode, type ProviderNodeLimitsPatch } from '../../api/client'
+  import { notifications } from '../../lib/notifications'
   import { hasAnyNodeLimitPatch } from '../../lib/node-limits'
   import ProvidersOverviewGrid from './ProvidersOverviewGrid.svelte'
   import ProviderDetailView from './ProviderDetailView.svelte'
@@ -37,7 +38,16 @@
   }
 
   async function handleToggleAll(providerId: string, newActive: boolean) {
-    const conns = connections.filter((c) => c.provider === providerId)
+    let conns = connections.filter((c) => c.provider === providerId)
+    if (conns.length === 0) {
+      try {
+        const page = await api.getConnectionsPage(providerId, 1, 200)
+        conns = page.connections || []
+      } catch {
+        conns = []
+      }
+    }
+    if (conns.length === 0) return
     await Promise.allSettled(
       conns.map((c) => api.updateConnection(c.id, { isActive: newActive ? 1 : 0 }))
     )
@@ -69,9 +79,7 @@
         try {
           await api.setProviderNodeLimits(node.id, data.limits)
         } catch (err) {
-          alert(
-            `Provider node created, but its capacity limits did not save: ${err instanceof Error ? err.message : String(err)}`,
-          )
+          notifications.warning(`Provider node created, but its capacity limits did not save: ${err instanceof Error ? err.message : String(err)}`)
         }
       }
       showAddNodeModal = false
@@ -79,7 +87,7 @@
       selectedProviderId = node.id
       onSelectProvider?.(node.id)
     } catch (err) {
-      alert(`Failed to add provider node: ${err instanceof Error ? err.message : String(err)}`)
+      notifications.error(`Failed to add provider node: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 </script>

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { api, type ProxyPool } from '../../api/client'
+  import { api, type ProxyPool, type Settings } from '../../api/client'
   import { deriveProxyGroups, deriveProxyTypes, normalizeProxyTarget } from '../../lib/proxyBindings'
   import Badge from '../../lib/ui/Badge.svelte'
   import Card from '../../lib/ui/Card.svelte'
@@ -38,8 +38,7 @@
   async function save(poolId: string) {
     saving = true
     try {
-      const res = await fetch('/api/settings', { cache: 'no-store' })
-      const data = res.ok ? await res.json() : {}
+      const data = await api.getSettings().catch((): Settings => ({}))
       const current = data.providerStrategies || {}
       const override = { ...(current[providerId] || {}) }
       if (poolId === NONE_PROXY_POOL_VALUE) {
@@ -67,11 +66,7 @@
       const updated = { ...current }
       if (Object.keys(override).length === 0) delete updated[providerId]
       else updated[providerId] = override
-      await fetch('/api/settings', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ providerStrategies: updated }),
-      })
+      await api.updateSettings({ providerStrategies: updated })
       resolutionKey += 1
       savedFlash = true
       setTimeout(() => { savedFlash = false }, 1500)

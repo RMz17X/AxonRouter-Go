@@ -4,6 +4,7 @@
   // follows the emitted severity — never a guess made from the message text.
   import { ArrowDown, Copy, Download, Search, X } from 'lucide-svelte'
   import Button from '../lib/ui/Button.svelte'
+  import { copyToClipboard } from '../lib/clipboard'
   import { notifications } from '../lib/notifications'
   import {
     countByLevel,
@@ -83,8 +84,9 @@
 
   async function copyVisible() {
     try {
-      await navigator.clipboard.writeText(toPlainText(visible))
-      notifications.success(`Copied ${visible.length} log ${visible.length === 1 ? 'line' : 'lines'}`)
+      const ok = await copyToClipboard(toPlainText(visible))
+      if (ok) notifications.success(`Copied ${visible.length} log ${visible.length === 1 ? 'line' : 'lines'}`)
+      else notifications.error('Clipboard is unavailable in this browser')
     } catch {
       notifications.error('Clipboard is unavailable in this browser')
     }

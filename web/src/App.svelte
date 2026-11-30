@@ -10,34 +10,13 @@
     type ProviderNode,
     type Settings
   } from './api/client'
-  import AnalyticsView from './components/analytics/AnalyticsView.svelte'
-  import CliToolsView from './components/CliToolsView.svelte'
-  import CombosView from './components/combos/CombosView.svelte'
-  import ConnectionsView from './components/connections/ConnectionsView.svelte'
-  import AddProviderFromLinkModal from './components/connections/AddProviderFromLinkModal.svelte'
-  import ImportProviderModal from './components/connections/ImportProviderModal.svelte'
   import { parseProviderShareHash, type ProviderShareLink } from './lib/providerShare'
-  import OAuthCallbackView from './components/connections/OAuthCallbackView.svelte'
-  import EndpointView from './components/EndpointView.svelte'
-  import LoginView from './components/LoginView.svelte'
-  import MediaKindView from './components/media/MediaKindView.svelte'
-  import MediaProviderDetail from './components/media/MediaProviderDetail.svelte'
-  import ProxyPoolsView from './components/ProxyPoolsView.svelte'
-  import ProfileSettingsView from './components/ProfileSettingsView.svelte'
-  import MediaWebView from './components/media/MediaWebView.svelte'
-  import QuotaTrackerView from './components/QuotaTrackerView.svelte'
-  import SkillsView from './components/SkillsView.svelte'
-  import GuardrailsPanel from './components/security/GuardrailsPanel.svelte'
-  import PlaygroundView from './components/playground/PlaygroundView.svelte'
-  import PlansView from './components/plans/PlansView.svelte'
   import Sidebar from './components/Sidebar.svelte'
   import UpdateModal from './components/UpdateModal.svelte'
   import type { SystemVersionInfo } from './api/client'
   import Toasts from './lib/ui/Toasts.svelte'
   import { notifications } from './lib/notifications'
-  import TerminalView from './components/TerminalView.svelte'
-  import TokenSaverView from './components/TokenSaverView.svelte'
-  import JailbreakView from './components/JailbreakView.svelte'
+  type MediaKind = 'embedding' | 'image' | 'tts' | 'stt' | 'video' | 'systemone'
   import TopBar from './components/TopBar.svelte'
   import CommandPalette from './components/CommandPalette.svelte'
   import { parseMediaProvider, parseProviderId, pathToTab, providerPath, mediaProviderPath, TAB_ROUTES, type ActiveTab, type MediaProviderRoute } from './lib/router'
@@ -449,13 +428,25 @@
       : `${pageMeta[activeTab].title} · AxonRouter-Go`
   })
 
+  const MEDIA_KIND_BY_TAB: Partial<Record<ActiveTab, MediaKind>> = {
+    'media-embedding': 'embedding',
+    'media-image': 'image',
+    'media-tts': 'tts',
+    'media-stt': 'stt',
+    'media-video': 'video',
+    'media-systemone': 'systemone',
+  }
+  let activeMediaKind = $derived(MEDIA_KIND_BY_TAB[activeTab] ?? null)
+
   let isUpdateModalOpen = $state(false)
   let systemUpdateInfo = $state<SystemVersionInfo | null>(null)
   let systemVersion = $state(typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '')
 </script>
 
 {#if isOAuthCallback}
-  <OAuthCallbackView />
+  {#await import('./components/connections/OAuthCallbackView.svelte') then { default: OAuthCallbackView }}
+    <OAuthCallbackView />
+  {/await}
 {:else if isAuthChecking}
   <div class="min-h-screen flex items-center justify-center bg-bg p-4">
     <div class="text-center">
@@ -464,20 +455,23 @@
     </div>
   </div>
 {:else if (requireLogin && !isAuthenticatedState) || activeTab === 'login'}
-  <LoginView
-    onSuccess={() => {
-      isAuthenticatedState = true
-      loadData()
-      if (activeTab === 'login') {
-        navigate('endpoint')
-      }
-    }}
-  />
+  {#await import('./components/LoginView.svelte') then { default: LoginView }}
+    <LoginView
+      onSuccess={() => {
+        isAuthenticatedState = true
+        loadData()
+        if (activeTab === 'login') {
+          navigate('endpoint')
+        }
+      }}
+    />
+  {/await}
 {:else}
   <div class="flex h-screen w-full overflow-hidden bg-bg text-text-main font-body transition-colors duration-300">
     <Toasts />
     {#if isImportOpen}
-      <ImportProviderModal
+      {#await import('./components/connections/ImportProviderModal.svelte') then { default: ImportProviderModal }}
+        <ImportProviderModal
         isOpen
         onClose={() => {
           isImportOpen = false
@@ -492,10 +486,12 @@
           isImportOpen = false
           pendingAddLinks = links
         }}
-      />
+        />
+      {/await}
     {/if}
     {#if pendingAddLinks.length}
-      <AddProviderFromLinkModal
+      {#await import('./components/connections/AddProviderFromLinkModal.svelte') then { default: AddProviderFromLinkModal }}
+        <AddProviderFromLinkModal
         isOpen
         links={pendingAddLinks}
         onClose={() => (pendingAddLinks = [])}
@@ -509,7 +505,8 @@
             notifications.success(`Provider ${prov} added`)
           }
         }}
-      />
+        />
+      {/await}
     {/if}
     <!-- Mobile sidebar drawer backdrop -->
     {#if isMobileMenuOpen}
@@ -602,225 +599,133 @@
             </div>
           {:else}
             {#if activeTab === 'endpoint'}
-              <EndpointView {apiKeys} {settings} onRefresh={loadData} navigate={(tab) => navigate(tab)} />
+              {#await import('./components/EndpointView.svelte') then { default: EndpointView }}
+                <EndpointView {apiKeys} {settings} onRefresh={loadData} navigate={(tab) => navigate(tab)} />
+              {/await}
             {:else if activeTab === 'connections'}
-              <ConnectionsView
-                {connections}
-                {providerStats}
-                {providerNodes}
-                onRefresh={loadData}
-                bind:selectedProviderId
-                onSelectProvider={(id) => navigate('connections', false, id)}
-                onBackToOverview={() => navigate('connections', false, null)}
-                onImport={() => (isImportOpen = true)}
-              />
+              {#await import('./components/connections/ConnectionsView.svelte') then { default: ConnectionsView }}
+                <ConnectionsView
+                  {connections}
+                  {providerStats}
+                  {providerNodes}
+                  onRefresh={loadData}
+                  bind:selectedProviderId
+                  onSelectProvider={(id) => navigate('connections', false, id)}
+                  onBackToOverview={() => navigate('connections', false, null)}
+                  onImport={() => (isImportOpen = true)}
+                />
+              {/await}
             {:else if activeTab === 'combos'}
-              <CombosView {combos} {connections} {providerNodes} onRefresh={loadData} bind:isCreatingOpen={isCreateComboOpen} />
+              {#await import('./components/combos/CombosView.svelte') then { default: CombosView }}
+                <CombosView {combos} {connections} {providerNodes} onRefresh={loadData} bind:isCreatingOpen={isCreateComboOpen} />
+              {/await}
             {:else if activeTab === 'analytics' || activeTab === 'usage-cache' || activeTab === 'usage-compression'}
               <!-- Cache and Compression Analytics are Usage sections (#200);
                    AnalyticsView renders all four sections under one header. -->
-              <AnalyticsView {connections} {providerNodes} tab={activeTab} onNavigate={(next) => navigate(next)} />
+              {#await import('./components/analytics/AnalyticsView.svelte') then { default: AnalyticsView }}
+                <AnalyticsView {connections} {providerNodes} tab={activeTab} onNavigate={(next) => navigate(next)} />
+              {/await}
             {:else if activeTab === 'quota'}
-              <QuotaTrackerView {connections} />
+              {#await import('./components/QuotaTrackerView.svelte') then { default: QuotaTrackerView }}
+                <QuotaTrackerView {connections} />
+              {/await}
             {:else if activeTab === 'token-saver'}
-              <TokenSaverView {settings} onRefresh={loadData} />
+              {#await import('./components/TokenSaverView.svelte') then { default: TokenSaverView }}
+                <TokenSaverView {settings} onRefresh={loadData} />
+              {/await}
             {:else if activeTab === 'cli-tools'}
-              <CliToolsView {apiKeys} onRefresh={loadData} />
-            {:else if activeTab === 'media-embedding'}
+              {#await import('./components/CliToolsView.svelte') then { default: CliToolsView }}
+                <CliToolsView {apiKeys} onRefresh={loadData} />
+              {/await}
+            {:else if activeMediaKind}
               {#if selectedMedia && selectedMediaCatalogItem}
-                <MediaProviderDetail
-                  provider={selectedMediaCatalogItem}
-                  kind="embedding"
-                  {apiKeys}
-                  {settings}
-                  {providerStats}
-                  onBack={() => {
-                    selectedMedia = null
-                    navigate('media-embedding')
-                  }}
-                  onRefresh={loadData}
-                />
+                {#await import('./components/media/MediaProviderDetail.svelte') then { default: MediaProviderDetail }}
+                  <MediaProviderDetail
+                    provider={selectedMediaCatalogItem}
+                    kind={activeMediaKind === 'systemone' ? (selectedMedia.kind as any) : activeMediaKind}
+                    {apiKeys}
+                    {settings}
+                    {providerStats}
+                    onBack={() => {
+                      selectedMedia = null
+                      navigate(activeTab)
+                    }}
+                    onRefresh={loadData}
+                  />
+                {/await}
               {:else}
-                <MediaKindView
-                  kind="embedding"
-                  {providerStats}
-                  {connections}
-                  {apiKeys}
-                  {settings}
-                  {combos}
-                  onRefresh={loadData}
-                  onSelectProvider={(k, id) => navigateMediaProvider(k, id)}
-                />
-              {/if}
-            {:else if activeTab === 'media-image'}
-              {#if selectedMedia && selectedMediaCatalogItem}
-                <MediaProviderDetail
-                  provider={selectedMediaCatalogItem}
-                  kind="image"
-                  {apiKeys}
-                  {settings}
-                  {providerStats}
-                  onBack={() => {
-                    selectedMedia = null
-                    navigate('media-image')
-                  }}
-                  onRefresh={loadData}
-                />
-              {:else}
-                <MediaKindView
-                  kind="image"
-                  {providerStats}
-                  {connections}
-                  {apiKeys}
-                  {settings}
-                  {combos}
-                  onRefresh={loadData}
-                  onSelectProvider={(k, id) => navigateMediaProvider(k, id)}
-                />
-              {/if}
-            {:else if activeTab === 'media-tts'}
-              {#if selectedMedia && selectedMediaCatalogItem}
-                <MediaProviderDetail
-                  provider={selectedMediaCatalogItem}
-                  kind="tts"
-                  {apiKeys}
-                  {settings}
-                  {providerStats}
-                  onBack={() => {
-                    selectedMedia = null
-                    navigate('media-tts')
-                  }}
-                  onRefresh={loadData}
-                />
-              {:else}
-                <MediaKindView
-                  kind="tts"
-                  {providerStats}
-                  {connections}
-                  {apiKeys}
-                  {settings}
-                  {combos}
-                  onRefresh={loadData}
-                  onSelectProvider={(k, id) => navigateMediaProvider(k, id)}
-                />
-              {/if}
-            {:else if activeTab === 'media-stt'}
-              {#if selectedMedia && selectedMediaCatalogItem}
-                <MediaProviderDetail
-                  provider={selectedMediaCatalogItem}
-                  kind="stt"
-                  {apiKeys}
-                  {settings}
-                  {providerStats}
-                  onBack={() => {
-                    selectedMedia = null
-                    navigate('media-stt')
-                  }}
-                  onRefresh={loadData}
-                />
-              {:else}
-                <MediaKindView
-                  kind="stt"
-                  {providerStats}
-                  {connections}
-                  {apiKeys}
-                  {settings}
-                  {combos}
-                  onRefresh={loadData}
-                  onSelectProvider={(k, id) => navigateMediaProvider(k, id)}
-                />
-              {/if}
-            {:else if activeTab === 'media-video'}
-              {#if selectedMedia && selectedMediaCatalogItem}
-                <MediaProviderDetail
-                  provider={selectedMediaCatalogItem}
-                  kind="video"
-                  {apiKeys}
-                  {settings}
-                  {providerStats}
-                  onBack={() => {
-                    selectedMedia = null
-                    navigate('media-video')
-                  }}
-                  onRefresh={loadData}
-                />
-              {:else}
-                <MediaKindView
-                  kind="video"
-                  {providerStats}
-                  {connections}
-                  {apiKeys}
-                  {settings}
-                  {combos}
-                  onRefresh={loadData}
-                  onSelectProvider={(k, id) => navigateMediaProvider(k, id)}
-                />
-              {/if}
-            {:else if activeTab === 'media-systemone'}
-              {#if selectedMedia && selectedMediaCatalogItem}
-                <MediaProviderDetail
-                  provider={selectedMediaCatalogItem}
-                  kind={selectedMedia.kind as any}
-                  {apiKeys}
-                  {settings}
-                  {providerStats}
-                  onBack={() => {
-                    selectedMedia = null
-                    navigate('media-systemone')
-                  }}
-                  onRefresh={loadData}
-                />
-              {:else}
-                <MediaKindView
-                  kind="systemone"
-                  {providerStats}
-                  {connections}
-                  {apiKeys}
-                  {settings}
-                  {combos}
-                  onRefresh={loadData}
-                  onSelectProvider={(k, id) => navigateMediaProvider(k, id)}
-                />
+                {#await import('./components/media/MediaKindView.svelte') then { default: MediaKindView }}
+                  <MediaKindView
+                    kind={activeMediaKind}
+                    {providerStats}
+                    {connections}
+                    {apiKeys}
+                    {settings}
+                    {combos}
+                    onRefresh={loadData}
+                    onSelectProvider={(k, id) => navigateMediaProvider(k, id)}
+                  />
+                {/await}
               {/if}
             {:else if activeTab === 'media-web'}
               {#if selectedMedia && selectedMediaCatalogItem}
-                <MediaProviderDetail
-                  provider={selectedMediaCatalogItem}
-                  kind={selectedMedia.kind as any}
-                  {apiKeys}
-                  {settings}
-                  {providerStats}
-                  onBack={() => {
-                    selectedMedia = null
-                    navigate('media-web')
-                  }}
-                  onRefresh={loadData}
-                />
+                {#await import('./components/media/MediaProviderDetail.svelte') then { default: MediaProviderDetail }}
+                  <MediaProviderDetail
+                    provider={selectedMediaCatalogItem}
+                    kind={selectedMedia.kind as any}
+                    {apiKeys}
+                    {settings}
+                    {providerStats}
+                    onBack={() => {
+                      selectedMedia = null
+                      navigate('media-web')
+                    }}
+                    onRefresh={loadData}
+                  />
+                {/await}
               {:else}
-                <MediaWebView
-                  {providerStats}
-                  {connections}
-                  {combos}
-                  onRefresh={loadData}
-                  onSelectProvider={(kind, id) => navigateMediaProvider(kind, id)}
-                />
+                {#await import('./components/media/MediaWebView.svelte') then { default: MediaWebView }}
+                  <MediaWebView
+                    {providerStats}
+                    {connections}
+                    {combos}
+                    onRefresh={loadData}
+                    onSelectProvider={(kind, id) => navigateMediaProvider(kind, id)}
+                  />
+                {/await}
               {/if}
             {:else if activeTab === 'proxy-pools'}
-              <ProxyPoolsView />
+              {#await import('./components/ProxyPoolsView.svelte') then { default: ProxyPoolsView }}
+                <ProxyPoolsView />
+              {/await}
             {:else if activeTab === 'skills'}
-              <SkillsView />
+              {#await import('./components/SkillsView.svelte') then { default: SkillsView }}
+                <SkillsView />
+              {/await}
             {:else if activeTab === 'console-log' || activeTab === 'terminal'}
-              <TerminalView />
+              {#await import('./components/TerminalView.svelte') then { default: TerminalView }}
+                <TerminalView />
+              {/await}
             {:else if activeTab === 'settings'}
-              <ProfileSettingsView {settings} onRefresh={loadData} />
+              {#await import('./components/ProfileSettingsView.svelte') then { default: ProfileSettingsView }}
+                <ProfileSettingsView {settings} onRefresh={loadData} />
+              {/await}
             {:else if activeTab === 'guardrails'}
-              <GuardrailsPanel />
+              {#await import('./components/security/GuardrailsPanel.svelte') then { default: GuardrailsPanel }}
+                <GuardrailsPanel />
+              {/await}
             {:else if activeTab === 'playground'}
-              <PlaygroundView />
+              {#await import('./components/playground/PlaygroundView.svelte') then { default: PlaygroundView }}
+                <PlaygroundView />
+              {/await}
             {:else if activeTab === 'plans'}
-              <PlansView />
+              {#await import('./components/plans/PlansView.svelte') then { default: PlansView }}
+                <PlansView />
+              {/await}
             {:else if activeTab === 'jailbreak'}
-              <JailbreakView />
+              {#await import('./components/JailbreakView.svelte') then { default: JailbreakView }}
+                <JailbreakView />
+              {/await}
             {/if}
           {/if}
         </div>
