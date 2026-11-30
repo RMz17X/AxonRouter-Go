@@ -111,6 +111,8 @@ func fetchProviderUsage(ctx context.Context, provider string, data map[string]an
 		return fetchZcodeUsage(ctx, firstNonEmptyStr(accessToken, apiKey), psdStr(psd, "deviceId")), true
 	case "glm", "glm-cn":
 		return fetchGLMUsage(ctx, provider, firstNonEmptyStr(apiKey, accessToken)), true
+	case "free-pi":
+		return fetchFreePiUsage(ctx, apiKey), true
 	default:
 		return usageResult{}, false
 	}

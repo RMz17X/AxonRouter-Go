@@ -13,6 +13,9 @@ func TestNewTokenSaverConfig(t *testing.T) {
 	if !c2.RTKEnabled() || !c2.CavemanEnabled() || !c2.PonytailEnabled() {
 		t.Error("expected all true")
 	}
+	if got := c2.RTKConfig().MaxChars; got != 200*1024 {
+		t.Errorf("default RTK max chars = %d, want %d", got, 200*1024)
+	}
 	c3 := NewTokenSaverConfig(true, false, true)
 	if !c3.RTKEnabled() {
 		t.Error("expected RTK true")

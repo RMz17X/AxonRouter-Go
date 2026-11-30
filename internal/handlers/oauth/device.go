@@ -23,7 +23,7 @@ import (
 var deviceProviders = []string{
 	"qoder", "qoder-cn", "kilocode", "grok-cli", "github", "kiro", "kimi", "kimi-coding",
 	"codebuddy-cn", "codebuddy-intl", "workbuddy", "muse", "minimax-code", "minimax-code-global", "nous",
-	"glm", "zcode",
+	"glm", "zcode", "free-pi",
 }
 
 func deviceSupported(p string) bool {
@@ -212,6 +212,13 @@ func deviceStart(ctx context.Context, provider, region, startURL, authMethod str
 		return glmStart(ctx)
 	case "zcode":
 		return zcodeStartContext(ctx, provider)
+	case "free-pi":
+		// "browser" is the CLI's default and the only flow that accepts Google
+		// and email as well as GitHub; "device" is the GitHub-code fallback.
+		if strings.EqualFold(strings.TrimSpace(authMethod), "device") {
+			return freepiStart(ctx)
+		}
+		return freepiConnectStart(ctx)
 	default:
 		return nil, fmt.Errorf("unsupported provider")
 	}
@@ -495,6 +502,8 @@ func devicePoll(ctx context.Context, provider, code string, session map[string]a
 		t, err = glmPoll(ctx, session, code)
 	case "zcode":
 		t, err = zcodePollContext(ctx, provider, code, session)
+	case "free-pi":
+		t, err = freepiPoll(ctx, code, session)
 	default:
 		return t, "error", "unsupported provider"
 	}
@@ -525,9 +534,10 @@ func (h *OAuthHandler) saveDeviceConnection(provider string, t deviceTokens) sav
 		"qoder": "Qoder", "qoder-cn": "Qoder CN", "kilocode": "KiloCode", "grok-cli": "Grok CLI",
 		"github": "GitHub", "kiro": "Kiro", "kimi": "Kimi", "muse": "Muse",
 		"codebuddy-cn": "CodeBuddy", "codebuddy-intl": "CodeBuddy", "workbuddy": "WorkBuddy",
-		"zcode": "ZCode",
+		"zcode":        "ZCode",
+		"free-pi":      "free-pi",
 		"minimax-code": "MiniMax Code", "minimax-code-global": "MiniMax Code Global",
-		"nous":  "Nous Research", "glm": "Zai GLM Coding",
+		"nous": "Nous Research", "glm": "Zai GLM Coding",
 	}[provider])
 	id := provider + "-" + shortHash(t.access)
 	dataMap := map[string]any{"apiKey": t.access, "accessToken": t.access}
@@ -573,7 +583,16 @@ func (h *OAuthHandler) saveDeviceConnection(provider string, t deviceTokens) sav
 	// creating a credential-hash duplicate (codebuddy_save.go). The
 	// hash identity remains the fallback when no email can be known.
 	if isCodebuddyFamilyProvider(provider) && email != "" && h.Repo != nil && h.Repo.RawDB() != nil {
-		if prevID := codebuddyExistingIdentity(context.Background(), h.Repo, provider, email); prevID != "" {
+		if prevID := existingIdentityByEmail(context.Background(), h.Repo, provider, email); prevID != "" {
+			id = prevID
+		}
+	}
+	// free-pi anchors the connection on the freepi.ai account handle (read
+	// from /me right after the token is minted), so a re-login updates the
+	// operator's existing row instead of creating a credential-hash duplicate
+	// — the JWT rotates on every sign-in, the account does not.
+	if provider == "free-pi" && email != "" && h.Repo != nil && h.Repo.RawDB() != nil {
+		if prevID := existingIdentityByEmail(context.Background(), h.Repo, provider, email); prevID != "" {
 			id = prevID
 		}
 	}

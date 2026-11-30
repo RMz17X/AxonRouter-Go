@@ -1,7 +1,6 @@
 package tokensaver
 
 import (
-	json "encoding/json/v2"
 	"regexp"
 	"strings"
 )
@@ -62,14 +61,9 @@ func checkBypassText(text string) bool {
 }
 
 func checkBypassBytes(body []byte) bool {
-	var req map[string]any
-	if err := json.Unmarshal(body, &req); err == nil {
-		if msgs, ok := req["messages"].([]any); ok {
-			return checkBypassAnySlice(msgs)
-		}
-		if msgs, ok := req["input"].([]any); ok {
-			return checkBypassAnySlice(msgs)
-		}
+	req, ok := decodeRequestBody(body)
+	if ok {
+		return checkBypassRequest(req)
 	}
 	// Fallback: check raw text
 	return checkBypassText(string(body))
@@ -188,23 +182,13 @@ func CompressInputPrompt(text string, preserveKeywords string) string {
 
 // CompressInputMessages compresses user messages in the request body in-place.
 func CompressInputMessages(body []byte, preserveKeywords string) ([]byte, bool) {
-	var req map[string]any
-	if err := json.Unmarshal(body, &req); err != nil {
-		return body, false
-	}
+	out, _, changed, _ := ProcessRequestMessages(body, RTKConfig{}, preserveKeywords, false, true, false)
+	return out, changed
+}
 
-	key := "messages"
-	rawArr, ok := req["messages"].([]any)
-	if !ok {
-		key = "input"
-		rawArr, ok = req["input"].([]any)
-	}
-	if !ok || len(rawArr) == 0 {
-		return body, false
-	}
-
+func compressInputItems(items []any, preserveKeywords string) bool {
 	modified := false
-	for _, item := range rawArr {
+	for _, item := range items {
 		msg, ok := item.(map[string]any)
 		if !ok {
 			continue
@@ -238,15 +222,5 @@ func CompressInputMessages(body []byte, preserveKeywords string) ([]byte, bool) 
 			}
 		}
 	}
-
-	if !modified {
-		return body, false
-	}
-
-	out, err := json.Marshal(req, json.Deterministic(true))
-	if err != nil {
-		return body, false
-	}
-	_ = key
-	return out, true
+	return modified
 }

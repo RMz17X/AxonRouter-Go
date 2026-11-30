@@ -522,6 +522,8 @@ func validateProviderKey(ctx context.Context, provider string, cfg providers.Pro
 		return validateOutcome{valid: valid, supported: true, message: message}
 	case "nous":
 		return validateNous(ctx, apiKey)
+	case "free-pi":
+		return validateFreePi(ctx, cfg, apiKey)
 	}
 
 	if isAnthropicProbe(cfg) {

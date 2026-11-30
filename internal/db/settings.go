@@ -229,7 +229,7 @@ func DefaultSettings() *SettingsData {
 		RTKMode:        "simple",
 		RTKIntensity:   "standard",
 		RTKMaxLines:    250,
-		RTKMaxChars:    10 * 1024 * 1024,
+		RTKMaxChars:    200 * 1024,
 		RTKDeduplicate: true,
 		RTKCategories: map[string]bool{
 			"git":     true,

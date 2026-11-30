@@ -595,7 +595,7 @@ func (h *ChatHandler) handleAccountFallback(
 					nodePolicy = nodeData.ErrorPolicy
 				}
 			}
-			classification := providers.ClassifyErrorWithPolicy(ue.StatusCode, errorText, currentBackoffLevel, provider, nodePolicy)
+			classification := providers.ClassifyErrorWithPolicyAndBody(ue.StatusCode, errorText, ue.Body, currentBackoffLevel, provider, nodePolicy)
 			if !classification.ShouldFallback {
 				// Request-level refusal (upstream shouldFallback: false —
 				// a safety review, a content filter): the request is at
@@ -2030,9 +2030,32 @@ func (h *ChatHandler) applyTokenSaversUncached(ctx context.Context, body []byte,
 	}
 	out := body
 	var origTokens, savedTokens, savedPct int
-	if h.TokenSaver.RTKEnabled() {
-		rtkCfg := h.TokenSaver.RTKConfig()
-		if next, did := tokensaver.CompressMessagesWithConfig(out, rtkCfg); did {
+	rtkEnabled := h.TokenSaver.RTKEnabled()
+	inputCompressionEnabled := h.TokenSaver.CavemanInputMode()
+	cavemanEnabled := h.TokenSaver.CavemanEnabled()
+	autoClarity := cavemanEnabled && h.TokenSaver.CavemanAutoClarity()
+	inject := tokensaver.InjectSystemPrompt
+	if claudeNative {
+		inject = tokensaver.InjectSystemPromptClaude
+	}
+	if rtkEnabled || inputCompressionEnabled || autoClarity {
+		var rtkCfg tokensaver.RTKConfig
+		if rtkEnabled {
+			rtkCfg = h.TokenSaver.RTKConfig()
+		}
+		preserveKeywords := ""
+		if inputCompressionEnabled {
+			preserveKeywords = h.TokenSaver.CavemanPreserveKeywords()
+		}
+		next, rtkChanged, inputChanged, bypass := tokensaver.ProcessRequestMessages(
+			out,
+			rtkCfg,
+			preserveKeywords,
+			rtkEnabled,
+			inputCompressionEnabled,
+			autoClarity,
+		)
+		if rtkChanged {
 			origTokens = len(out) / 4
 			compressedTokens := len(next) / 4
 			savedTokens = origTokens - compressedTokens
@@ -2047,28 +2070,22 @@ func (h *ChatHandler) applyTokenSaversUncached(ctx context.Context, body []byte,
 				"saved_est", savedTokens,
 				"saved_pct", fmt.Sprintf("%d%%", savedPct),
 			)
+		}
+		if rtkChanged || inputChanged {
 			out = next
 		}
-	}
-	if h.TokenSaver.CavemanInputMode() {
-		if next, did := tokensaver.CompressInputMessages(out, h.TokenSaver.CavemanPreserveKeywords()); did {
-			out = next
-		}
-	}
-	inject := tokensaver.InjectSystemPrompt
-	if claudeNative {
-		inject = tokensaver.InjectSystemPromptClaude
-	}
-	if h.TokenSaver.CavemanEnabled() {
-		bypass := false
-		if h.TokenSaver.CavemanAutoClarity() && tokensaver.ShouldBypassCaveman(out) {
-			bypass = true
-		}
-		if !bypass {
-			prompt := tokensaver.GetCavemanPromptWithLang(h.TokenSaver.CavemanLevel(), h.TokenSaver.CavemanLanguage())
-			if next, did := inject(out, prompt); did {
-				out = next
+		if cavemanEnabled {
+			if !bypass {
+				prompt := tokensaver.GetCavemanPromptWithLang(h.TokenSaver.CavemanLevel(), h.TokenSaver.CavemanLanguage())
+				if next, did := inject(out, prompt); did {
+					out = next
+				}
 			}
+		}
+	} else if cavemanEnabled {
+		prompt := tokensaver.GetCavemanPromptWithLang(h.TokenSaver.CavemanLevel(), h.TokenSaver.CavemanLanguage())
+		if next, did := inject(out, prompt); did {
+			out = next
 		}
 	}
 	if h.TokenSaver.PonytailEnabled() {

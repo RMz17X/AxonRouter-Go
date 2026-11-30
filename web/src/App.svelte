@@ -617,7 +617,7 @@
               {/await}
             {:else if activeTab === 'combos'}
               {#await import('./components/combos/CombosView.svelte') then { default: CombosView }}
-                <CombosView {combos} {connections} {providerNodes} onRefresh={loadData} bind:isCreatingOpen={isCreateComboOpen} />
+                <CombosView {combos} {providerNodes} {settings} onRefresh={loadData} bind:isCreatingOpen={isCreateComboOpen} />
               {/await}
             {:else if activeTab === 'analytics' || activeTab === 'usage-cache' || activeTab === 'usage-compression'}
               <!-- Cache and Compression Analytics are Usage sections (#200);
