@@ -1,12 +1,14 @@
 package tokensaver
 
 import (
-	"encoding/json/jsontext"
-	json "encoding/json/v2"
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -234,35 +236,107 @@ func CompressMessages(body []byte) ([]byte, bool) {
 // CompressMessagesWithConfig compresses tool_result content in LLM request bodies in-place using RTKConfig.
 // Returns modified body and true if any compression was applied.
 func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
-	var rawMap map[string]jsontext.Value
-	if err := json.Unmarshal(body, &rawMap); err != nil {
-		return body, false
+	out, changed, _, _ := ProcessRequestMessages(body, cfg, "", true, false, false)
+	return out, changed
+}
+
+// ProcessRequestMessages applies enabled message transforms and optionally
+// checks auto-clarity bypass on their final result. The request is decoded and
+// marshaled at most once, and only when a transform changes message content.
+func ProcessRequestMessages(body []byte, cfg RTKConfig, preserveKeywords string, compressRTK, compressInput, checkBypass bool) ([]byte, bool, bool, bool) {
+	req, ok := decodeRequestBody(body)
+	if !ok {
+		return body, false, false, checkBypass && checkBypassText(string(body))
 	}
-	// Unmarshal into map[string]jsontext.Value succeeds for "null" or "[]",
-	// leaving rawMap nil. Marshal(nil map) yields "null", which would corrupt
-	// the request body downstream, so bail out on non-object payloads.
-	if rawMap == nil {
-		return body, false
+	rtkChanged := false
+	if compressRTK {
+		_, items, ok := requestMessages(req)
+		if ok {
+			rtkChanged = compressRequestItems(items, cfg)
+		}
+	}
+	inputChanged := false
+	if compressInput {
+		_, items, ok := requestInputMessages(req)
+		if ok {
+			inputChanged = compressInputItems(items, preserveKeywords)
+		}
+	}
+	bypass := checkBypass && checkBypassRequest(req)
+	if !rtkChanged && !inputChanged {
+		return body, false, false, bypass
 	}
 
+	out, err := json.Marshal(req)
+	if err != nil {
+		return body, false, false, bypass
+	}
+	return out, rtkChanged, inputChanged, bypass
+}
+
+func decodeRequestBody(body []byte) (map[string]any, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	var req map[string]any
+	if err := decoder.Decode(&req); err != nil || req == nil {
+		return nil, false
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return nil, false
+	}
+	return req, true
+}
+
+func requestMessages(req map[string]any) (string, []any, bool) {
 	key := "messages"
-	itemsBytes, ok := rawMap["messages"]
+	items, ok := req[key]
 	if !ok {
 		key = "input"
-		itemsBytes, ok = rawMap["input"]
+		items, ok = req[key]
 	}
-	if !ok || len(itemsBytes) == 0 {
-		return body, false
+	if !ok {
+		return "", nil, false
 	}
+	list, ok := items.([]any)
+	return key, list, ok && len(list) > 0
+}
 
-	var items []map[string]any
-	if err := json.Unmarshal(itemsBytes, &items); err != nil || len(items) == 0 {
-		return body, false
+func requestInputMessages(req map[string]any) (string, []any, bool) {
+	key := "messages"
+	items, ok := req[key].([]any)
+	if !ok {
+		key = "input"
+		items, ok = req[key].([]any)
 	}
+	return key, items, ok && len(items) > 0
+}
 
-	toolMap, cmdMap := buildToolCallMap(items)
+func checkBypassRequest(req map[string]any) bool {
+	if messages, ok := req["messages"].([]any); ok {
+		return checkBypassAnySlice(messages)
+	}
+	if input, ok := req["input"].([]any); ok {
+		return checkBypassAnySlice(input)
+	}
+	return false
+}
+
+func compressRequestItems(items []any, cfg RTKConfig) bool {
+	toolCalls := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		if message, ok := item.(map[string]any); ok {
+			toolCalls = append(toolCalls, message)
+		}
+	}
+	toolMap, cmdMap := buildToolCallMap(toolCalls)
 	compressed := false
-	for _, msg := range items {
+	_, maxChars := resolveLimits(cfg)
+	for _, item := range items {
+		msg, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
 		// OpenAI Responses: function_call_output
 		if msg["type"] == "function_call_output" {
 			name, _ := msg["name"].(string)
@@ -274,6 +348,7 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
 				command = cmdMap[callID]
 			}
 			if isErrorToolResult(msg) {
+				compressed = truncateErrorToolResult(msg, maxChars) || compressed
 				continue
 			}
 			if isProtectedTool(name) {
@@ -281,15 +356,13 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
 				continue
 			}
 			if output, ok := msg["output"].(string); ok && len(output) > MinCompressSize {
-				msg["output"] = CompressTextWithCommand(output, command, cfg)
-				compressed = true
+				compressed = compressTextField(msg, "output", output, command, cfg) || compressed
 			} else if outputArr, ok := msg["output"].([]any); ok {
 				for _, part := range outputArr {
 					if partMap, ok := part.(map[string]any); ok {
 						if t, ok := partMap["type"].(string); ok && (t == "input_text" || t == "text") {
 							if text, ok := partMap["text"].(string); ok && len(text) > MinCompressSize {
-								partMap["text"] = CompressTextWithCommand(text, command, cfg)
-								compressed = true
+								compressed = compressTextField(partMap, "text", text, command, cfg) || compressed
 							}
 						}
 					}
@@ -309,6 +382,7 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
 				command = cmdMap[callID]
 			}
 			if isErrorToolResult(msg) {
+				compressed = truncateErrorToolResult(msg, maxChars) || compressed
 				continue
 			}
 			if isProtectedTool(name) {
@@ -316,15 +390,13 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
 				continue
 			}
 			if content, ok := msg["content"].(string); ok && len(content) > MinCompressSize {
-				msg["content"] = CompressTextWithCommand(content, command, cfg)
-				compressed = true
+				compressed = compressTextField(msg, "content", content, command, cfg) || compressed
 			} else if contentArr, ok := msg["content"].([]any); ok {
 				for _, part := range contentArr {
 					if partMap, ok := part.(map[string]any); ok {
 						if t, ok := partMap["type"].(string); ok && t == "text" {
 							if text, ok := partMap["text"].(string); ok && len(text) > MinCompressSize {
-								partMap["text"] = CompressTextWithCommand(text, command, cfg)
-								compressed = true
+								compressed = compressTextField(partMap, "text", text, command, cfg) || compressed
 							}
 						}
 					}
@@ -353,6 +425,7 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
 					command = cmdMap[toolUseID]
 				}
 				if isErrorToolResult(block) {
+					compressed = truncateErrorToolResult(block, maxChars) || compressed
 					continue
 				}
 				if isProtectedTool(name) {
@@ -361,19 +434,16 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
 				}
 
 				if text, ok := block["text"].(string); ok && len(text) > MinCompressSize {
-					block["text"] = CompressTextWithCommand(text, command, cfg)
-					compressed = true
+					compressed = compressTextField(block, "text", text, command, cfg) || compressed
 				}
 				if content, ok := block["content"].(string); ok && len(content) > MinCompressSize {
-					block["content"] = CompressTextWithCommand(content, command, cfg)
-					compressed = true
+					compressed = compressTextField(block, "content", content, command, cfg) || compressed
 				} else if innerArr, ok := block["content"].([]any); ok {
 					for _, innerPart := range innerArr {
 						if innerBlock, ok := innerPart.(map[string]any); ok {
 							if innerBlock["type"] == "text" {
 								if text, ok := innerBlock["text"].(string); ok && len(text) > MinCompressSize {
-									innerBlock["text"] = CompressTextWithCommand(text, command, cfg)
-									compressed = true
+									compressed = compressTextField(innerBlock, "text", text, command, cfg) || compressed
 								}
 							}
 						}
@@ -383,21 +453,66 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
 		}
 	}
 
-	if !compressed {
-		return body, false
-	}
+	return compressed
+}
 
-	compressedBytes, err := json.Marshal(items, json.Deterministic(true))
-	if err != nil {
-		return body, false
+func compressTextField(object map[string]any, key, text, command string, cfg RTKConfig) bool {
+	compressed := CompressTextWithCommand(text, command, cfg)
+	if compressed == text {
+		return false
 	}
-	rawMap[key] = jsontext.Value(compressedBytes)
+	object[key] = compressed
+	return true
+}
 
-	out, err := json.Marshal(rawMap, json.Deterministic(true))
-	if err != nil {
-		return body, false
+func truncateErrorToolResult(result map[string]any, maxChars int) bool {
+	changed := false
+	for _, key := range []string{"content", "output", "text"} {
+		switch value := result[key].(type) {
+		case string:
+			if truncated, did := truncateErrorOutput(value, maxChars); did {
+				result[key] = truncated
+				changed = true
+			}
+		case []any:
+			for _, part := range value {
+				if block, ok := part.(map[string]any); ok {
+					if text, ok := block["text"].(string); ok {
+						if truncated, did := truncateErrorOutput(text, maxChars); did {
+							block["text"] = truncated
+							changed = true
+						}
+					}
+				}
+			}
+		}
 	}
-	return out, true
+	return changed
+}
+
+func truncateErrorOutput(text string, maxChars int) (string, bool) {
+	if len(text) <= maxChars {
+		return text, false
+	}
+	return truncateHeadTail(text, maxChars), true
+}
+
+func truncateHeadTail(text string, maxChars int) string {
+	const marker = "\n... (oversized output truncated; tail preserved)\n"
+	if maxChars <= len(marker) {
+		return marker[:maxChars]
+	}
+	keep := maxChars - len(marker)
+	headSize := keep * 3 / 4
+	tailSize := keep - headSize
+	for headSize > 0 && !utf8.RuneStart(text[headSize]) {
+		headSize--
+	}
+	tailStart := len(text) - tailSize
+	for tailStart < len(text) && !utf8.RuneStart(text[tailStart]) {
+		tailStart++
+	}
+	return text[:headSize] + marker + text[tailStart:]
 }
 
 // CompressText applies content-aware compression.

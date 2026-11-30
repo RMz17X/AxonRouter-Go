@@ -2,6 +2,7 @@ package tokensaver
 
 import (
 	json "encoding/json/v2"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -11,7 +12,7 @@ import (
 // coerces numbers to float64 and changes their representation. UseNumber()
 // preserves the original literal.
 func TestCompressMessages_PreservesNumericFields(t *testing.T) {
-	bigContent := strings.Repeat("x", MinCompressSize+10)
+	bigContent := strings.Repeat("repeated output line\n", 350)
 	body := []byte(`{
 		"model": "gpt-4o",
 		"temperature": 0.7,
@@ -19,7 +20,7 @@ func TestCompressMessages_PreservesNumericFields(t *testing.T) {
 		"large_id": 9007199254740993,
 		"messages": [
 			{"role": "user", "content": "hi"},
-			{"role": "tool", "tool_call_id": "t1", "content": "` + bigContent + `"}
+			{"role": "tool", "tool_call_id": "t1", "content": ` + strconv.Quote(bigContent) + `, "large_message_id": 9007199254740993}
 		]
 	}`)
 
@@ -39,8 +40,12 @@ func TestCompressMessages_PreservesNumericFields(t *testing.T) {
 		t.Errorf("top_p corrupted: %v (%T)", m["top_p"], m["top_p"])
 	}
 	// 9007199254740993 is not exactly representable as float64; if coerced it
-	// rounds to 9007199254740992. Plain json round-trip loses the value.
-	if s := strings.Contains(string(out), "9007199254740993"); !s {
-		t.Errorf("large int lost precision in re-marshal: %s", string(out))
+	// rounds to 9007199254740992. Both the envelope and rewritten message must
+	// retain the original integer literal.
+	if !strings.Contains(string(out), `"large_id":9007199254740993`) {
+		t.Errorf("large top-level integer lost precision in re-marshal: %s", string(out))
+	}
+	if !strings.Contains(string(out), `"large_message_id":9007199254740993`) {
+		t.Errorf("large message integer lost precision in re-marshal: %s", string(out))
 	}
 }

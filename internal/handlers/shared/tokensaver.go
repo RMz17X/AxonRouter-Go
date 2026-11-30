@@ -55,7 +55,7 @@ func NewTokenSaverConfig(rtk, caveman, ponytail bool) *TokenSaverConfig {
 		rtkMode:        "simple",
 		rtkIntensity:   "standard",
 		rtkMaxLines:    250,
-		rtkMaxChars:    10 * 1024 * 1024,
+		rtkMaxChars:    tokensaver.RawCap,
 		rtkDeduplicate: true,
 		rtkCategories: map[string]bool{
 			"git":     true,
