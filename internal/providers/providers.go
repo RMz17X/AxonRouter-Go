@@ -181,6 +181,7 @@ func WithoutStaticHeader(cfg *ProviderConfig, name string) *ProviderConfig {
 var modelsListURL = map[string]string{
 	"tokenharbor": "https://tokenharbor.ai/v1/models",
 	"dahl":        "https://inference.dahl.global/v1/models",
+	"gonka24":     "https://api.gonka24.com/v1/models",
 	"atria":       "https://api.atria-asi.ai/v1/models",
 	"agnes":       "https://apihub.agnes-ai.com/v1/models",
 	"bai":         "https://api.b.ai/v1/models",
@@ -431,6 +432,11 @@ var KnownProviders = map[string]ProviderConfig{
 	},
 	"dahl": {
 		BaseURL:    "https://inference.dahl.global/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
+	"gonka24": {
+		BaseURL:    "https://api.gonka24.com/v1/chat/completions",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},

@@ -107,6 +107,23 @@ func TestShouldHedgeProvider_DefaultDahl(t *testing.T) {
 	}
 }
 
+// gonka24 shares dahl's Gonka-node hedge policy (same cluster software, same
+// queue fluctuation profile).
+func TestShouldHedgeProvider_DefaultGonka24(t *testing.T) {
+	h := &ChatHandler{}
+
+	enabled, delay, maxAttempts := h.shouldHedgeProvider("gonka24")
+	if !enabled {
+		t.Error("expected gonka24 to have hedging enabled by default")
+	}
+	if delay != 80*time.Millisecond {
+		t.Errorf("expected default 80ms delay, got %v", delay)
+	}
+	if maxAttempts != 2 {
+		t.Errorf("expected default 2 max attempts, got %d", maxAttempts)
+	}
+}
+
 func TestPickHedgeCandidates(t *testing.T) {
 	nameA := "Account A"
 	nameB := "Account B"

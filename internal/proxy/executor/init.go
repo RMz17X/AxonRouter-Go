@@ -7,6 +7,7 @@ func RegisterAll() {
 	Register("anthropic", func() Executor { return ForwardOpenAI })
 	Register("tokenharbor", func() Executor { return ForwardTokenHarbor })
 	Register("dahl", func() Executor { return ForwardOpenAI })
+	Register("gonka24", func() Executor { return ForwardOpenAI })
 	Register("bai", func() Executor { return ForwardOpenAI })
 	Register("atria", func() Executor { return ForwardOpenAI })
 	Register("agnes", func() Executor { return ForwardOpenAI })

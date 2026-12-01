@@ -19,6 +19,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "bai": "bai",
   "atria": "atria",
   "dahl": "dahl",
+  "gonka24": "gonka24",
   "daoxe": "dx",
   "sumopod": "sp",
   "clixad": "clx",
@@ -1561,6 +1562,20 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     }
   ],
   "dahl": [
+    {
+      "id": "zai-org/GLM-5.3-Flash",
+      "name": "GLM-5.3 Flash"
+    },
+    {
+      "id": "deepseek-ai/DeepSeek-V4-Flash-0731",
+      "name": "DeepSeek V4 Flash 0731"
+    },
+    {
+      "id": "MiniMaxAI/MiniMax-M2.7",
+      "name": "MiniMax M2.7"
+    }
+  ],
+  "gonka24": [
     {
       "id": "zai-org/GLM-5.3-Flash",
       "name": "GLM-5.3 Flash"

@@ -33,6 +33,13 @@ func TestAggregatorProviders(t *testing.T) {
 			modelsList: "https://inference.dahl.global/v1/models", wantFetcher: true,
 		},
 		{
+			// gonka24 is the second Gonka-network node (dahl's origin). Same
+			// cluster software, same three-model catalogue, no extra alias.
+			id: "gonka24", baseURL: "https://api.gonka24.com/v1/chat/completions",
+			models:     []string{"zai-org/GLM-5.3-Flash", "deepseek-ai/DeepSeek-V4-Flash-0731", "MiniMaxAI/MiniMax-M2.7"},
+			modelsList: "https://api.gonka24.com/v1/models", wantFetcher: true,
+		},
+		{
 			id: "atria", baseURL: "https://api.atria-asi.ai/v1/chat/completions",
 			models:     []string{"Atria-Dawn-Preview"},
 			aliases:    []string{"atria-asi"},
