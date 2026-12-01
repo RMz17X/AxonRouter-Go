@@ -778,6 +778,7 @@ func ClassifyErrorForProvider(statusCode int, errorText string, backoffLevel int
 		return cls
 	}
 
+
 	if cls, ok := classifyAntigravity(statusCode, lowerError, backoffLevel, provider); ok {
 		return cls
 	}
@@ -786,6 +787,15 @@ func ClassifyErrorForProvider(statusCode int, errorText string, backoffLevel int
 		return cls
 	}
 	if cls, ok := classifyDeepAIAuth(statusCode, lowerError, provider); ok {
+		return cls
+	}
+	// A finished credential is not a throttle: `402 Payment Required`, or a
+	// 401/403 that says the balance is empty or the key was revoked. The
+	// connection leaves routing instead of being retried forever — this is the
+	// general form of the dahl-only branch that used to live in the chat
+	// fallback. free-pi never reaches here (its refusal envelope is classified
+	// first and is model-scoped by contract).
+	if cls, ok := classifySpentCredential(statusCode, lowerError, provider); ok {
 		return cls
 	}
 	if (provider == "infinall" || provider == "inf") && (statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden) ||

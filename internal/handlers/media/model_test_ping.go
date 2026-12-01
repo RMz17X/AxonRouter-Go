@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"axonrouter/proxy/internal/handlerutil"
+	"axonrouter/proxy/internal/providers"
 	"axonrouter/proxy/internal/translator"
 )
 
@@ -120,6 +121,34 @@ func (h *MediaHandler) probeModel(r *http.Request, model, kind string) testModel
 
 	result := readProbeResult(rec, kind)
 	result.LatencyMs = time.Since(start).Milliseconds()
+
+	// A probe is read-only for routing, with one exception: when the provider
+	// says the credential itself is finished (402, or an auth refusal that names
+	// the key), leaving the account active means every later request repeats the
+	// same refusal. The chat layer names the connection it used on the response,
+	// so the account that answered is the account that gets disabled.
+	// The classifier owns "is this credential finished?" — the same rule the
+	// chat path uses, so a probe and a real request agree. The provider comes
+	// from the model prefix, which is how the chat layer resolved it.
+	if h.Repo != nil {
+		provider := strings.SplitN(model, "/", 2)[0]
+		cls := providers.ClassifyErrorWithBody(result.UpstreamStatus, strings.ToLower(result.RawBody), []byte(result.RawBody), 0, provider)
+		if result.UpstreamStatus == http.StatusPaymentRequired && result.RawBody == "" {
+			cls = providers.ClassifyErrorWithBody(result.Status, "", nil, 0, provider)
+		}
+		result.upstreamSpent = cls.DeactivateKey
+	}
+	if result.upstreamSpent && h.Repo != nil {
+		if connID := rec.Header().Get("X-Axonrouter-Connection-Id"); connID != "" {
+			status := result.UpstreamStatus
+			if status == 0 {
+				status = result.Status
+			}
+			reason := "Disabled by provider error policy: " + strings.TrimSpace(result.Error)
+			_ = h.Repo.DisableConnectionWithReason(connID, status, reason)
+			result.DisabledConnectionID = connID
+		}
+	}
 	return result
 }
 
@@ -277,9 +306,11 @@ type testModelResult struct {
 	// 402/403 become a 503 sentence) so tools retry instead of blaming the
 	// account; the dashboard needs the opposite: which status the provider
 	// answered with, how long it asked us to wait, and what it actually said.
-	UpstreamStatus int    `json:"upstreamStatus,omitempty"`
-	RetryAfter     string `json:"retryAfter,omitempty"`
-	RawBody        string `json:"rawBody,omitempty"`
+	UpstreamStatus       int    `json:"upstreamStatus,omitempty"`
+	RetryAfter           string `json:"retryAfter,omitempty"`
+	RawBody              string `json:"rawBody,omitempty"`
+	DisabledConnectionID string `json:"disabledConnectionId,omitempty"`
+	upstreamSpent        bool
 }
 
 // readProbeResult decides pass or fail from the probe response.
@@ -303,6 +334,7 @@ func readProbeResult(rec *httptest.ResponseRecorder, kind string) testModelResul
 			UpstreamStatus: upstreamStatusOf(rec, status),
 			RetryAfter:     rec.Header().Get("Retry-After"),
 			RawBody:        truncateProbeBody(body),
+			Error:          "HTTP " + strconv.Itoa(status) + probeDetail(errText),
 		}
 		label := "HTTP " + strconv.Itoa(res.UpstreamStatus)
 		if res.UpstreamStatus != status {
