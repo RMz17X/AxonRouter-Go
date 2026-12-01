@@ -85,6 +85,34 @@ jobs:
           VERSION_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: VERSION_HEAD_REF="$GITHUB_HEAD_REF" bash scripts/check-version-bump.sh
 
+      # A tag is a promise that the build inside it is that version. v1.10.99 and
+      # v1.10.100 were cut outside a release PR and carried VERSION 1.10.98, so two
+      # published images reported a version that was not their own. The PR guard
+      # above cannot see that: it keys on github.event.pull_request.base.sha, which
+      # is empty on a tag push.
+      - name: Version guard (tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#v}"
+          file_version="$(tr -d '[:space:]' < VERSION)"
+          json_version="$(sed -n 's/.*"latestVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' version.json | head -n1)"
+          go_version="$(sed -n 's/.*CurrentVersion[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' internal/updater/updater.go | head -n1)"
+          echo "tag=$tag VERSION=$file_version version.json=$json_version updater=$go_version"
+          fail=0
+          [ "$tag" = "$file_version" ] || { echo "error: tag v$tag != VERSION $file_version"; fail=1; }
+          [ "$tag" = "$json_version" ] || { echo "error: tag v$tag != version.json latestVersion $json_version"; fail=1; }
+          [ "$tag" = "$go_version" ] || { echo "error: tag v$tag != updater.CurrentVersion $go_version"; fail=1; }
+          # A release must also be newer than the tags already published, so a
+          # mistyped tag cannot republish an older number.
+          prev="$(git tag --list 'v*' --sort=-v:refname | grep -v "^v${tag}$" | head -n1 || true)"
+          if [ -n "$prev" ]; then
+            echo "previous tag: $prev"
+            newest="$(printf '%s\n%s\n' "${prev#v}" "$tag" | sort -V | tail -n1)"
+            [ "$newest" = "$tag" ] || { echo "error: v$tag is older than $prev"; fail=1; }
+          fi
+          exit "$fail"
+
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
