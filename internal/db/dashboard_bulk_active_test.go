@@ -129,3 +129,34 @@ func TestSetProviderConnectionsActive(t *testing.T) {
 		t.Errorf("expected 0 affected rows for unknown provider, got %d", n)
 	}
 }
+
+// TestSetConnectionsActiveByIDs pins the selection path: only the listed ids of
+// the named provider change, one statement covers them all, and an id from a
+// different provider is not reachable through it.
+func TestSetConnectionsActiveByIDs(t *testing.T) {
+	repo := pgBulkRepo(t)
+
+	bulkSeedConnection(t, repo, "s1", "dahl", 0, "disabled")
+	bulkSeedConnection(t, repo, "s2", "dahl", 0, "disabled")
+	bulkSeedConnection(t, repo, "s3", "dahl", 0, "disabled")
+	bulkSeedConnection(t, repo, "other9", "codex", 1, "active")
+
+	n, err := repo.SetConnectionsActive("dahl", []string{"s1", "s2", "other9"}, true)
+	if err != nil {
+		t.Fatalf("SetConnectionsActive: %v", err)
+	}
+	if n != 2 {
+		t.Fatalf("affected = %d, want 2 (s3 unselected, other9 out of scope)", n)
+	}
+	for _, id := range []string{"s1", "s2"} {
+		if active, status := bulkActiveState(t, repo, id); active != 1 || status != "active" {
+			t.Errorf("%s = (%d,%q), want (1,\"active\")", id, active, status)
+		}
+	}
+	if active, _ := bulkActiveState(t, repo, "s3"); active != 0 {
+		t.Errorf("unselected s3 became active = %d", active)
+	}
+	if active, _ := bulkActiveState(t, repo, "other9"); active != 1 {
+		t.Errorf("cross-provider id reached the write: other9 = %d", active)
+	}
+}

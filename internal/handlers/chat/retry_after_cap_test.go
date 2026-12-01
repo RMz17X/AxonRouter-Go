@@ -116,8 +116,8 @@ func TestMaskedErrorPublishesACappedWait(t *testing.T) {
 }
 
 // TestMaskedRateLimitKeepsItsShortWait pins that the 429 contract did not
-// change: the upstream_unavailable answer still asks the client to come
-// back in at most two seconds.
+// change: the upstream_rate_limited answer still asks the client to come
+// back in at most one second.
 //
 // The 429 lane has always published a short wait on purpose — a quota window
 // is minutes long, and holding the request on it only delays the failover
@@ -126,11 +126,11 @@ func TestMaskedRateLimitKeepsItsShortWait(t *testing.T) {
 	body := []byte(`{"error":{"message":"rate limited"}}`)
 	masked := MaskClientFacingError(http.StatusTooManyRequests, body, "120", false)
 
-	if masked.StatusCode != http.StatusServiceUnavailable {
-		t.Errorf("status = %d, want %d", masked.StatusCode, http.StatusServiceUnavailable)
+	if masked.StatusCode != http.StatusTooManyRequests {
+		t.Errorf("status = %d, want %d", masked.StatusCode, http.StatusTooManyRequests)
 	}
-	if masked.RetryAfter != "2" {
-		t.Errorf("Retry-After = %q, want %q", masked.RetryAfter, "2")
+	if masked.RetryAfter != "1" {
+		t.Errorf("Retry-After = %q, want %q", masked.RetryAfter, "1")
 	}
 }
 

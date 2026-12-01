@@ -66,3 +66,20 @@ it from a client: the `x-axonrouter-test-request` header it already set was **no
 The raw upstream body is now available **only** on this internal path. `/v1` traffic keeps the masked
 answer, and the token is not exposed to the browser: the dashboard calls the test endpoint, and the
 server-side probe is what carries the token.
+
+
+## Follow-up (same day): the 503 mask itself was the bug
+
+The masking table above relays upstream `429`/`402`/`403` as `503 upstream_unavailable` with the
+sentence "Upstream capacity temporarily exhausted, please retry". That status is wrong for a client:
+`503` is the gateway saying *it* is unavailable, and several CLI agents end the turn on it instead of
+retrying. Verified live against a spent dahl account:
+
+```
+before: 503 {"code":"upstream_unavailable","message":"Upstream capacity temporarily exhausted, please retry"}
+after : 429 {"code":"upstream_rate_limited","type":"rate_limit_error",
+             "message":"Upstream provider has no capacity for this model right now, please retry"}
+        Retry-After: 1   X-Axonrouter-Upstream-Status: 402
+```
+
+The admin side is unchanged: a diagnostic request still receives the upstream status and body verbatim.

@@ -9,15 +9,15 @@ import (
 )
 
 // UpstreamStatusHeader always carries the provider's own status, even when the
-// body is masked. A dashboard probe reads it to say "HTTP 429 (relayed as 503)".
+// body is masked. A dashboard probe reads it to say "HTTP 429 (relayed as 429)".
 const UpstreamStatusHeader = "X-Axonrouter-Upstream-Status"
 
 // WriteUpstreamFailure relays an upstream failure to the caller.
 //
 // Two audiences, two answers:
 //   - client traffic (tools, SDKs) gets MaskClientFacingError's verdict. A 429 is
-//     relayed as 503 so a client retries instead of marking the account
-//     exhausted, and the body names no upstream internals.
+//     relayed as 429 with a short Retry-After so a client retries instead of
+//     marking the account exhausted, and the body names no upstream internals.
 //   - a dashboard diagnostic probe asks "what did the provider actually say?".
 //     For it the upstream status and body go through verbatim, because masking
 //     turns "model at capacity", "invalid api key" and "quota exhausted" into the

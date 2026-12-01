@@ -6,6 +6,7 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -117,10 +118,20 @@ func (r *Repo) SetConnectionStatus(id string, isActive bool) error {
 // reads back, and a row whose isActive says "active" while its blob still
 // says "disabled" renders as a broken account in every list.
 func (r *Repo) SetProviderConnectionsActive(provider string, isActive bool) (int64, error) {
+	return r.SetConnectionsActive(provider, nil, isActive)
+}
+
+// SetConnectionsActive flips one provider's whole pool, or only the listed
+// connections of that provider, in a single statement. The provider predicate
+// is not optional: an id list from another provider must never be reachable
+// through this call.
+func (r *Repo) SetConnectionsActive(provider string, ids []string, isActive bool) (int64, error) {
 	now := time.Now().UTC().Format(time.RFC3339)
 
 	var query string
 	var args []any
+	var where string
+	var whereArgs []any
 	if isActive {
 		query = `UPDATE providerConnections
 		 SET isActive = 1,
@@ -133,20 +144,26 @@ func (r *Repo) SetProviderConnectionsActive(provider string, isActive bool) (int
 			jsonSetPairAt(jsonNullSQLValue(), "oauthLockedUntil"),
 			jsonSetPairAt(jsonNullSQLValue(), keyOAuthLockEligibleAt),
 			jsonSetPairAt(jsonIntLiteral(0), "oauthFailureCount"),
-		)+`,
+		) + `,
 		     updatedAt = ?
 		 WHERE provider = ?`
 		args = append(args, now, provider)
+		where, whereArgs = idsPredicate(ids)
+		query += where
+		args = append(args, whereArgs...)
 	} else {
 		query = `UPDATE providerConnections
 		 SET isActive = 0,
 		     data = ` + jsonSetExpr("data",
 			jsonSetPairAt(jsonStringLiteral("disabled"), "status"),
 			jsonSetPairAt(jsonStringLiteral("disabled"), "testStatus"),
-		)+`,
+		) + `,
 		     updatedAt = ?
 		 WHERE provider = ?`
 		args = append(args, now, provider)
+		where, whereArgs = idsPredicate(ids)
+		query += where
+		args = append(args, whereArgs...)
 	}
 
 	res, err := r.Exec(r.Rebind(query), args...)
@@ -162,6 +179,25 @@ func (r *Repo) SetProviderConnectionsActive(provider string, isActive bool) (int
 	}
 	r.invalidateProviderConnections()
 	return affected, nil
+}
+
+// idsPredicate narrows the update to an explicit id list, one placeholder per
+// id. An empty list is the whole provider, so the caller's "select all" and
+// "select these five" share one statement shape.
+func idsPredicate(ids []string) (string, []any) {
+	if len(ids) == 0 {
+		return "", nil
+	}
+	args := make([]any, 0, len(ids))
+	var b strings.Builder
+	b.WriteString(" AND id IN (?")
+	args = append(args, ids[0])
+	for _, id := range ids[1:] {
+		b.WriteString(",?")
+		args = append(args, id)
+	}
+	b.WriteString(")")
+	return b.String(), args
 }
 
 // SetConnectionPriority updates the priority and updatedAt of a provider connection.
