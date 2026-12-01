@@ -40,7 +40,11 @@ AUTO_UPDATE ?= false
 
 # Double quotes, not single: cmd.exe treats ' as a literal character, so the
 # single-quoted form passed a quoted symbol name straight to the linker.
-LDFLAGS := -s -w -X "axonrouter/proxy/internal/updater.CurrentVersion=$(VERSION)"
+COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+BUILD_TIME ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+LDFLAGS := -s -w -X "axonrouter/proxy/internal/updater.CurrentVersion=$(VERSION)" \
+  -X "axonrouter/proxy/internal/updater.BuildCommit=$(COMMIT)" \
+  -X "axonrouter/proxy/internal/updater.BuildTime=$(BUILD_TIME)"
 
 .PHONY: build run dev version update test test-short test-live test-integration vet vet-integration bench bench-go cross docker docker-build clean help web-build web-dev changelog-merge
 
