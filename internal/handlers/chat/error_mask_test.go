@@ -10,28 +10,31 @@ func TestMaskClientFacingError_429(t *testing.T) {
 	rawBody := []byte(`{"error":{"message":"Rate limit exceeded","code":"rate_limit_exceeded"}}`)
 	masked := MaskClientFacingError(http.StatusTooManyRequests, rawBody, "60", false)
 
-	if masked.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("expected 503, got %d", masked.StatusCode)
+	if masked.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d", masked.StatusCode)
 	}
 	if masked.RetryAfter != "2" {
 		t.Errorf("expected Retry-After clamped to 2, got %s", masked.RetryAfter)
 	}
-	if !strings.Contains(string(masked.Body), "upstream_unavailable") {
-		t.Errorf("expected upstream_unavailable code in body, got %s", string(masked.Body))
+	if !strings.Contains(string(masked.Body), "upstream_rate_limited") {
+		t.Errorf("expected upstream_rate_limited code in body, got %s", string(masked.Body))
 	}
 }
 
 func TestMaskClientFacingError_402_403(t *testing.T) {
 	raw402 := []byte(`{"error":{"message":"insufficient quota"}}`)
 	masked402 := MaskClientFacingError(http.StatusPaymentRequired, raw402, "", false)
-	if masked402.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("expected 503 for 402, got %d", masked402.StatusCode)
+	if masked402.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 for 402, got %d", masked402.StatusCode)
+	}
+	if masked402.RetryAfter == "" {
+		t.Error("a 402 must carry a Retry-After so the client backs off instead of stopping")
 	}
 
 	raw403 := []byte(`{"error":{"message":"quota exceeded"}}`)
 	masked403 := MaskClientFacingError(http.StatusForbidden, raw403, "", false)
-	if masked403.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("expected 503 for 403, got %d", masked403.StatusCode)
+	if masked403.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 for 403, got %d", masked403.StatusCode)
 	}
 }
 

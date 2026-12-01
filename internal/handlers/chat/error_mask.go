@@ -82,11 +82,13 @@ func MaskClientFacingError(statusCode int, body []byte, rawRetryAfter string, is
 		}
 	}
 
-	// 2. HTTP 429 Too Many Requests:
-	// Relay as 503 Service Unavailable so clients (Hermes, OpenCode) treat it as a transient
-	// server overload and auto-retry without classifying it as account-exhausted rate-limit.
+	// 2. HTTP 429 Too Many Requests, and every other "not right now" verdict below,
+	// is relayed as a 429 with a short Retry-After. A 5xx here reads as "the gateway
+	// is broken" and several CLI agents stop the turn instead of retrying; 429 is the
+	// one status their retry logic always handles. The type stays rate_limit_error and
+	// the code names the upstream, so a client backs off without blaming its own key.
 	if statusCode == http.StatusTooManyRequests {
-		maskedStatus = http.StatusServiceUnavailable
+		maskedStatus = http.StatusTooManyRequests
 		// Clamp Retry-After to max 2s so client doesn't freeze for minutes
 		if rawRetryAfter != "" {
 			if sec, ok := handlerutil.ClampClientRetryAfter(rawRetryAfter); ok && sec > 2 {
@@ -101,9 +103,9 @@ func MaskClientFacingError(statusCode int, body []byte, rawRetryAfter string, is
 		}
 		jsonBody, _ := json.Marshal(map[string]any{
 			"error": map[string]any{
-				"message": "Upstream service temporarily busy, please retry",
-				"type":    "server_error",
-				"code":    "upstream_unavailable",
+				"message": "Upstream provider is busy, please retry",
+				"type":    "rate_limit_error",
+				"code":    "upstream_rate_limited",
 			},
 		})
 		return MaskedClientError{
@@ -114,14 +116,16 @@ func MaskClientFacingError(statusCode int, body []byte, rawRetryAfter string, is
 	}
 
 	// 3. HTTP 402 Payment Required or 403 Forbidden (insufficient balance / quota wall / WAF block):
-	// Relay as 503 so client tools don't assume the client's own key is out of money.
+	// Retryable for the client, never a 5xx — a 503 made agents end the turn with "gateway down".
+	// The wording does not blame the client's own key, and the code names the upstream so the
+	// operator's log and the admin view still point at the real cause.
 	if statusCode == http.StatusPaymentRequired || statusCode == http.StatusForbidden {
-		maskedStatus = http.StatusServiceUnavailable
+		maskedStatus = http.StatusTooManyRequests
 		jsonBody, _ := json.Marshal(map[string]any{
 			"error": map[string]any{
-				"message": "Upstream capacity temporarily exhausted, please retry",
-				"type":    "server_error",
-				"code":    "upstream_unavailable",
+				"message": "Upstream provider has no capacity for this model right now, please retry",
+				"type":    "rate_limit_error",
+				"code":    "upstream_rate_limited",
 			},
 		})
 		return MaskedClientError{

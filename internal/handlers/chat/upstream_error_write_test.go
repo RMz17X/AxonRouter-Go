@@ -16,8 +16,8 @@ func TestWriteUpstreamFailureMasksClientTraffic(t *testing.T) {
 
 	WriteUpstreamFailure(rec, context.Background(), ue, false, "30")
 
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("client status = %d, want 503 (masked from 429)", rec.Code)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("client status = %d, want 429 (retryable, never a 5xx)", rec.Code)
 	}
 	if strings.Contains(rec.Body.String(), "account x") {
 		t.Fatalf("client body leaked the upstream sentence: %s", rec.Body.String())
@@ -53,8 +53,8 @@ func TestWriteUpstreamFailureRejectsAForgedProbeHeader(t *testing.T) {
 	// context after the process token matched.
 	WriteUpstreamFailure(rec, context.Background(), ue, false, "")
 
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("forged probe status = %d, want the masked 503", rec.Code)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("forged probe status = %d, want the masked 429", rec.Code)
 	}
 	if strings.Contains(rec.Body.String(), "upstream internals") {
 		t.Fatalf("forged probe read the raw body: %s", rec.Body.String())

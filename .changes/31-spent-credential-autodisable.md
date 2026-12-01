@@ -23,3 +23,8 @@
   provider with no rows at all keeps the benefit of the doubt.
 - **The combo path uses the same rule.** `combo.go` carried its own `provider == "dahl"` branch for
   `402`/`401`; it now calls the classifier, so combo requests honour the per-provider policies too.
+- **A refused upstream no longer answers 5xx to clients.** Upstream `429`, `402` and `403` were masked
+  to `503 upstream_unavailable — "Upstream capacity temporarily exhausted"`, and CLI agents read that
+  as "the gateway is down" and end the turn instead of retrying. They now answer `429` with
+  `Retry-After` and `code: upstream_rate_limited` (`type: rate_limit_error`), which every client's
+  retry path handles; `X-Axonrouter-Upstream-Status` still carries the real verdict for the operator.
