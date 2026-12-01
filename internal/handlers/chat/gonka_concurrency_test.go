@@ -118,3 +118,35 @@ func TestGonkaStallEscalation(t *testing.T) {
 		t.Fatalf("dahl cooldown = %v, want 10s — gonka24's strikes must not leak across nodes", got)
 	}
 }
+
+// Saturations hours apart are unrelated transients: the decay window starts
+// the ladder over instead of parking the model for 5 minutes on the third
+// unrelated strike.
+func TestGonkaStallDecay(t *testing.T) {
+	ResetGonkaModelConcurrency()
+	defer ResetGonkaModelConcurrency()
+
+	const model = "deepseek-v4-flash-0731"
+	key := gonkaCacheKey("gonka24", model)
+
+	// Two fresh strikes climb the ladder.
+	if got := RecordGonkaModelConcurrencyBlocked("gonka24", model); got != 10*time.Second {
+		t.Fatalf("first strike cooldown = %v, want 10s", got)
+	}
+	gonkaConcurrencyMu.Lock()
+	gonkaModelBlockedUntil[key] = time.Time{}
+	gonkaConcurrencyMu.Unlock()
+	if got := RecordGonkaModelConcurrencyBlocked("gonka24", model); got != 60*time.Second {
+		t.Fatalf("second strike cooldown = %v, want 60s", got)
+	}
+
+	// Push the last strike past the decay window: the next strike is a
+	// fresh first, not a third.
+	gonkaConcurrencyMu.Lock()
+	gonkaModelBlockedUntil[key] = time.Time{}
+	gonkaLastStrike[key] = time.Now().Add(-11 * time.Minute)
+	gonkaConcurrencyMu.Unlock()
+	if got := RecordGonkaModelConcurrencyBlocked("gonka24", model); got != 10*time.Second {
+		t.Fatalf("stale strike decayed: cooldown = %v, want the ladder restarted at 10s", got)
+	}
+}

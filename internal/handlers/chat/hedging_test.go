@@ -158,8 +158,8 @@ func TestHedgeAdmissionTimeout_Gonka(t *testing.T) {
 		{"tokenharbor", 90 * time.Second},
 		{"deepseek", 0},
 	} {
-		if got := h.hedgeAdmissionTimeout(tt.provider); got != tt.want {
-			t.Errorf("hedgeAdmissionTimeout(%q) = %v, want %v", tt.provider, got, tt.want)
+		if got := h.HedgeAdmissionTimeout(tt.provider); got != tt.want {
+			t.Errorf("HedgeAdmissionTimeout(%q) = %v, want %v", tt.provider, got, tt.want)
 		}
 	}
 }

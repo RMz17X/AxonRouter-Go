@@ -173,6 +173,23 @@ func applyProviderStrategies(s *SettingsData, raw map[string]any) {
 			sec := int(iv)
 			strat.IdleProbeIntervalSec = &sec
 		}
+		// Hedge knobs are carried too — without this block the parser
+		// silently dropped every hedge setting, so the dashboard's
+		// hedgeEnabled/hedgeDelayMs/hedgeMaxAttempts never reached the
+		// routing code and the derived defaults always won.
+		if he, ok := vm["hedgeEnabled"].(bool); ok {
+			strat.HedgeEnabled = &he
+		}
+		if hd, ok := vm["hedgeDelayMs"].(float64); ok {
+			strat.HedgeDelayMs = int(hd)
+		}
+		if hm, ok := vm["hedgeMaxAttempts"].(float64); ok {
+			strat.HedgeMaxAttempts = int(hm)
+		}
+		if ha, ok := vm["hedgeAdmissionMs"].(float64); ok {
+			ms := int(ha)
+			strat.HedgeAdmissionMs = &ms
+		}
 		s.ProviderStrategies[k] = strat
 	}
 }

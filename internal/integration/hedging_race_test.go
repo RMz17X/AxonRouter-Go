@@ -4,6 +4,9 @@ package integration
 
 import (
 	"net/http"
+
+	"axonrouter/proxy/internal/db"
+	"axonrouter/proxy/internal/handlers/chat"
 	"strings"
 	"testing"
 	"time"
@@ -87,5 +90,39 @@ func TestHedgedRace_NoOutputCandidateLoses(t *testing.T) {
 	}
 	if got := real.Count(); got != 1 {
 		t.Errorf("real upstream received %d requests, want 1", got)
+	}
+}
+
+// TestHedgeAdmissionTimeout_StrategyOverride pins the operator's instant
+// revert knob: a provider strategy's HedgeAdmissionMs replaces the derived
+// admission budget (positive), turns it off entirely (negative), or falls
+// back to the derived default (zero). The budget also switches the race to
+// commit-on-first-write, so this one setting shapes both behaviours.
+func TestHedgeAdmissionTimeout_StrategyOverride(t *testing.T) {
+	env := newEnv(t)
+	h := &chat.ChatHandler{Repo: env.Repo}
+
+	if got := h.HedgeAdmissionTimeout("dahl"); got != 30*time.Second {
+		t.Fatalf("default dahl budget = %v, want the derived 30s", got)
+	}
+
+	setStrategy := func(ms int) {
+		t.Helper()
+		if err := env.Repo.SetProviderStrategy("dahl", db.ProviderStrategy{HedgeAdmissionMs: &ms}); err != nil {
+			t.Fatalf("set provider strategy: %v", err)
+		}
+	}
+
+	setStrategy(45000)
+	if got := h.HedgeAdmissionTimeout("dahl"); got != 45*time.Second {
+		t.Errorf("override 45000 = %v, want 45s", got)
+	}
+	setStrategy(-1)
+	if got := h.HedgeAdmissionTimeout("dahl"); got != 0 {
+		t.Errorf("override -1 = %v, want 0 (budget off)", got)
+	}
+	setStrategy(0)
+	if got := h.HedgeAdmissionTimeout("dahl"); got != 30*time.Second {
+		t.Errorf("override 0 = %v, want the derived 30s default", got)
 	}
 }

@@ -18,7 +18,7 @@ var (
 	gonka24HedgeCursor     atomic.Uint64
 )
 
-// hedgeAdmissionTimeout returns how long a hedged request may wait for a
+// HedgeAdmissionTimeout returns how long a hedged request may wait for a
 // first candidate to commit before the gateway gives the client a
 // retryable verdict instead of silence. Zero disables the budget (the
 // standing behaviour for providers without a queue-bound pool).
@@ -37,7 +37,25 @@ var (
 // alone no longer win, so a candidate that answers headers and then
 // stalls cannot hold the client while another account is already
 // producing tokens — the first-token semantics the hedge exists for.
-func (h *ChatHandler) hedgeAdmissionTimeout(provider string) time.Duration {
+//
+// A provider strategy overrides all of it (HedgeAdmissionMs): a positive
+// value replaces the derived budget, a negative one turns the budget off
+// entirely — the operator's instant revert if a live provider misbehaves
+// under first-commit racing, no redeploy needed.
+func (h *ChatHandler) HedgeAdmissionTimeout(provider string) time.Duration {
+	if h.Repo != nil {
+		if settings, err := h.Repo.GetSettings(); err == nil && settings != nil {
+			if strat, ok := settings.ProviderStrategies[provider]; ok && strat.HedgeAdmissionMs != nil {
+				switch ms := *strat.HedgeAdmissionMs; {
+				case ms > 0:
+					return time.Duration(ms) * time.Millisecond
+				case ms < 0:
+					return 0 // negative: budget explicitly off
+				}
+				// zero: not an override — fall through to the derived default
+			}
+		}
+	}
 	if providers.ResolveAlias(provider) == "tokenharbor" {
 		return 90 * time.Second
 	}

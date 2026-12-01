@@ -9,6 +9,7 @@ var (
 	gonkaConcurrencyMu     sync.RWMutex
 	gonkaModelBlockedUntil = make(map[string]time.Time)
 	gonkaModelStrikes      = make(map[string]int)
+	gonkaLastStrike        = make(map[string]time.Time)
 )
 
 // gonkaStallCooldowns is the escalation ladder for a model that keeps
@@ -18,6 +19,11 @@ var (
 // treatment OBF gives its egresses). Strikes persist until a clean success
 // resets the ladder — see RecordGonkaModelSuccess.
 var gonkaStallCooldowns = []time.Duration{10 * time.Second, 60 * time.Second, 5 * time.Minute}
+
+// gonkaStrikeDecayAfter is how long a saturation memory stays fresh. Two
+// saturations hours apart are unrelated transients, not one chronic
+// condition — only strikes inside this window climb the ladder.
+const gonkaStrikeDecayAfter = 10 * time.Minute
 
 // gonkaCacheKey builds the cooldown key. canonicalLockModel normalises the
 // model id but does not carry the provider, and two Gonka nodes run separate
@@ -39,7 +45,15 @@ func RecordGonkaModelConcurrencyBlocked(provider, model string) time.Duration {
 	key := gonkaCacheKey(provider, model)
 
 	gonkaConcurrencyMu.Lock()
+	now := time.Now()
+	if last, ok := gonkaLastStrike[key]; ok && now.Sub(last) > gonkaStrikeDecayAfter {
+		// The previous saturation is stale history: start the ladder over
+		// instead of letting hours-apart transients park the model for 5
+		// minutes.
+		gonkaModelStrikes[key] = 0
+	}
 	gonkaModelStrikes[key]++
+	gonkaLastStrike[key] = now
 	strikes := gonkaModelStrikes[key]
 	gonkaConcurrencyMu.Unlock()
 
@@ -52,7 +66,6 @@ func RecordGonkaModelConcurrencyBlocked(provider, model string) time.Duration {
 
 	gonkaConcurrencyMu.Lock()
 	defer gonkaConcurrencyMu.Unlock()
-	now := time.Now()
 	for key, expiry := range gonkaModelBlockedUntil {
 		if !now.Before(expiry) {
 			delete(gonkaModelBlockedUntil, key)
@@ -104,6 +117,7 @@ func RecordGonkaModelSuccess(provider, model string) {
 	gonkaConcurrencyMu.Lock()
 	defer gonkaConcurrencyMu.Unlock()
 	delete(gonkaModelStrikes, key)
+	delete(gonkaLastStrike, key)
 }
 
 // ResetGonkaModelConcurrency clears the Gonka model concurrency cache (used in tests).
@@ -112,4 +126,5 @@ func ResetGonkaModelConcurrency() {
 	defer gonkaConcurrencyMu.Unlock()
 	gonkaModelBlockedUntil = make(map[string]time.Time)
 	gonkaModelStrikes = make(map[string]int)
+	gonkaLastStrike = make(map[string]time.Time)
 }

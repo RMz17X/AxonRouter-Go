@@ -172,6 +172,18 @@ func (r *Repo) SetProviderStrategy(provider string, strat ProviderStrategy) erro
 			entry["stickyRoundRobinLimit"] = strat.StickyLimit
 		}
 		entry["strictModelAssignment"] = strat.StrictModelAssignment
+		if strat.HedgeEnabled != nil {
+			entry["hedgeEnabled"] = *strat.HedgeEnabled
+		}
+		if strat.HedgeDelayMs > 0 {
+			entry["hedgeDelayMs"] = strat.HedgeDelayMs
+		}
+		if strat.HedgeMaxAttempts > 0 {
+			entry["hedgeMaxAttempts"] = strat.HedgeMaxAttempts
+		}
+		if strat.HedgeAdmissionMs != nil {
+			entry["hedgeAdmissionMs"] = *strat.HedgeAdmissionMs
+		}
 
 		currentMap[provider] = entry
 		existing["providerStrategies"] = currentMap

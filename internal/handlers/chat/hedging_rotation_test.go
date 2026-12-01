@@ -65,7 +65,7 @@ func TestTokenHarborHedgePolicy(t *testing.T) {
 	if !enabled || delay != 75*time.Millisecond || maxAttempts != 32 {
 		t.Fatalf("hedge policy = (%v, %v, %d), want (true, 75ms, 32)", enabled, delay, maxAttempts)
 	}
-	if budget := h.hedgeAdmissionTimeout("tokenharbor"); budget != 90*time.Second {
+	if budget := h.HedgeAdmissionTimeout("tokenharbor"); budget != 90*time.Second {
 		t.Fatalf("admission budget = %v, want 90s", budget)
 	}
 	if wt := tokenharborWaveTimeout("tokenharbor"); wt != 6*time.Second {
