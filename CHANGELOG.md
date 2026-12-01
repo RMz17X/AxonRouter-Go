@@ -1,5 +1,11 @@
 # Changelog
 
+## [v1.10.105] - 2026-12-01
+
+### Added
+
+- **Hedge hardening (ported from OBF's hedge, `lib/server/hedge.js`) (#33).** Gonka nodes now get a 30s admission budget: total silence across all candidates ends the request with a retryable verdict instead of an open-ended hang on the direct path, and the race commits on first written body byte — headers alone no longer win, so a candidate that answers and then stalls cannot hold the client while another account is already producing tokens. Identical 401/403 sentences from three candidates abort the race as a global upstream condition (OBF `FAILFAST_IDENTICAL_AUTH_ERRORS`) instead of letting the sequential loop burn the rest of the pool; the counter is shared across hedge waves, and a tripped counter stops the waves run instead of re-walking the pool. A candidate that finishes without ever claiming the win (headers but no output) is now recorded as a 502 failure instead of ending the race as a phantom success. `hedging.go` (749 LoC) is split into `hedging.go` / `hedged_writer.go` / `hedging_waves.go` / `hedging_failures.go`, all under the 400 LoC target.
+
 ## [v1.10.104] - 2026-12-01
 
 ### Added

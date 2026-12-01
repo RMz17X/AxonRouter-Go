@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.104",
-  "releaseNotes": "v1.10.104: Provider gonka24 — the second Gonka-network inference node (dahl's origin), wired end-to-end with a live /v1/models fetcher and the shared three-model catalogue (GLM-5.3-Flash, DeepSeek-V4-Flash, MiniMax-M2.7) (#32). The chat-layer Gonka mechanisms that existed only for dahl — per-model cluster-concurrency cooldown, speculative multi-account hedging, and the volatile stall policy — now cover both nodes, with per-node cooldown keys so the two clusters cool down independently."
+  "latestVersion": "1.10.105",
+  "releaseNotes": "v1.10.105: Hedge hardening for Gonka nodes (#33): a 30s admission budget on the direct path with commit-on-first-write (first token wins, not first header), identical 401/403 sentences from three candidates abort the race as a global upstream condition (shared across hedge waves, and a tripped counter stops the waves run), and a candidate that finishes without claiming the win is recorded as a 502 failure instead of a phantom success. hedging.go (749 LoC) is split into four modules under the 400 LoC target."
 }
