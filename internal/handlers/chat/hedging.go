@@ -16,6 +16,7 @@ var (
 	tokenharborHedgeCursor atomic.Uint64
 	dahlHedgeCursor        atomic.Uint64
 	gonka24HedgeCursor     atomic.Uint64
+	freepiHedgeCursor      atomic.Uint64
 )
 
 // hedgeAdmissionTimeout returns how long a hedged request may wait for a
@@ -59,6 +60,17 @@ func (h *ChatHandler) shouldHedgeProvider(provider string) (enabled bool, delay 
 	if providers.IsGonkaNode(provider) {
 		enabled = true
 		delay = 80 * time.Millisecond
+	}
+
+	// free-pi serves from a large harvested account fleet (1.4k+ connections
+	// on the production gateway). Like TokenHarbor, racing a fresh slice of
+	// the pool beats waiting behind one account — many of those accounts are
+	// harvested and expire independently, so the first pick is often dead.
+	// The rotating cursor keeps concurrent requests off the same heads.
+	if providers.ResolveAlias(provider) == "free-pi" {
+		enabled = true
+		delay = 75 * time.Millisecond
+		maxAttempts = 8
 	}
 
 	// TokenHarbor free models sit behind one global GPU queue per model: a
@@ -112,6 +124,8 @@ func (h *ChatHandler) pickHedgeCandidates(allConns []*ProviderConnection, provid
 			start = int(dahlHedgeCursor.Add(1) % uint64(len(allConns)))
 		case "gonka24":
 			start = int(gonka24HedgeCursor.Add(1) % uint64(len(allConns)))
+		case "free-pi":
+			start = int(freepiHedgeCursor.Add(1) % uint64(len(allConns)))
 		}
 	}
 	for i := 0; i < len(allConns) && len(candidates) < max; i++ {

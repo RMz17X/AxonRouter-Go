@@ -146,3 +146,22 @@ func TestPickHedgeCandidatesGonka24Rotates(t *testing.T) {
 		t.Fatalf("gonka24 hedge reused the same first account %q", first[0].ID)
 	}
 }
+
+func TestPickHedgeCandidatesFreePIRotates(t *testing.T) {
+	conns := make([]*models.ProviderConnection, 20)
+	for i := range conns {
+		conns[i] = &models.ProviderConnection{ID: fmt.Sprintf("conn-%02d", i), IsActive: 1}
+	}
+	freepiHedgeCursor.Store(0)
+
+	h := &ChatHandler{}
+	first := h.pickHedgeCandidates(conns, "free-pi", "deepseek-v4.1-flash", 4)
+	second := h.pickHedgeCandidates(conns, "fp", "deepseek-v4.1-flash", 4)
+
+	if len(first) != 4 || len(second) != 4 {
+		t.Fatalf("candidate counts = %d/%d, want 4/4", len(first), len(second))
+	}
+	if first[0].ID == second[0].ID {
+		t.Fatalf("free-pi hedge reused the same first account %q", first[0].ID)
+	}
+}

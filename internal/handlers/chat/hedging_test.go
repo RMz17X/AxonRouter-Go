@@ -236,3 +236,26 @@ func TestHedgeAuthFailFast(t *testing.T) {
 		}
 	})
 }
+
+// free-pi's harvested fleet (1.4k+ accounts on prod) gets the tokenharbor
+// treatment scaled down: race a fresh slice of the pool instead of waiting
+// behind one account that may be an expired harvest.
+func TestShouldHedgeProvider_DefaultFreePI(t *testing.T) {
+	h := &ChatHandler{}
+
+	enabled, delay, maxAttempts := h.shouldHedgeProvider("fp")
+	if !enabled {
+		t.Error("expected free-pi to have hedging enabled by default")
+	}
+	if delay != 75*time.Millisecond {
+		t.Errorf("expected 75ms delay, got %v", delay)
+	}
+	if maxAttempts != 8 {
+		t.Errorf("expected 8 max attempts, got %d", maxAttempts)
+	}
+
+	// The raw id and the alias must resolve to the same policy.
+	if e2, d2, m2 := h.shouldHedgeProvider("free-pi"); !e2 || d2 != delay || m2 != maxAttempts {
+		t.Errorf("free-pi policy = (%v, %v, %d), want it identical to fp", e2, d2, m2)
+	}
+}
