@@ -651,6 +651,14 @@ export interface SystemVersionInfo {
   os?: string
   arch?: string
   checkedAt?: string
+  /** "binary" (self-update possible) or "disabled-in-container" (pull the image). */
+  selfUpdate?: string
+  imageRef?: string
+  imageDigest?: string
+  buildCommit?: string
+  buildTime?: string
+  /** Why the availability probe failed, when it did. */
+  error?: string
 }
 export interface FreebuffInitiateResponse {
   loginUrl: string

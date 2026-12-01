@@ -53,6 +53,7 @@
   const displayBrandName = $derived(brandName || 'AxonRouter-Go')
   const displayBrandLogo = $derived(brandLogo || '/favicon.svg')
   const INSTALL_CMD = 'axonrouter-go update'
+  const CONTAINER_PULL_CMD = 'docker compose pull app && docker compose up -d app'
   let copied = $state(false)
 
   // Which accordions are open, by id, and which labelled groups are collapsed.
@@ -147,7 +148,9 @@
   })
 
   async function copyInstallCmd() {
-    await copyToClipboard(INSTALL_CMD)
+    // Copy what the banner actually shows: a container is advanced by pulling
+    // the new image, not by running the binary's own updater.
+    await copyToClipboard(updateInfo?.selfUpdate === 'disabled-in-container' ? CONTAINER_PULL_CMD : INSTALL_CMD)
     copied = true
     setTimeout(() => {
       copied = false
@@ -255,24 +258,46 @@
           <span class="truncate">New version available: v{updateInfo.latestVersion}</span>
         </span>
         <div class="flex items-center gap-1.5">
-          <button
-            type="button"
-            onclick={() => (showUpdateModal = true)}
-            class="px-2 py-0.5 rounded-sm bg-primary hover:bg-primary-hover text-white text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
-          >
-            Update now
-          </button>
-          <button
-            type="button"
-            onclick={copyInstallCmd}
-            title="Copy install command"
-            class="flex-1 text-left hover:opacity-80 transition-opacity cursor-pointer min-w-0"
-          >
-            <code class="block text-[10px] text-text-muted font-mono truncate bg-surface px-1 py-0.5 rounded-sm">
-              {copied ? '✓ copied!' : INSTALL_CMD}
-            </code>
-          </button>
+          {#if updateInfo.selfUpdate === 'disabled-in-container'}
+            <!-- A container's binary belongs to its image: "Update now" would be
+                 refused by the gateway (self-update is disabled there on
+                 purpose). The honest action is the image pull that ships it. -->
+            <button
+              type="button"
+              onclick={copyInstallCmd}
+              title="Copy the image pull command"
+              class="flex-1 min-w-0 text-left hover:opacity-80 transition-opacity cursor-pointer"
+            >
+              <code class="block text-[10px] text-text-muted font-mono truncate bg-surface px-1 py-0.5 rounded-sm">
+                {copied ? '✓ copied!' : CONTAINER_PULL_CMD}
+              </code>
+            </button>
+          {:else}
+            <button
+              type="button"
+              onclick={() => (showUpdateModal = true)}
+              class="px-2 py-0.5 rounded-sm bg-primary hover:bg-primary-hover text-white text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
+            >
+              Update now
+            </button>
+            <button
+              type="button"
+              onclick={copyInstallCmd}
+              title="Copy install command"
+              class="flex-1 text-left hover:opacity-80 transition-opacity cursor-pointer min-w-0"
+            >
+              <code class="block text-[10px] text-text-muted font-mono truncate bg-surface px-1 py-0.5 rounded-sm">
+                {copied ? '✓ copied!' : INSTALL_CMD}
+              </code>
+            </button>
+          {/if}
         </div>
+        {#if updateInfo.selfUpdate === 'disabled-in-container'}
+          <p class="text-[10px] leading-snug text-text-muted">
+            Running from a container ({updateInfo.imageRef ?? 'image'}): the update is a new image, so pull and
+            recreate the container instead of replacing the binary.
+          </p>
+        {/if}
       </div>
     {/if}
   </div>

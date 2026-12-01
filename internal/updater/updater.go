@@ -65,6 +65,18 @@ type UpdateInfo struct {
 	CheckedAt      string `json:"checkedAt"`
 	SHA256         string `json:"sha256,omitempty"`
 	Source         string `json:"source,omitempty"` // "manifest" or "github_releases"
+	// Deployment identity: what this process is, as opposed to what is
+	// published. A container cannot self-update, so the dashboard needs to say
+	// "a newer release exists — pull the image" instead of offering an update
+	// that will be refused.
+	SelfUpdate  string `json:"selfUpdate,omitempty"` // "binary" or "disabled-in-container"
+	ImageRef    string `json:"imageRef,omitempty"`
+	ImageDigest string `json:"imageDigest,omitempty"`
+	BuildCommit string `json:"buildCommit,omitempty"`
+	BuildTime   string `json:"buildTime,omitempty"`
+	// Error carries why the availability probe failed, so an unreachable
+	// manifest cannot masquerade as "up to date".
+	Error string `json:"error,omitempty"`
 }
 
 // UpdaterStatus represents the live background auto-update engine status.

@@ -522,7 +522,12 @@ func (h *ChatHandler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 
 // HandleVersion responds with the proxy version details and update status.
 func (h *ChatHandler) HandleVersion(w http.ResponseWriter, r *http.Request) {
-	info := updater.GetCachedInfo()
+	// CurrentStatus, not GetCachedInfo: in a container the background cycle
+	// never runs, so the cache stays empty and GetCachedInfo fabricates
+	// `latest = current, hasUpdate = false` with a fresh timestamp. The status
+	// therefore answers from a read-only manifest probe and names the deployment
+	// (commit, image ref/digest, selfUpdate mode) alongside it.
+	info := updater.CurrentStatus(r.Context())
 	handlerutil.WriteJSON(w, http.StatusOK, info)
 }
 

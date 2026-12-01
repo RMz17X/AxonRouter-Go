@@ -63,6 +63,9 @@ services:
       # images, never an in-place binary swap (also set by the Dockerfile,
       # repeated here so the contract is visible in the stack file).
       AXONROUTER_IN_CONTAINER: "1"
+      # Pass the image ref through so /api/version can name the deployment
+      # (the gateway cannot read its own image reference from inside).
+      AXONROUTER_IMAGE: ${AXONROUTER_IMAGE:-ghcr.io/rmz17x/axonrouter-go:latest}
       # Speed layer (P3): VALKEY_URL wins over REDIS_URL; with it set the
       # nodes boot in cluster mode and share hot state through Valkey.
       VALKEY_URL: valkey://valkey:6379
