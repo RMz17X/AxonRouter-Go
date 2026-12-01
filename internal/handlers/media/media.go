@@ -1324,6 +1324,10 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	matrixImage := isMiniMaxH3ImageRequest(modelInfo.Provider, modelInfo.Model, endpoint)
+	if isMiniMaxH3ImageEditsRequest(modelInfo.Provider, modelInfo.Model, endpoint) {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "[minimax-h3-image] "+miniMaxImageEditsUnsupported)
+		return
+	}
 	if matrixImage {
 		if err := validateMiniMaxImageBody(finalBody, modelInfo.Model); err != nil {
 			handlerutil.WriteJSONError(w, http.StatusBadRequest, "[minimax-h3-image] "+err.Error())
