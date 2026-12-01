@@ -485,11 +485,11 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	// thoughtsTokenCount and the xAI-style additive reporting keep charging
 	// the reasoning slice on top.
 	cost := pricing.EstimateCost(info.Provider, info.Model, pricing.TokenCounts{
-		PromptTokens:             usage.PromptTokens,
-		CompletionTokens:         usage.CompletionTokens,
-		CachedTokens:             cachedTokens,
-		CacheCreationTokens:      cacheCreationTokens,
-		ReasoningTokens:          usage.ReasoningTokens(),
+		PromptTokens:              usage.PromptTokens,
+		CompletionTokens:          usage.CompletionTokens,
+		CachedTokens:              cachedTokens,
+		CacheCreationTokens:       cacheCreationTokens,
+		ReasoningTokens:           usage.ReasoningTokens(),
 		ReasoningIncludedInOutput: usage.ReasoningIncludedInOutput,
 	})
 	metaJSON := fmt.Sprintf(`{"provider":"%s","model":"%s","connectionId":"%s"}`, info.Provider, info.Model, info.ConnectionID)

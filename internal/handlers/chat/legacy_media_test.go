@@ -231,4 +231,3 @@ func TestStripLegacyMediaForModel_TrailingImageUntouched(t *testing.T) {
 		t.Fatalf("trailing-run media was stripped: %s", string(cleaned))
 	}
 }
-
