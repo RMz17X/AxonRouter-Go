@@ -134,6 +134,14 @@ func (h *ChatHandler) executeHedgedWaves(
 		if err == nil {
 			return nil
 		}
+		if authTrips.tripped() {
+			// The shared counter already proved the credential failures
+			// are a global upstream condition: stop the waves run here
+			// instead of re-walking the pool one tripping wave at a time.
+			// The caller falls through to the sequential loop, so the
+			// request still gets the standing per-account handling.
+			return err
+		}
 		if isAdmissionTimeout(err) {
 			if tokenharborWaveTimeout(provider) > 0 && time.Now().Before(deadline) {
 				// This wave's tickets never got admitted. Keep the provider

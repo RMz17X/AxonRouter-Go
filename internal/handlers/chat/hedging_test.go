@@ -218,4 +218,21 @@ func TestHedgeAuthFailFast(t *testing.T) {
 			t.Fatal("nil upstream error must not trip")
 		}
 	})
+
+	t.Run("tripped reports the shared state", func(t *testing.T) {
+		trips := newHedgeAuthFailFast()
+		if trips.tripped() {
+			t.Fatal("fresh counter must not report tripped")
+		}
+		for i := 0; i < hedgeAuthFailFastThreshold; i++ {
+			trips.record(ue(http.StatusUnauthorized, "invalid api key"))
+		}
+		if !trips.tripped() {
+			t.Fatal("counter at threshold must report tripped")
+		}
+		var nilTrips *hedgeAuthFailFast
+		if nilTrips.tripped() || nilTrips.record(ue(http.StatusUnauthorized, "invalid api key")) {
+			t.Fatal("nil counter must never trip")
+		}
+	})
 }

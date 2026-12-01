@@ -225,8 +225,13 @@ func newHedgeAuthFailFast() *hedgeAuthFailFast {
 
 // record counts one credential failure and reports whether the threshold is
 // reached. Called from the single result loop; the mutex keeps that invariant
-// cheap to preserve should the loop ever go concurrent.
+// cheap to preserve should the loop ever go concurrent. A nil receiver
+// never trips: executeHedged always passes a real counter, but a future
+// caller must not be able to panic the race by passing nil.
 func (t *hedgeAuthFailFast) record(ue *upstreamError) bool {
+	if t == nil {
+		return false
+	}
 	if ue == nil || (ue.StatusCode != http.StatusUnauthorized && ue.StatusCode != http.StatusForbidden) {
 		return false
 	}
@@ -235,4 +240,22 @@ func (t *hedgeAuthFailFast) record(ue *upstreamError) bool {
 	defer t.mu.Unlock()
 	t.count[key]++
 	return t.count[key] >= hedgeAuthFailFastThreshold
+}
+
+// tripped reports whether the threshold has been reached for any one
+// identical credential sentence. The waves runner uses it to stop the
+// whole run once the shared counter has proved the condition global,
+// instead of re-walking the pool one tripping wave at a time.
+func (t *hedgeAuthFailFast) tripped() bool {
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, n := range t.count {
+		if n >= hedgeAuthFailFastThreshold {
+			return true
+		}
+	}
+	return false
 }
