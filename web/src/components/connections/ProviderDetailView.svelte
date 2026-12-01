@@ -507,6 +507,18 @@
   // absent rather than default to 0.
   let modelTestLatency = $state<Record<string, number | undefined>>({})
   let activeModelTestError = $state<string | null>(null)
+  // Operator detail for the last failed test: the provider's own status, its
+  // Retry-After, and the body it actually sent. The client-facing lane masks
+  // these into one 503 sentence on purpose; the person debugging a model needs
+  // the raw answer.
+  let activeModelTestDetail = $state<{
+    model: string
+    status?: number
+    upstreamStatus?: number
+    retryAfter?: string
+    rawBody?: string
+    latencyMs?: number
+  } | null>(null)
   let checkAllSummary = $state<CheckAllSummary | null>(null)
 
   // Modals state
@@ -1983,7 +1995,11 @@
     const pid = providerId
     modelTestStatuses[modelId] = 'testing'
     modelTestErrors[modelId] = null
-    if (!silent) activeModelTestError = null
+    if (!silent) {
+      activeModelTestError = null
+    activeModelTestDetail = null
+      activeModelTestDetail = null
+    }
     try {
       const res = await api.testModel(`${storageAlias}/${modelId}`)
       if (pid !== providerId) return
@@ -1998,6 +2014,14 @@
       modelTestLatency[modelId] = res.latencyMs
       if (!silent && verdict.error) {
         activeModelTestError = `${modelId}: ${verdict.error}`
+        activeModelTestDetail = {
+          model: modelId,
+          status: res.status,
+          upstreamStatus: res.upstreamStatus,
+          retryAfter: res.retryAfter,
+          rawBody: res.rawBody,
+          latencyMs: res.latencyMs,
+        }
       }
     } catch (err) {
       if (pid !== providerId) return
@@ -2476,6 +2500,7 @@
     modelTestErrors = {}
     checkAllSummary = null
     activeModelTestError = null
+    activeModelTestDetail = null
     // The compatible-model probes share this panel's lifetime too: without
     // these, a provider switch shows the previous provider's verdicts and
     // latencies against the new provider's model list.
@@ -3362,7 +3387,7 @@
                   </button>
                 {/if}
               </div>
-              <button type="button" onclick={() => { activeModelTestError = null; checkAllSummary = null; }} class="shrink-0 hover:opacity-75 cursor-pointer" title="Dismiss">
+              <button type="button" onclick={() => { activeModelTestError = null; activeModelTestDetail = null; checkAllSummary = null; }} class="shrink-0 hover:opacity-75 cursor-pointer" title="Dismiss">
                 <span class="material-symbols-outlined text-sm">close</span>
               </button>
             </div>
@@ -3412,6 +3437,57 @@
         </div>
 
         <div class="p-4 sm:p-5">
+          {#if activeModelTestError}
+            <!-- The dashboard is the surface where a masked verdict is a bug:
+                 show what the provider answered, not the sentence the client
+                 lane hands to tools. -->
+            <div class="mb-3 rounded-brand border border-red-500/30 bg-red-500/[0.06] p-3">
+              <div class="flex items-start justify-between gap-2">
+                <p class="min-w-0 break-words text-xs font-medium text-red-600 dark:text-red-400">{activeModelTestError}</p>
+                <button
+                  type="button"
+                  onclick={() => { activeModelTestError = null; activeModelTestDetail = null }}
+                  class="shrink-0 cursor-pointer text-text-muted hover:text-text-main"
+                  aria-label="Dismiss"
+                >
+                  <span class="material-symbols-outlined text-[16px]">close</span>
+                </button>
+              </div>
+              {#if activeModelTestDetail}
+                <dl class="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-[11px] sm:grid-cols-4">
+                  <div>
+                    <dt class="text-text-subtle">Upstream</dt>
+                    <dd class="font-mono tabular-nums text-text-main">
+                      HTTP {activeModelTestDetail.upstreamStatus ?? activeModelTestDetail.status ?? '?'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt class="text-text-subtle">Relayed as</dt>
+                    <dd class="font-mono tabular-nums text-text-main">HTTP {activeModelTestDetail.status ?? '?'}</dd>
+                  </div>
+                  <div>
+                    <dt class="text-text-subtle">Retry-After</dt>
+                    <dd class="font-mono tabular-nums text-text-main">{activeModelTestDetail.retryAfter || '—'}</dd>
+                  </div>
+                  <div>
+                    <dt class="text-text-subtle">Latency</dt>
+                    <dd class="font-mono tabular-nums text-text-main">
+                      {activeModelTestDetail.latencyMs !== undefined ? `${activeModelTestDetail.latencyMs} ms` : '—'}
+                    </dd>
+                  </div>
+                </dl>
+                {#if activeModelTestDetail.rawBody}
+                  <details class="mt-2">
+                    <summary class="cursor-pointer text-[11px] font-medium text-text-muted hover:text-text-main">
+                      Raw upstream body
+                    </summary>
+                    <pre class="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-surface-2 p-2 font-mono text-[10px] leading-relaxed text-text-main">{activeModelTestDetail.rawBody}</pre>
+                  </details>
+                {/if}
+              {/if}
+            </div>
+          {/if}
+
           {#if gridModels.length === 0 && allAvailableModels.length > 0}
             <p class="mb-3 text-xs text-text-muted">No models match the current search and filters.</p>
           {/if}

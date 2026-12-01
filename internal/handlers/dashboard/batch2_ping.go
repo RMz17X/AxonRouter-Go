@@ -9,9 +9,11 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
+	"axonrouter/proxy/internal/handlerutil"
 	"axonrouter/proxy/internal/translator"
 )
 
@@ -24,6 +26,11 @@ type pingResult struct {
 	Error     *string `json:"error"`
 	Status    *int    `json:"status,omitempty"`
 	Note      string  `json:"note,omitempty"`
+	// Operator detail: the provider's own status, wait and body. The probe is
+	// marked diagnostic, so the relay hands these through unmasked.
+	UpstreamStatus int    `json:"upstreamStatus,omitempty"`
+	RetryAfter     string `json:"retryAfter,omitempty"`
+	RawBody        string `json:"rawBody,omitempty"`
 }
 
 var pingHTTPClient = &http.Client{Timeout: 15 * time.Second}
@@ -48,6 +55,10 @@ func pingFailure(latencyMs int64, status int, message string) pingResult {
 // routed by the provider's strategy rather than hard-pinned. The verdict
 // (does this model answer through this provider) is unaffected; which
 // sibling account served it can differ.
+// upstreamStatusHeader is the chat layer's X-Axonrouter-Upstream-Status. The
+// dashboard reads it instead of importing the chat package for one string.
+const upstreamStatusHeader = "X-Axonrouter-Upstream-Status"
+
 func (h *DashboardHandler) pingModelByKind(ctx context.Context, origin, fullModel, kind, connectionID string) (pingResult, error) {
 	start := time.Now()
 	path := "/v1/chat/completions"
@@ -90,6 +101,11 @@ func (h *DashboardHandler) pingModelByKind(ctx context.Context, origin, fullMode
 	}
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("x-axonrouter-test-request", "1")
+	// This probe is the dashboard asking "what did the provider actually say?".
+	// The token lets the chat layer relay the upstream status and body unmasked
+	// instead of the retry-friendly 503 it shows tools; an external caller
+	// cannot guess it, so the raw body stays internal.
+	req.Header.Set(handlerutil.DiagnosticRequestHeader, handlerutil.DiagnosticToken())
 	if connectionID != "" {
 		req.Header.Set("x-connection-id", connectionID)
 		req.Header.Set("x-connection-pin", "strict")
@@ -119,11 +135,24 @@ func (h *DashboardHandler) pingModelByKind(ctx context.Context, origin, fullMode
 		if kind != "embedding" && kind != "image" && kind != "stt" {
 			limit = 500
 		}
-		message := fmt.Sprintf("HTTP %d", status)
+		// The status the provider answered with, when the relay rewrote it.
+		statusLabel := fmt.Sprintf("HTTP %d", status)
+		if upstream := resp.Header.Get(upstreamStatusHeader); upstream != "" && upstream != strconv.Itoa(status) {
+			statusLabel = fmt.Sprintf("HTTP %s (relayed as %d)", upstream, status)
+		}
+		message := statusLabel
 		if detail != "" {
 			message += ": " + truncateRunes(detail, limit)
 		}
-		return pingFailure(latencyMs, status, message), nil
+		failure := pingFailure(latencyMs, status, message)
+		if raw := resp.Header.Get(upstreamStatusHeader); raw != "" {
+			if n, convErr := strconv.Atoi(raw); convErr == nil {
+				failure.UpstreamStatus = n
+			}
+		}
+		failure.RetryAfter = resp.Header.Get("Retry-After")
+		failure.RawBody = truncateRunes(strings.TrimSpace(string(rawText)), 2000)
+		return failure, nil
 	}
 
 	switch kind {
