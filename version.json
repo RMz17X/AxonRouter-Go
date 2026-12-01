@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.98",
-  "releaseNotes": "v1.10.98: Provider logos from the providers' own marks (#22), paste a free-pi session token instead of signing in (#23), free-pi sign-in rate-limit reuse (#24), free-pi account-park clamp + diagnose endpoint (#25), and free-pi allowance seats marked FREE (#26)."
+  "latestVersion": "1.10.101",
+  "releaseNotes": "v1.10.101: Provider detail page leads with its primary action (#27), connections auto-disable on account_review / under review (#27), real upstream lastError preserved when the local breaker rejects (#27), and /api/version reports the published release honestly in a container with buildCommit/buildTime (#28). Note: tags v1.10.99 and v1.10.100 were cut outside a release and still carry VERSION 1.10.98, so the release number jumps to 1.10.101."
 }

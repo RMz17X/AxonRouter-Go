@@ -1,5 +1,24 @@
 # Changelog
 
+## [v1.10.101] - 2026-12-01
+
+### Changed
+
+- **The provider detail page leads with what the operator came to do (#27).** The header is now one card: a 3px rail in the provider's own colour, the identity line (icon, name, `providerId`, website), a single presence verdict (`Serving` / `Paused` / `No connections`) with the account-health strip beside it, and the page's primary action — **Add connection** (or **Add API Key** on a compatible node) — at the top instead of buried in the Connections section. The four stats sit in a band with the glyph that names each one, `2×2` on a phone and four across on desktop, values in tabular figures. Measured on the built page at 1440×900 and 390×844: no horizontal overflow, title never clipped, stat tiles equal width and aligned, primary button 32px tall.
+
+### Added
+
+- **`/api/version` reports the published release honestly in a container (#28).** The endpoint now answers from a read-only manifest probe cached for ten minutes (`updater.CheckAvailability`), which never downloads or swaps a binary and is therefore allowed in a container. A failed probe reports `error` instead of silently reading as "current". `buildCommit` and `buildTime` are stamped at link time, `imageRef` / `imageDigest` come from `AXONROUTER_IMAGE` / `AXONROUTER_IMAGE_DIGEST` when the stack passes them (the compose stacks now pass `AXONROUTER_IMAGE` into the container), and `selfUpdate` reports `binary` or `disabled-in-container`. The sidebar's update banner tells the truth for containers: it shows the image pull (`docker compose pull app && docker compose up -d app`) instead of an "Update now" button the gateway would refuse.
+
+### Fixed
+
+- **Connections auto-disable on `account_review` / under review (#27).** A connection whose account is under review is disabled instead of being retried into the same refusal.
+- **Real upstream `lastError` is preserved when the local breaker rejects (#27).** The breaker no longer overwrites the upstream refusal with its own generic error, so the dashboard shows what the provider actually said.
+
+### Note
+
+- Tags `v1.10.99` and `v1.10.100` were cut outside a release PR and still carry `VERSION=1.10.98`, so the release number jumps to `1.10.101`. The tags are left in place, not re-tagged.
+
 ## [v1.10.98] - 2026-12-01
 
 ### Added
