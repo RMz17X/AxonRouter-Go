@@ -1,5 +1,19 @@
 # Changelog
 
+## [v1.10.98] - 2026-12-01
+
+### Added
+
+- **Paste a free-pi session token instead of signing in (#23).** A session token can now be pasted directly (`POST /api/providers/free-pi/token`, operator-only), bypassing the rate-limited sign-in endpoints entirely. The token is probed against `GET /me` before anything is written, and `docs/FREE_PI_PROVIDER_SPEC.md` records both login types (OAuth sign-in and pasted token) with the wire facts, naming rule, and per-model error policy.
+- **`GET /api/providers/free-pi/diagnose` answers "which layer refused me?" (#25).** The operator-only endpoint reports each connection's `rateLimitedUntil` and `modelLocks`, probes `GET /me`, spends one token on a chat completion against `particle`, and returns the upstream status and refusal `code` verbatim with a verdict sentence — distinguishing the sign-in limiter, the chat-lane limiter, and the gateway parking the connection itself.
+- **free-pi's allowance seats are marked FREE in the dashboard (#26).** The catalogue splits into `FreePiFreeModels` (9, allowance-covered) and `FreePiPremiumModels` (12, credit-only), and `isModelFree` consults that table for this provider instead of the generic `:free`-suffix and zero-price heuristics, which cannot see an access tier. Unknown ids answer "not free", so the dashboard never promises something the account may be charged for.
+
+### Fixed
+
+- **Provider logos come from the providers, not from initials discs (#22).** free-pi's hand-drawn orange disc with a π glyph is replaced by the mark freepi.ai serves as its own `icon.svg`, rendered to the 128×128 RGBA PNG the icon resolver requests. Six more providers (`atmorouter`, `daoxe`, `nan`, `openadapter`, `runcrate`, `kimchi`) get the artwork their own sites serve instead of invented initials discs; `hcnsec` keeps its disc because its sites refuse connections.
+- **free-pi sign-in stopped spending its own rate-limit budget (#24).** Each Connect click minted a fresh session, so a few clicks exhausted the gateway-shared IP budget and the service answered `429` for everyone until the window rolled over. One sign-in session per gateway is now reused while still valid (30 s freshness margin). A 429 now names the gateway's IP, quotes the service's own `retry_after_seconds` when present, and points at the pasted-token door, which needs no sign-in.
+- **A free-pi failure that carries no refusal envelope can no longer park the account (#25).** An unparsed response used to fall through to the generic rules, where a `403` became an account-wide lock and a `404` landed in the banned-account class (durable, 24 h). Unparsed free-pi verdicts now degrade to a bounded seat-scoped park (2 min for `429`, 5 min for `401/403/404`, 60 s for `5xx`) and the chain keeps moving.
+
 ## [v1.10.97] - 2026-12-01
 
 ### Added
