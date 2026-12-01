@@ -118,3 +118,40 @@ like a broken build pipeline.
    that pulls `latest` straight into production skips the staging gate.
 4. **Keep the build gate as it is.** `v*` tag only. A merge to `main` publishing an image would put
    unreleased work in `latest`, which is exactly what the batched-release law exists to prevent.
+
+## 6. Addendum (same day) — two tags were cut outside a release, so the carriers stayed at 1.10.98
+
+While implementing recommendation 1 the probe exposed a second defect, and it changes the reading of
+the evidence above.
+
+```
+main                       VERSION=1.10.98  version.json latestVersion=1.10.98
+v1.10.100  4fcf6a739      VERSION=1.10.98   (main is NOT an ancestor)
+v1.10.99   4737db3b8      VERSION=1.10.98   (main is NOT an ancestor)
+gh release list            v1.10.100 (latest), v1.10.99
+```
+
+Both tags exist, both published images, and **both carry `VERSION=1.10.98`** on commits that are not
+in `main`. So the manifest really does say 1.10.98, and `hasUpdate: false` was *coherent with the
+carriers* while being wrong about reality: a build stamped 1.10.99 and 1.10.100 was published.
+
+Why the guard did not stop it: `scripts/check-version-bump.sh` is invoked with
+`VERSION_BASE_SHA: ${{ github.event.pull_request.base.sha }}` (`release.yml:85`, `ci.yml:76`). On a
+tag push there is no pull request, the base is empty, and the script exits immediately with
+`version-guard: no comparable base SHA, skipping`. A tag cut outside a release PR is therefore
+unguarded — which is how two versions shipped with the carriers unmoved.
+
+Two consequences worth acting on:
+
+- **The version string cannot identify a build.** A container built from tag `v1.10.100` reports
+  `1.10.98`, so the dashboard, the manifest probe and the operator all see the same number for
+  different binaries. `buildCommit` / `buildTime` in `/api/version` (PR #28) exist precisely to break
+  that tie: it is the only field that distinguishes them.
+- **`latest` in GHCR may not be `main`.** The floating tag currently points at an image built from a
+  branch commit. A watchtower pull of `latest` therefore deploys code that never passed through
+  `main` — the opposite of the batched-release intent.
+
+Recommended follow-ups: run the version guard on tag builds too (`VERSION_BASE_SHA=$(git describe
+--abbrev=0 --tags $(git rev-parse HEAD^) )` or compare against the previous tag), refuse a tag whose
+`VERSION` does not equal the tag name, and pin the production stack to the version tag
+(`AXONROUTER_IMAGE=…:1.10.100`) instead of `latest` so a deploy is a decision, not a float.
