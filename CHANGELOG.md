@@ -1,5 +1,20 @@
 # Changelog
 
+## [v1.10.106] - 2026-12-01
+
+### Changed
+
+- **Gonka stall cooldown escalates 10s → 60s → 5min per provider+model (#34).** A model that keeps saturating the same cluster is parked on an escalating ladder instead of being retried every 10 seconds forever (the tiered-stall treatment OBF gives its egresses); one clean success resets the ladder to the bottom. The connection lock in the fallback path follows the same tier.
+- **Catalogue fix (#34).** gonka24's real `/v1/models` (verified live with a harvested key) answers bare lowercase ids — `glm-5.3-flash`, `deepseek-v4-flash-0731`, `minimax-m2.7` — not dahl's vendor-prefixed ids; the static catalogue in `registry_models.go` and `web/src/lib/models.ts` was corrected before first deploy.
+- **A refused upstream no longer answers 5xx to clients (#35).** Upstream `429`, `402` and `403` were masked to `503 upstream_unavailable — "Upstream capacity temporarily exhausted"`, and CLI agents read that as "the gateway is down" and end the turn instead of retrying. They now answer `429` with `Retry-After: 1` and `code: upstream_rate_limited` (`type: rate_limit_error`), which every client's retry path handles; `X-Axonrouter-Upstream-Status` still carries the real verdict for the operator.
+
+### Added
+
+- **Hedge candidates are now measurable (#34).** New metric `router_hedge_candidates_total{provider,model,outcome}` counts won / lost / aborted candidates, so the hedge win rate is visible in `/metrics`.
+- **Race tests pin the hedge semantics end to end (#34)** (`internal/integration/hedging_race_test.go`): first-written-body-wins, and a header-only candidate never wins the race.
+- **Bulk enable / disable in the provider page (#35).** The connections card had selection checkboxes and a delete action, but no way to bring a retired pool back: after 1856 dahl accounts were disabled, the only routes back were one toggle per row or raw SQL. The toolbar now carries **Enable (n)** / **Disable (n)** for the selection and **Enable All** for the whole pool, both through `POST /api/providers/bulk-active`.
+- **The id path of `bulk-active` is one statement and provider-scoped (#35).** It used to loop one `SetConnectionStatus` per id — a thousand-selection click paid a thousand round trips — and it did not scope the ids to the named provider. `Repo.SetConnectionsActive(provider, ids, active)` now issues a single `UPDATE … WHERE provider = ? AND id IN (…)`, so an id from another provider is unreachable, and `ids` without a provider is rejected.
+
 ## [v1.10.105] - 2026-12-01
 
 ### Added
