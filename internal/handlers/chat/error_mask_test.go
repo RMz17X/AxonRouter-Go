@@ -13,8 +13,8 @@ func TestMaskClientFacingError_429(t *testing.T) {
 	if masked.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("expected 429, got %d", masked.StatusCode)
 	}
-	if masked.RetryAfter != "2" {
-		t.Errorf("expected Retry-After clamped to 2, got %s", masked.RetryAfter)
+	if masked.RetryAfter != "1" {
+		t.Errorf("expected Retry-After 1, got %s", masked.RetryAfter)
 	}
 	if !strings.Contains(string(masked.Body), "upstream_rate_limited") {
 		t.Errorf("expected upstream_rate_limited code in body, got %s", string(masked.Body))

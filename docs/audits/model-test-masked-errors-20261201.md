@@ -79,7 +79,7 @@ retrying. Verified live against a spent dahl account:
 before: 503 {"code":"upstream_unavailable","message":"Upstream capacity temporarily exhausted, please retry"}
 after : 429 {"code":"upstream_rate_limited","type":"rate_limit_error",
              "message":"Upstream provider has no capacity for this model right now, please retry"}
-        Retry-After: 2   X-Axonrouter-Upstream-Status: 402
+        Retry-After: 1   X-Axonrouter-Upstream-Status: 402
 ```
 
 The admin side is unchanged: a diagnostic request still receives the upstream status and body verbatim.

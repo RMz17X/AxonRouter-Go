@@ -26,7 +26,7 @@
 - **A refused upstream no longer answers 5xx to clients.** Upstream `429`, `402` and `403` were masked
   to `503 upstream_unavailable — "Upstream capacity temporarily exhausted"`, and CLI agents read that
   as "the gateway is down" and end the turn instead of retrying. They now answer `429` with
-  `Retry-After` and `code: upstream_rate_limited` (`type: rate_limit_error`), which every client's
+  `Retry-After: 1` and `code: upstream_rate_limited` (`type: rate_limit_error`), which every client's
   retry path handles; `X-Axonrouter-Upstream-Status` still carries the real verdict for the operator.
 ### Added
 

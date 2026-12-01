@@ -89,10 +89,12 @@ func MaskClientFacingError(statusCode int, body []byte, rawRetryAfter string, is
 	// the code names the upstream, so a client backs off without blaming its own key.
 	if statusCode == http.StatusTooManyRequests {
 		maskedStatus = http.StatusTooManyRequests
-		// Clamp Retry-After to max 2s so client doesn't freeze for minutes
+		// One second, always. The wait is a hint the gateway will have another
+		// account ready by then; a longer one parks the client for a window the
+		// rotation already covers.
 		if rawRetryAfter != "" {
-			if sec, ok := handlerutil.ClampClientRetryAfter(rawRetryAfter); ok && sec > 2 {
-				maskedRetry = "2"
+			if sec, ok := handlerutil.ClampClientRetryAfter(rawRetryAfter); ok && sec > 1 {
+				maskedRetry = "1"
 			} else if ok {
 				maskedRetry = strconv.Itoa(sec)
 			} else {
@@ -131,7 +133,7 @@ func MaskClientFacingError(statusCode int, body []byte, rawRetryAfter string, is
 		return MaskedClientError{
 			StatusCode: maskedStatus,
 			Body:       jsonBody,
-			RetryAfter: "2",
+			RetryAfter: "1",
 		}
 	}
 

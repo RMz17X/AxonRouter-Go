@@ -43,7 +43,7 @@ func TestPassRetry_WaitIncludesJitter(t *testing.T) {
 
 func TestPassRetry_WriteErrorPublishesExactSecondsWithoutJitter(t *testing.T) {
 	p := passRetry{
-		earliest:    2 * time.Second,
+		earliest:    1 * time.Second,
 		rateLimited: true,
 	}
 
@@ -56,13 +56,13 @@ func TestPassRetry_WriteErrorPublishesExactSecondsWithoutJitter(t *testing.T) {
 
 	p.writeError(cw, ue)
 
-	if got := rec.Header().Get("Retry-After"); got != "2" {
-		t.Errorf("Retry-After header = %q, want exact 2 seconds (no jitter leaked to client)", got)
+	if got := rec.Header().Get("Retry-After"); got != "1" {
+		t.Errorf("Retry-After header = %q, want exact 1 second (no jitter leaked to client)", got)
 	}
 
 	var sec int
 	var err error
-	if sec, err = strconv.Atoi(rec.Header().Get("Retry-After")); err != nil || sec != 2 {
+	if sec, err = strconv.Atoi(rec.Header().Get("Retry-After")); err != nil || sec != 1 {
 		t.Errorf("unparseable or mismatched Retry-After: %v, sec=%d", err, sec)
 	}
 }
