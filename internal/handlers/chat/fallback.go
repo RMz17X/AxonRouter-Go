@@ -89,6 +89,12 @@ func (h *ChatHandler) handleAccountFallback(
 			return fmt.Errorf("pinned connection %s: %w", pinnedConnectionID, err)
 		}
 		log.DebugCtx(ctx, "fallback", "pinned", "pinnedConn", pinnedConnectionID, "connObj", connObj.ID)
+		// Name the connection on the response. A probe outside this package (the
+		// dashboard's model test) needs to know which account answered a
+		// credential-level refusal before it can act on it.
+		if w != nil {
+			w.Header().Set("X-Axonrouter-Connection-Id", connObj.ID)
+		}
 		fwdErr := h.tryForwardWithConnection(forwardRequestParams{
 			Ctx: ctx, W: w, Provider: provider, Model: model,
 			ConnectionID: connObj.ID, ConnName: connObjName(connObj), ConnEmail: connObjEmail(connObj),
@@ -189,6 +195,9 @@ func (h *ChatHandler) handleAccountFallback(
 						}
 					}
 					break
+				}
+				if w != nil {
+					w.Header().Set("X-Axonrouter-Connection-Id", connObj.ID)
 				}
 				fwdErr := h.tryForwardWithConnection(forwardRequestParams{
 					Ctx: ctx, W: w, Provider: provider, Model: model,
@@ -640,11 +649,16 @@ func (h *ChatHandler) handleAccountFallback(
 			// guess: the gated CodeBuddy sentences (model busy, throttle
 			// wording) carry no quota text for isModelScopedError to see,
 			// and parking the account for them was the bug they fix.
-			if classification.ModelScoped || isModelScopedError(ue.StatusCode, errorText, model, ue.Body) {
+			switch {
+			case classification.DeactivateKey:
+				// The connection leaves routing below. A cooldown on a disabled
+				// row only suggests it comes back by waiting, which is the one
+				// thing a spent credential never does.
+			case classification.ModelScoped || isModelScopedError(ue.StatusCode, errorText, model, ue.Body):
 				if recErr := h.Repo.RecordConnectionScopedError(connObj.ID, model, "chat", ue.StatusCode, errorText, classification.NewBackoffLevel); recErr != nil {
 					log.WarnCtx(attemptCtx, "fallback", "record connection error failed", "conn", connObj.ID, "error", recErr)
 				}
-			} else {
+			default:
 				until := time.Now().UTC().Add(time.Duration(cooldownSec) * time.Second)
 				if lockErr := h.Repo.LockConnectionRateLimit(connObj.ID, until, classification.NewBackoffLevel, ue.StatusCode, errorText); lockErr != nil {
 					log.WarnCtx(attemptCtx, "fallback", "rate limit lock failed", "conn", connObj.ID, "error", lockErr)
@@ -681,15 +695,6 @@ func (h *ChatHandler) handleAccountFallback(
 			} else if providers.LooksLikeToSDisabled(ue.StatusCode, string(ue.Body)) || strings.Contains(errLower, "terms of service") || strings.Contains(errLower, "tos_violation") || strings.Contains(errLower, "account has been deleted") || strings.Contains(errLower, "account has been banned") || strings.Contains(errLower, "account suspended") || strings.Contains(errLower, "account disabled") || strings.Contains(errLower, "account_review") || strings.Contains(errLower, "this account is under review") {
 				if h.Repo != nil {
 					_ = h.Repo.DisableConnectionWithReason(connObj.ID, http.StatusForbidden, "Account disabled: "+errorText)
-				}
-				h.getSessionAffinity().EvictConnection(connObj.ID)
-			} else if provider == "dahl" && (ue.StatusCode == http.StatusPaymentRequired || strings.Contains(errLower, "available tokens exhausted") || strings.Contains(errLower, "insufficient_quota") || strings.Contains(errLower, "invalid_api_key") || ue.StatusCode == http.StatusUnauthorized) {
-				if h.Repo != nil {
-					reason := "Dahl quota exhausted: " + errorText
-					if ue.StatusCode == http.StatusUnauthorized || strings.Contains(errLower, "invalid_api_key") {
-						reason = "Dahl account expired or invalid key: " + errorText
-					}
-					_ = h.Repo.DisableConnectionWithReason(connObj.ID, ue.StatusCode, reason)
 				}
 				h.getSessionAffinity().EvictConnection(connObj.ID)
 			} else if (provider == "infinall" || provider == "inf") && (ue.StatusCode == http.StatusUnauthorized || ue.StatusCode == http.StatusForbidden) {
