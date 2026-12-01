@@ -30,6 +30,13 @@ func isModelFree(provider, modelID string) bool {
 	if credit, priced := providers.GetModelCredit(provider, cleanID); priced && credit == 0 {
 		return true
 	}
+	// free-pi's allowance is a property of the seat, not of its id or its price:
+	// `particle` and `deepseek-v4-pro` look the same to every other heuristic, yet
+	// only the first is covered by the daily allowance. The catalogue knows which
+	// is which, so the badge reads it instead of guessing.
+	if providers.ResolveAlias(provider) == "free-pi" {
+		return providers.IsFreePiFreeModel(cleanID)
+	}
 	if providers.IsFreeTierModel(cleanID) {
 		return true
 	}
