@@ -2958,6 +2958,8 @@
     {isProviderActive}
     {modelStats}
     onToggleProvider={handleToggleProvider}
+    onAddConnection={handleAddConnectionClick}
+    addLabel={selectedNode ? 'Add API Key' : 'Add connection'}
   />
 
   <!-- ============================ NOTICES ============================ -->
