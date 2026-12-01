@@ -1,5 +1,15 @@
 # Changelog
 
+## [v1.10.107] - 2026-12-01
+
+### Fixed
+
+- **Breaker 503 never reaches clients (#36).** A 503 — the local breaker's synthesized verdict and a genuine upstream 503 — is relayed as a retryable 429 (`upstream_rate_limited`, `Retry-After: 1`); the real status stays on `X-Axonrouter-Upstream-Status` and dashboard probes keep the verbatim path.
+- **Diagnostic probes bypass the breaker (#36).** A dashboard model test skips the provider breaker and semaphore, so an operator can probe a tripped provider back to health instead of being answered by the breaker itself.
+- **Playground chat shows the real upstream verdict (#36).** The dashboard playground (operator surface) is marked diagnostic too, so it sees the upstream's verbatim answer and can get past an open breaker — the same rule the model test got in 43d5fd2fb.
+- **Hedge strategy knobs survive the settings parser (#37).** `hedgeEnabled`, `hedgeDelayMs`, `hedgeMaxAttempts` and the new `HedgeAdmissionMs` override are carried through the provider-strategy parse instead of being silently dropped, so the dashboard's hedge settings reach the routing code; pointer semantics keep an explicit false/zero as a decision, not an absence. `SetProviderStrategy` persists the same knobs on write.
+- **Gonka stall cooldown decays (#37).** Saturations more than 10 minutes apart restart the 10s → 60s → 5min ladder instead of parking the model for 5 minutes on unrelated transients.
+
 ## [v1.10.106] - 2026-12-01
 
 ### Changed

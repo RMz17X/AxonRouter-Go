@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.106",
-  "releaseNotes": "v1.10.106: Gonka stall cooldown escalates 10s \u2192 60s \u2192 5min per provider+model, reset by one clean success (#34); gonka24 catalogue corrected to the bare lowercase ids its live /v1/models answers (#34); hedge candidates are now measurable via router_hedge_candidates_total (#34). Upstream 429/402/403 refusals are answered 429 with Retry-After: 1 instead of 503, so CLI agents retry instead of ending the turn (#35); the provider page gains bulk enable/disable for a selection or the whole pool through one provider-scoped statement (#35)."
+  "latestVersion": "1.10.107",
+  "releaseNotes": "v1.10.107: A breaker 503 never reaches clients — the breaker's synthesized verdict and a genuine upstream 503 are relayed as a retryable 429 (upstream_rate_limited, Retry-After: 1) (#36); dashboard diagnostic probes and the playground bypass the breaker and see the upstream's verbatim verdict (#36). Hedge strategy knobs (hedgeEnabled, hedgeDelayMs, hedgeMaxAttempts, HedgeAdmissionMs) now survive the settings parser and the strategy write path (#37); the Gonka stall cooldown decays after 10 minutes of quiet (#37)."
 }
