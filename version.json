@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.102",
-  "releaseNotes": "v1.10.102: A release tag must match the version inside it — the release workflow now refuses a tag whose name differs from VERSION, version.json or updater.CurrentVersion, or that is older than the highest existing tag (#29, including prerelease handling). A dashboard model test now reports what the provider actually said instead of the masked client-facing error (#30)."
+  "latestVersion": "1.10.103",
+  "releaseNotes": "v1.10.103: A finished credential leaves routing, whatever provider it belongs to — 402 Payment Required, or a 401/403 naming a spent balance or revoked key, now disables the connection instead of parking it (#31, with model-scoped funds 402s and bare billing 403s kept out of the spent-credential rule). A provider with no active connection no longer reads as available, and the combo path uses the same classifier."
 }
