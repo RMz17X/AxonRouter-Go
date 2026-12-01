@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.107",
-  "releaseNotes": "v1.10.107: A breaker 503 never reaches clients — the breaker's synthesized verdict and a genuine upstream 503 are relayed as a retryable 429 (upstream_rate_limited, Retry-After: 1) (#36); dashboard diagnostic probes and the playground bypass the breaker and see the upstream's verbatim verdict (#36). Hedge strategy knobs (hedgeEnabled, hedgeDelayMs, hedgeMaxAttempts, HedgeAdmissionMs) now survive the settings parser and the strategy write path (#37); the Gonka stall cooldown decays after 10 minutes of quiet (#37)."
+  "latestVersion": "1.10.108",
+  "releaseNotes": "v1.10.108: free-pi's harvested fleet joins the hedge system with its own policy (75ms delay, 8 max attempts, dedicated rotating cursor) (#38); /v1/images/edits for the MiniMax H3-Image lane now returns an honest 400 instead of a confusing 401 from the platform endpoint (#39)."
 }

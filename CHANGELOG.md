@@ -1,5 +1,15 @@
 # Changelog
 
+## [v1.10.108] - 2026-12-01
+
+### Fixed
+
+- `/v1/images/edits` for the MiniMax H3-Image lane now returns an honest 400 instead of forwarding the mavis OAuth credential to MiniMax's platform edits endpoint and surfacing a confusing 401 "login fail". The matrix account API is text-to-image only; reference-image editing needs a MiniMax platform API key.
+
+### Added
+
+- free-pi (`fp/`) joins the hedge system with its own policy (75ms delay, 8 max attempts, dedicated rotating cursor) — the harvested fleet's first pick is often an expired credential, so racing a fresh slice of the pool beats waiting behind one account. Retunable per provider via `ProviderStrategies` (`hedgeEnabled` / `hedgeDelayMs` / `hedgeMaxAttempts`).
+
 ## [v1.10.107] - 2026-12-01
 
 ### Fixed
