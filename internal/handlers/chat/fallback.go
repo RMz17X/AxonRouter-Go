@@ -585,6 +585,13 @@ func (h *ChatHandler) handleAccountFallback(
 			}
 			// Extract error text from upstream body for classification
 			errorText := extractErrorText(ue.Body)
+			// Local circuit breaker short-circuit (forward.go resilienceAdmit): do not
+			// overwrite the connection's real upstream lastError in WebUI/Admin.
+			if ue.StatusCode == http.StatusServiceUnavailable && strings.EqualFold(strings.TrimSpace(errorText), "provider temporarily unavailable") {
+				excludeIDs = append(excludeIDs, connObj.ID)
+				lastErr = ue
+				break
+			}
 			// Get current backoff level from this connection
 			currentBackoffLevel := h.Repo.GetConnectionBackoffLevel(connObj.ID)
 			// Classify error to get dynamic cooldown; provider-scoped rules
