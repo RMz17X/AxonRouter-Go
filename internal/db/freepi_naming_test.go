@@ -1,4 +1,4 @@
-package oauth
+package db
 
 import "testing"
 

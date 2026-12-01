@@ -1439,6 +1439,13 @@
   // three (the device code is GitHub-only, the CLI's --device-login). Default to
   // the browser flow and let the modal switch to the code when asked.
   let freePiSignInMode = $state<'browser' | 'device'>('browser')
+  // free-pi's third door. The sign-in endpoints rate-limit by IP ("Too many
+  // attempts"), and an operator whose CLI is already signed in has the session
+  // token sitting on disk — pasting it is the same credential the flow mints,
+  // without a second sign-in and without touching the rate limiter.
+  let freePiToken = $state('')
+  let freePiTokenBusy = $state(false)
+  let freePiTokenNote = $state('')
 
   async function openDeviceOAuth(authMethod?: 'browser' | 'device') {
     oauthError = null
@@ -1629,6 +1636,46 @@
       }
     } catch {
       pasteNote = 'Clipboard read is blocked in this browser — long-press the field and choose Paste.'
+    }
+  }
+
+  // Validates the pasted token against /me before storing it, so a stale or
+  // mistyped JWT produces a sentence in the modal instead of a dead connection
+  // that only fails on the first request.
+  async function saveFreePiToken() {
+    const token = freePiToken.trim()
+    freePiTokenNote = ''
+    if (token.length < 32) {
+      freePiTokenNote = 'That is too short to be a free-pi session token — it is a long JWT.'
+      return
+    }
+    freePiTokenBusy = true
+    try {
+      // One call: the endpoint probes the token against free-pi's /me and only
+      // then stores it, so a stale JWT comes back as a sentence and leaves no
+      // dead connection behind.
+      await api.addFreePiToken(token)
+      freePiToken = ''
+      showOAuthModal = false
+      onRefresh()
+    } catch (err) {
+      freePiTokenNote = err instanceof Error ? err.message : 'Could not save the token.'
+    } finally {
+      freePiTokenBusy = false
+    }
+  }
+
+  async function pasteFreePiToken() {
+    freePiTokenNote = ''
+    try {
+      const text = await navigator.clipboard.readText()
+      if (text && text.trim()) {
+        freePiToken = text.trim()
+      } else {
+        freePiTokenNote = 'Clipboard is empty — copy the token first.'
+      }
+    } catch {
+      freePiTokenNote = 'Clipboard read is blocked in this browser — long-press the field and paste.'
     }
   }
 
@@ -3793,8 +3840,10 @@
         {#if providerId === 'free-pi'}
           <div class="space-y-1.5 px-1">
             <p class="text-[11px] text-text-muted">
-              Signs in with your freepi.ai account — free-pi is ad-supported with a daily free allowance, and its
-              consent screen (coding sessions may be used to train models) applies to this connection.
+              Three ways in, one credential. Sign in with your freepi.ai account (Google, email or GitHub), use
+              the GitHub device code, or paste the session token — free-pi is ad-supported with a daily free
+              allowance, and its consent screen (coding sessions may be used to train models) applies to this
+              connection whichever door you use.
             </p>
             <div class="flex items-center gap-1.5">
               <span class="text-[11px] text-text-subtle">Method:</span>
@@ -3818,6 +3867,52 @@
               >
                 GitHub code
               </button>
+            </div>
+            <!-- Token door: same credential the sign-in mints, pasted straight
+                 in. It is the way out of a rate-limited sign-in ("Too many
+                 attempts") and the way in for an operator whose CLI is already
+                 logged in. -->
+            <div class="mt-1.5 border-t border-border-subtle pt-1.5">
+              <p class="text-[11px] font-semibold text-text-main">Or paste the session token</p>
+              <p class="text-[11px] text-text-muted">
+                Already signed in, or rate-limited? Paste the session token instead. The CLI keeps it at
+                <code class="mx-1 rounded bg-surface-2 px-1 py-0.5 font-mono text-[10px]">~/.free-pi/agent/credentials.json</code
+                >; it is the same credential the sign-in above mints.
+              </p>
+              <div class="mt-1 flex gap-1.5">
+                <input
+                  bind:value={freePiToken}
+                  type="password"
+                  placeholder="eyJ… (free-pi session JWT)"
+                  autocomplete="off"
+                  class="min-w-0 flex-1 px-2.5 h-8 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary font-mono"
+                />
+                <button
+                  type="button"
+                  onclick={pasteFreePiToken}
+                  class="flex h-8 shrink-0 items-center gap-1 px-2 text-[11px] font-semibold rounded-md border border-border bg-surface-2 hover:bg-surface-3 text-text-muted hover:text-text-main cursor-pointer"
+                  aria-label="Paste the token from the clipboard"
+                >
+                  <span class="material-symbols-outlined text-sm">content_paste</span>
+                </button>
+                <button
+                  type="button"
+                  onclick={saveFreePiToken}
+                  disabled={freePiTokenBusy || !freePiToken.trim()}
+                  class="flex h-8 shrink-0 items-center gap-1 px-3 text-[11px] font-semibold whitespace-nowrap rounded-md border border-border bg-surface-2 hover:bg-surface-3 text-text-main cursor-pointer disabled:opacity-60 disabled:cursor-default"
+                >
+                  {#if freePiTokenBusy}
+                    <span class="material-symbols-outlined text-sm animate-spin">progress_activity</span>
+                    Checking
+                  {:else}
+                    <span class="material-symbols-outlined text-sm">verified_user</span>
+                    Save &amp; verify
+                  {/if}
+                </button>
+              </div>
+              {#if freePiTokenNote}
+                <p class="mt-1 text-[11px] text-danger">{freePiTokenNote}</p>
+              {/if}
             </div>
           </div>
         {/if}

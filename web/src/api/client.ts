@@ -1465,6 +1465,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  /**
+   * Store a free-pi session token the operator pasted in, bypassing the
+   * rate-limited sign-in endpoints. The server probes it against /me first and
+   * refuses with a sentence (ApiError) when the token is stale.
+   */
+  addFreePiToken: (token: string, name?: string) =>
+    request<{ success: boolean; id: string; name?: string }>('/api/providers/free-pi/token', {
+      method: 'POST',
+      body: JSON.stringify({ token, name }),
+    }),
   /** Probe a raw API key against the provider (upstream POST /api/providers/validate). */
   validateProvider: async (payload: {
     provider: string
