@@ -704,6 +704,41 @@
     }
   }
 
+  // Bulk enable / disable. The server flips the selection in one statement, so a
+  // provider with thousands of accounts (dahl) does not fan out one HTTP request
+  // per row; the pool-wide buttons use the same route with no id list.
+  let bulkActiveBusy = $state(false)
+
+  async function applyBulkActive(active: boolean, scope: 'selected' | 'pool') {
+    if (bulkActiveBusy) return
+    if (scope === 'selected' && selectedConnIds.length === 0) return
+    const label = active ? 'Enable' : 'Disable'
+    if (scope === 'pool') {
+      const n = providerConnections.length
+      if (
+        !confirm(
+          `${label} all ${n} connection(s) of ${providerId}? This ignores the current selection and page.`
+        )
+      )
+        return
+    }
+    bulkActiveBusy = true
+    try {
+      await api.bulkActive({
+        provider: providerId,
+        ids: scope === 'selected' ? selectedConnIds : undefined,
+        action: active ? 'activate' : 'deactivate',
+      })
+      if (scope === 'selected') selectedConnIds = []
+      onRefresh()
+    } catch (e) {
+      console.error('Bulk active failed:', e)
+      alert(`Failed to ${label.toLowerCase()} connections`)
+    } finally {
+      bulkActiveBusy = false
+    }
+  }
+
   async function handleDeleteSelected() {
     if (selectedConnIds.length === 0) return
     if (!confirm(`Delete ${selectedConnIds.length} selected connection(s)? This cannot be undone.`)) return
@@ -1228,6 +1263,42 @@
           >
             <span class="material-symbols-outlined text-[16px]">delete</span>
             Delete Selected ({selectedConnIds.length})
+          </button>
+        {/if}
+
+        {#if selectedConnIds.length > 0}
+          <button
+            type="button"
+            onclick={() => applyBulkActive(true, 'selected')}
+            disabled={bulkActiveBusy}
+            title="Enable the selected connections (one server-side write)"
+            class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 h-8 px-3 text-xs rounded-[8px]"
+          >
+            <span class="material-symbols-outlined text-[16px]">toggle_on</span>
+            Enable ({selectedConnIds.length})
+          </button>
+          <button
+            type="button"
+            onclick={() => applyBulkActive(false, 'selected')}
+            disabled={bulkActiveBusy}
+            title="Disable the selected connections (one server-side write)"
+            class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-8 px-3 text-xs rounded-[8px]"
+          >
+            <span class="material-symbols-outlined text-[16px]">toggle_off</span>
+            Disable ({selectedConnIds.length})
+          </button>
+        {/if}
+
+        {#if providerConnections.length > 1}
+          <button
+            type="button"
+            onclick={() => applyBulkActive(true, 'pool')}
+            disabled={bulkActiveBusy}
+            title="Enable every connection of this provider in one write — the whole pool, not just this page"
+            class="inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-8 px-3 text-xs rounded-[8px]"
+          >
+            <span class="material-symbols-outlined text-[16px]">done_all</span>
+            Enable All
           </button>
         {/if}
 

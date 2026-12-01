@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 
 	"axonrouter/proxy/internal/handlerutil"
@@ -278,6 +279,11 @@ func (h *DashboardHandler) HandleBulkResetStatus(w http.ResponseWriter, r *http.
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "count": count})
 }
 
+// bulkActiveMaxIDs bounds one selection write. The pool-wide path has no limit
+// (it is a single statement), but an id list travels in the request body and
+// becomes one placeholder per id.
+const bulkActiveMaxIDs = 20000
+
 // HandleBulkActive serves POST /api/providers/bulk-active: flips every
 // connection of one provider to active or inactive in a single write.
 //
@@ -314,23 +320,40 @@ func (h *DashboardHandler) HandleBulkActive(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
+	provider := providers.ResolveAlias(body.Provider)
+
 	if len(body.IDs) > 0 {
-		count := 0
-		for _, id := range body.IDs {
-			if id == "" {
-				continue
-			}
-			if err := h.Repo.SetConnectionStatus(id, targetActive); err != nil {
-				handlerutil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "Failed to update connection state"})
-				return
-			}
-			count++
+		// The ids path is one statement, not one per id: a provider with a
+		// thousand accounts would otherwise pay a thousand round trips for one
+		// click. The provider predicate is mandatory — a forged id from another
+		// provider must not be reachable here.
+		if provider == "" {
+			handlerutil.WriteJSON(w, http.StatusBadRequest, map[string]any{"error": "provider is required with ids"})
+			return
 		}
-		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "count": count})
+		ids := make([]string, 0, len(body.IDs))
+		for _, id := range body.IDs {
+			if id != "" {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) == 0 {
+			handlerutil.WriteJSON(w, http.StatusBadRequest, map[string]any{"error": "ids must not be empty"})
+			return
+		}
+		if len(ids) > bulkActiveMaxIDs {
+			handlerutil.WriteJSON(w, http.StatusBadRequest, map[string]any{"error": "too many ids in one request (limit " + strconv.Itoa(bulkActiveMaxIDs) + ")"})
+			return
+		}
+		affected, err := h.Repo.SetConnectionsActive(provider, ids, targetActive)
+		if err != nil {
+			handlerutil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "Failed to update connection state"})
+			return
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "count": affected})
 		return
 	}
 
-	provider := providers.ResolveAlias(body.Provider)
 	affected, err := h.Repo.SetProviderConnectionsActive(provider, targetActive)
 	if err != nil {
 		handlerutil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "Failed to update connection state"})
