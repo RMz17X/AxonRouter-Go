@@ -211,7 +211,12 @@ func (h *ChatHandler) HandlePlaygroundChat(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	ctx := context.WithValue(r.Context(), middleware.ApiKeyContextKey, principal)
+	// The playground is an operator surface: it must see the upstream's real
+	// verdict, not the client mask (the same rule the model test got in
+	// 43d5fd2fb). Marking the context also lets one operator request past an
+	// open breaker — a playground chat against a struggling provider is
+	// exactly how the operator sees what is actually wrong.
+	ctx := handlerutil.MarkDiagnostic(context.WithValue(r.Context(), middleware.ApiKeyContextKey, principal))
 	if override != nil {
 		ctx = withPlaygroundPrompt(ctx, override)
 	}
