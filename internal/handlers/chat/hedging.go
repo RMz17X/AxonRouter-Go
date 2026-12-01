@@ -16,6 +16,7 @@ import (
 var (
 	tokenharborHedgeCursor atomic.Uint64
 	dahlHedgeCursor        atomic.Uint64
+	gonka24HedgeCursor     atomic.Uint64
 )
 
 // tokenharborWaveBudget bounds one hedge wave. A wave that has not committed
@@ -259,9 +260,10 @@ func (h *ChatHandler) shouldHedgeProvider(provider string) (enabled bool, delay 
 	delay = 120 * time.Millisecond
 	maxAttempts = 2
 
-	// Dahl has hundreds of accounts and rapid microsecond/millisecond GPU queue fluctuations.
-	// Speculative hedging enables hitting a freed concurrency slot without stalling the client.
-	if provider == "dahl" {
+	// Gonka nodes (dahl, gonka24) run fleets of small accounts behind rapidly
+	// fluctuating per-model GPU queues. Speculative hedging enables hitting a
+	// freed concurrency slot without stalling the client.
+	if providers.IsGonkaNode(provider) {
 		enabled = true
 		delay = 80 * time.Millisecond
 	}
@@ -315,6 +317,8 @@ func (h *ChatHandler) pickHedgeCandidates(allConns []*ProviderConnection, provid
 			start = int(tokenharborHedgeCursor.Add(1) % uint64(len(allConns)))
 		case "dahl":
 			start = int(dahlHedgeCursor.Add(1) % uint64(len(allConns)))
+		case "gonka24":
+			start = int(gonka24HedgeCursor.Add(1) % uint64(len(allConns)))
 		}
 	}
 	for i := 0; i < len(allConns) && len(candidates) < max; i++ {
@@ -667,9 +671,9 @@ func (h *ChatHandler) recordHedgeCandidateFailure(ctx context.Context, provider,
 	// One parse for every branch below: extractErrorText unmarshals the whole
 	// body, and the old chain re-parsed it once per predicate.
 	errText := extractErrorText(ue.Body)
-	if providers.ResolveAlias(provider) == "dahl" && providers.IsModelConcurrencyError(ue.StatusCode, ue.Body) {
-		RecordDahlModelConcurrencyBlocked(model, 10*time.Second)
-		log.WarnCtx(ctx, "hedging", "Dahl model concurrency saturated, cooling down model",
+	if providers.IsGonkaNode(provider) && providers.IsModelConcurrencyError(ue.StatusCode, ue.Body) {
+		RecordGonkaModelConcurrencyBlocked(provider, model, 10*time.Second)
+		log.WarnCtx(ctx, "hedging", "Gonka model concurrency saturated, cooling down model",
 			"provider", provider, "model", model, "cooldown", (10 * time.Second).String())
 		return
 	}

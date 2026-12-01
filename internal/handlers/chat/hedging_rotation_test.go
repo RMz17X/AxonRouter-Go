@@ -18,32 +18,41 @@ func TestRecordHedgeCandidateFailureTokenHarbor429NoRepo(t *testing.T) {
 	h.recordHedgeCandidateFailure(nil, "tokenharbor", "qwen3.8-flash:free", "conn-1", err)
 }
 
-func TestRecordHedgeCandidateFailureDahlConcurrency(t *testing.T) {
+func TestRecordHedgeCandidateFailureGonkaConcurrency(t *testing.T) {
 	tests := []struct {
 		name        string
+		provider    string
 		body        string
 		wantBlocked bool
 	}{
 		{
-			name:        "model concurrency blocks the canonical model",
+			name:        "model concurrency blocks the canonical model on dahl",
+			provider:    "dahl",
 			body:        `{"error":{"code":"model_concurrency","message":"model concurrency limit reached"}}`,
 			wantBlocked: true,
 		},
 		{
-			name: "ordinary rate limit does not block the model",
-			body: `{"error":{"message":"ordinary rate limit"}}`,
+			name:        "model concurrency blocks the canonical model on gonka24",
+			provider:    "gonka24",
+			body:        `{"error":{"code":"model_concurrency","message":"model concurrency limit reached"}}`,
+			wantBlocked: true,
+		},
+		{
+			name:     "ordinary rate limit does not block the model",
+			provider: "dahl",
+			body:     `{"error":{"message":"ordinary rate limit"}}`,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ResetDahlModelConcurrency()
-			defer ResetDahlModelConcurrency()
+			ResetGonkaModelConcurrency()
+			defer ResetGonkaModelConcurrency()
 
 			const model = "zai-org/GLM-5.3-Flash"
 			err := &proxy.UpstreamError{StatusCode: 429, Body: []byte(tt.body)}
-			(&ChatHandler{}).recordHedgeCandidateFailure(nil, "dahl", model, "conn-1", err)
-			if got := IsDahlModelConcurrencyBlocked(model); got != tt.wantBlocked {
+			(&ChatHandler{}).recordHedgeCandidateFailure(nil, tt.provider, model, "conn-1", err)
+			if got := IsGonkaModelConcurrencyBlocked(tt.provider, model); got != tt.wantBlocked {
 				t.Fatalf("model blocked = %v, want %v", got, tt.wantBlocked)
 			}
 		})
@@ -105,6 +114,7 @@ func TestPickHedgeCandidatesDahlRotates(t *testing.T) {
 		conns[i] = &models.ProviderConnection{ID: fmt.Sprintf("conn-%02d", i), IsActive: 1}
 	}
 	dahlHedgeCursor.Store(0)
+	gonka24HedgeCursor.Store(0)
 
 	h := &ChatHandler{}
 	first := h.pickHedgeCandidates(conns, "dahl", "zai-org/GLM-5.3-Flash", 4)
@@ -115,5 +125,24 @@ func TestPickHedgeCandidatesDahlRotates(t *testing.T) {
 	}
 	if first[0].ID == second[0].ID {
 		t.Fatalf("Dahl hedge reused the same first account %q", first[0].ID)
+	}
+}
+
+func TestPickHedgeCandidatesGonka24Rotates(t *testing.T) {
+	conns := make([]*models.ProviderConnection, 20)
+	for i := range conns {
+		conns[i] = &models.ProviderConnection{ID: fmt.Sprintf("conn-%02d", i), IsActive: 1}
+	}
+	gonka24HedgeCursor.Store(0)
+
+	h := &ChatHandler{}
+	first := h.pickHedgeCandidates(conns, "gonka24", "zai-org/GLM-5.3-Flash", 4)
+	second := h.pickHedgeCandidates(conns, "gonka24", "zai-org/GLM-5.3-Flash", 4)
+
+	if len(first) != 4 || len(second) != 4 {
+		t.Fatalf("candidate counts = %d/%d, want 4/4", len(first), len(second))
+	}
+	if first[0].ID == second[0].ID {
+		t.Fatalf("gonka24 hedge reused the same first account %q", first[0].ID)
 	}
 }

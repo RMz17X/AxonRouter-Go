@@ -186,6 +186,16 @@ describe('providers & media separation', () => {
     }
   })
 
+  it('wires the gonka24 Gonka node end-to-end (dahl mechanism)', () => {
+    const p = PROVIDER_CATALOG.find((e) => e.id === 'gonka24')
+    assert.ok(p, 'gonka24 missing from the dashboard catalog')
+    assert.strictEqual(p.category, 'apikey')
+    assert.ok(isChatProvider(p))
+    assert.strictEqual(p.alias, 'gonka24')
+    assert.strictEqual(getModelsByProviderId('gonka24').length, 3)
+    assert.ok(p.modelsFetcher, 'gonka24 should fetch its model catalogue live')
+  })
+
   it('wires the sumopod provider end-to-end', () => {
     const p = PROVIDER_CATALOG.find((e) => e.id === 'sumopod')
     assert.ok(p, 'sumopod missing from the dashboard catalog')

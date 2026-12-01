@@ -516,9 +516,9 @@ func (h *ChatHandler) handleAccountFallback(
 			log.WarnCtx(attemptCtx, "fallback", "model cluster concurrency saturated, breaking account retries",
 				"conn", connObj.ID, "provider", provider, "model", model)
 			cooldownSec := 30
-			if provider == "dahl" {
+			if providers.IsGonkaNode(provider) {
 				cooldownSec = 10
-				RecordDahlModelConcurrencyBlocked(model, time.Duration(cooldownSec)*time.Second)
+				RecordGonkaModelConcurrencyBlocked(provider, model, time.Duration(cooldownSec)*time.Second)
 			}
 			lockKey := canonicalLockModel(provider, model)
 			_ = h.Repo.LockConnectionModel(connObj.ID, lockKey, cooldownSec, 1)

@@ -167,7 +167,7 @@ type volatilePolicy struct {
 // its openai-compatible id), matching how hedging keys its policies.
 func volatilePolicyFor(provider string) (volatilePolicy, bool) {
 	switch provider {
-	case "dahl", "openai-compatible-chat-apinex":
+	case "dahl", "gonka24", "openai-compatible-chat-apinex":
 		return volatilePolicy{stallTimeout: 30 * time.Second, benchDuration: 3 * time.Minute}, true
 	}
 	return volatilePolicy{}, false
