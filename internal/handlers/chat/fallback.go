@@ -89,12 +89,6 @@ func (h *ChatHandler) handleAccountFallback(
 			return fmt.Errorf("pinned connection %s: %w", pinnedConnectionID, err)
 		}
 		log.DebugCtx(ctx, "fallback", "pinned", "pinnedConn", pinnedConnectionID, "connObj", connObj.ID)
-		// Name the connection on the response. A probe outside this package (the
-		// dashboard's model test) needs to know which account answered a
-		// credential-level refusal before it can act on it.
-		if w != nil {
-			w.Header().Set("X-Axonrouter-Connection-Id", connObj.ID)
-		}
 		fwdErr := h.tryForwardWithConnection(forwardRequestParams{
 			Ctx: ctx, W: w, Provider: provider, Model: model,
 			ConnectionID: connObj.ID, ConnName: connObjName(connObj), ConnEmail: connObjEmail(connObj),
@@ -195,9 +189,6 @@ func (h *ChatHandler) handleAccountFallback(
 						}
 					}
 					break
-				}
-				if w != nil {
-					w.Header().Set("X-Axonrouter-Connection-Id", connObj.ID)
 				}
 				fwdErr := h.tryForwardWithConnection(forwardRequestParams{
 					Ctx: ctx, W: w, Provider: provider, Model: model,
@@ -1042,6 +1033,12 @@ func resolveExecutor(
 
 func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	ctx, w := f.Ctx, f.W
+	// Name the account on the response before anything can write a status: a
+	// caller outside this package (the dashboard's model test) needs to know
+	// which connection answered a credential-level refusal.
+	if w != nil && f.ConnectionID != "" {
+		w.Header().Set("X-Axonrouter-Connection-Id", f.ConnectionID)
+	}
 	// The attempt's account goes on the context before anything else derives
 	// from it, so the whole serving trail below — proxy pick, upstream
 	// forward, stream end, usage, failures — logs under this attempt's
