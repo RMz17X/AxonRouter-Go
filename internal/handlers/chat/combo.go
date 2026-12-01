@@ -2074,19 +2074,18 @@ func (h *ChatHandler) comboLockRetryable(ctx context.Context, excludeIDs *[]stri
 		*excludeIDs = append(*excludeIDs, connID)
 		return
 	}
-	if provider == "dahl" && (ue.StatusCode == http.StatusPaymentRequired || strings.Contains(errLower, "available tokens exhausted") || strings.Contains(errLower, "insufficient_quota") || strings.Contains(errLower, "invalid_api_key") || ue.StatusCode == http.StatusUnauthorized) {
+	// A credential the provider has finished leaves routing here too, through the
+	// same classifier the chat fallback uses: provider policy included (minimax's
+	// reset window, free-pi's model scope), instead of a dahl-only string check.
+	if cls := providers.ClassifyErrorWithBody(ue.StatusCode, errLower, ue.Body, 0, provider); cls.DeactivateKey {
 		if h.Repo != nil {
-			reason := "Dahl quota exhausted: " + errText
-			if ue.StatusCode == http.StatusUnauthorized || strings.Contains(errLower, "invalid_api_key") {
-				reason = "Dahl account expired or invalid key: " + errText
-			}
+			reason := "Disabled by provider error policy: " + errText
 			_ = h.Repo.DisableConnectionWithReason(connID, ue.StatusCode, reason)
 		}
 		h.getSessionAffinity().EvictConnection(connID)
 		*excludeIDs = append(*excludeIDs, connID)
 		return
 	}
-
 	if (provider == "infinall" || provider == "inf") && (ue.StatusCode == http.StatusUnauthorized || ue.StatusCode == http.StatusForbidden) {
 		if h.Repo != nil {
 			_ = h.Repo.DisableConnectionWithReason(connID, ue.StatusCode, "Infinall refresh_token expired or revoked: "+errText)

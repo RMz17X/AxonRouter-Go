@@ -719,8 +719,17 @@ func (r *Repo) IsProviderAvailable(provider, model string) bool {
 		return true
 	}
 	conns, err := r.GetProviderConnections(provider, true)
-	if err != nil || len(conns) == 0 {
+	if err != nil {
 		return true
+	}
+	if len(conns) == 0 {
+		// A provider that has rows but no active connection is configured and
+		// switched off — every route to it fails, so advertising it as available
+		// only sends clients into a dead pool (dahl with all 1856 accounts
+		// retired read as "available" before this). A provider with no rows at
+		// all keeps the benefit of the doubt.
+		all, allErr := r.GetProviderConnections(provider, false)
+		return allErr != nil || len(all) == 0
 	}
 	for _, c := range conns {
 		if c == nil {

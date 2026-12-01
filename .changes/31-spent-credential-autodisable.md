@@ -16,3 +16,10 @@
   exception: when the provider says the credential is finished, the account that answered is disabled
   and the test result names it (`disabledConnectionId`). The chat layer publishes the answering
   connection in `X-Axonrouter-Connection-Id`, so a probe can tell which account to retire.
+- **A provider with no active connection no longer reads as "available".** `IsProviderAvailable`
+  returned `true` whenever the active list came back empty, so a provider whose accounts had all been
+  retired still appeared healthy: `/v1/models` advertised it and every request was accepted, then
+  failed deep in routing. A provider that has rows but none active is now reported unavailable; a
+  provider with no rows at all keeps the benefit of the doubt.
+- **The combo path uses the same rule.** `combo.go` carried its own `provider == "dahl"` branch for
+  `402`/`401`; it now calls the classifier, so combo requests honour the per-provider policies too.
