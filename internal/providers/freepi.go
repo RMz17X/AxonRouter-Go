@@ -1,6 +1,10 @@
 package providers
 
-import "github.com/google/uuid"
+import (
+	"strings"
+
+	"github.com/google/uuid"
+)
 
 // free-pi (https://freepi.ai) is a free, ad-supported distribution of the pi
 // coding agent. Its CLI is an OpenAI-completions client in front of one backend,
@@ -66,8 +70,13 @@ func FreePiSessionID() string { return freePiSessionID }
 // Order follows the feed: the free-unlimited seats first, then the credit-priced
 // ones. Keep it in step with the feed and with web/src/lib/models.ts (the
 // dashboard block is asserted by TestDashboardCatalogListsEveryRoutedModel).
-var FreePiModels = []string{
-	// free_unlimited / free seats — covered by the daily allowance.
+var FreePiModels = append(append([]string{}, FreePiFreeModels...), FreePiPremiumModels...)
+
+// FreePiFreeModels are the seats the daily allowance covers (`free: true` or
+// `access: "free_unlimited"` in GET /client-version). They are listed separately
+// because the dashboard marks them: nothing about the id says "free", so the
+// badge has to come from this table rather than from a suffix or a price.
+var FreePiFreeModels = []string{
 	"particle",
 	"deepseek-v4.1-flash",
 	"glm-5.3-flash",
@@ -77,7 +86,12 @@ var FreePiModels = []string{
 	"ling-3.1-flash",
 	"qwen3.7-flash",
 	"solar-mini-4",
-	// premium_only seats — paid from purchased credits.
+}
+
+// FreePiPremiumModels are the credit-priced seats (`access: "premium_only"`):
+// they still route, and a free-tier account gets `model_requires_credits` from
+// them, which parks that seat only.
+var FreePiPremiumModels = []string{
 	"deepseek-v4.1-flash-1017-ultrafast",
 	"deepseek-v4-pro",
 	"gemini-4-carbon",
@@ -90,4 +104,20 @@ var FreePiModels = []string{
 	"qwen3.5-35b-darkbloom",
 	"solar-pro-4",
 	"ultra-ultra-fast-credits",
+}
+
+// IsFreePiFreeModel reports whether a free-pi seat is covered by the daily
+// allowance. Unknown ids answer false: an unrecognised seat is not advertised as
+// free, so the dashboard never promises something the account may be charged for.
+func IsFreePiFreeModel(modelID string) bool {
+	id := strings.TrimSpace(modelID)
+	if id == "" {
+		return false
+	}
+	for _, m := range FreePiFreeModels {
+		if m == id {
+			return true
+		}
+	}
+	return false
 }

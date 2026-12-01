@@ -86,6 +86,9 @@ func freepiStart(ctx context.Context) (map[string]any, error) {
 //	POST /auth/connect/start {consent_version, client}  (x-freepi-signin-exp: 1)
 //	  → {session_id, poll_secret, confirm_code, connect_url, expires_in, interval}
 func freepiConnectStart(ctx context.Context) (map[string]any, error) {
+	if cached, ok := freePiCachedSession(time.Now()); ok {
+		return cached, nil
+	}
 	resp, status, err := postJSON(ctx, freePiAuthBase+"/auth/connect/start", map[string]any{
 		"consent_version": freePiConsentVersion,
 		"client":          map[string]any{"os": runtime.GOOS, "cli_version": providers.FreePiClientVersion},
@@ -95,6 +98,11 @@ func freepiConnectStart(ctx context.Context) (map[string]any, error) {
 	}
 	if status == http.StatusForbidden {
 		return nil, fmt.Errorf("free-pi sign-in refused: %s", refusalText(status, resp))
+	}
+	if status == http.StatusTooManyRequests {
+		return nil, fmt.Errorf("free-pi is rate-limiting this gateway's IP for sign-in (%s). "+
+			"Wait %s, or paste a session token instead — that needs no sign-in",
+			refusalText(status, resp), freePiRetryHint(resp))
 	}
 	if status < 200 || status >= 300 {
 		return nil, fmt.Errorf("free-pi sign-in start failed (HTTP %d)", status)
@@ -121,8 +129,26 @@ func freepiConnectStart(ctx context.Context) (map[string]any, error) {
 	}
 	if v, ok := resp["expires_in"].(float64); ok && v > 0 {
 		out["expires_in"] = int(v)
+		storeFreePiSession(out, time.Duration(v)*time.Second, time.Now())
 	}
 	return out, nil
+}
+
+// freePiRetryHint turns whatever pacing a 429 carried into a sentence: the
+// service's own retry_after_seconds when present, else a guess long enough to
+// stop an operator clicking again.
+func freePiRetryHint(resp map[string]any) string {
+	if v, ok := resp["retry_after_seconds"].(float64); ok && v > 0 {
+		return fmt.Sprintf("about %d seconds", int(v))
+	}
+	if s := strVal(resp, "clears_at"); s != "" {
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			if d := time.Until(t); d > 0 {
+				return fmt.Sprintf("about %d minutes", int(d.Minutes())+1)
+			}
+		}
+	}
+	return "a few minutes"
 }
 
 func freepiPoll(ctx context.Context, code string, session map[string]any) (deviceTokens, error) {
@@ -152,6 +178,8 @@ func freepiPoll(ctx context.Context, code string, session map[string]any) (devic
 
 	if status == http.StatusOK {
 		if token := strVal(resp, "token"); token != "" {
+			// The session is spent: the next start must buy a new one.
+			forgetFreePiSession()
 			return freepiTokensFor(token), nil
 		}
 		// {status:"pending", retry_after?} — honour the server's pacing the way
@@ -172,6 +200,7 @@ func freepiPoll(ctx context.Context, code string, session map[string]any) (devic
 		return deviceTokens{}, fmt.Errorf("free-pi did not record consent for this sign-in. Start the sign-in again")
 	case status == http.StatusGone && strVal(resp, "code") == "expired",
 		strVal(resp, "message") == "expired_token":
+		forgetFreePiSession()
 		return deviceTokens{}, fmt.Errorf("the free-pi sign-in code expired. Start the sign-in again")
 	case status == http.StatusConflict && strVal(resp, "code") == "already_used":
 		return deviceTokens{}, fmt.Errorf("the browser sign-in completed, but the reply was lost. Start the sign-in again")

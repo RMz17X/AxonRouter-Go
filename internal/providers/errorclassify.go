@@ -650,6 +650,12 @@ func ClassifyErrorWithBody(statusCode int, errorText string, body []byte, backof
 		if cls, ok := classifyFreePi(statusCode, errorText, backoffLevel); ok {
 			return cls
 		}
+		// Nothing parsed: an edge HTML page, a proxy 502, a plain-text 404. The
+		// generic rules below would answer a 403 with an account-wide lock and a
+		// 404 with the banned-account class (durable, 24h) — parking every seat
+		// because one response was unreadable. free-pi's verdicts are seat-scoped
+		// by contract, so an unreadable one degrades to a seat-scoped park.
+		return freePiUnparsedVerdict(statusCode, backoffLevel)
 	}
 	return ClassifyErrorForProvider(statusCode, errorText, backoffLevel, provider)
 }
