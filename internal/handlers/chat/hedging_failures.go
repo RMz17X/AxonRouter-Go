@@ -23,9 +23,9 @@ func (h *ChatHandler) recordHedgeCandidateFailure(ctx context.Context, provider,
 	// body, and the old chain re-parsed it once per predicate.
 	errText := extractErrorText(ue.Body)
 	if providers.IsGonkaNode(provider) && providers.IsModelConcurrencyError(ue.StatusCode, ue.Body) {
-		RecordGonkaModelConcurrencyBlocked(provider, model, 10*time.Second)
+		cooldown := RecordGonkaModelConcurrencyBlocked(provider, model)
 		log.WarnCtx(ctx, "hedging", "Gonka model concurrency saturated, cooling down model",
-			"provider", provider, "model", model, "cooldown", (10 * time.Second).String())
+			"provider", provider, "model", model, "cooldown", cooldown.String())
 		return
 	}
 	if providers.IsTokenHarborEmailVerificationRequired(errText) {

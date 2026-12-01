@@ -2,6 +2,7 @@ package chat
 
 import (
 	"axonrouter/proxy/internal/log"
+	"axonrouter/proxy/internal/observ"
 	"axonrouter/proxy/internal/providers"
 	"context"
 	"errors"
@@ -255,6 +256,7 @@ func (h *ChatHandler) executeHedged(
 				if res.idx == coord.getWinner() {
 					if res.err == nil {
 						RecordAttemptFromContext(ctx, res.connID, res.connName, provider, model, 200, nil, res.duration.Milliseconds())
+						observ.RecordHedgeCandidate(provider, model, "won")
 						return nil
 					}
 					return res.err
@@ -276,11 +278,13 @@ func (h *ChatHandler) executeHedged(
 			}
 			if res.err == nil && coord.getWinner() == res.idx {
 				RecordAttemptFromContext(ctx, res.connID, res.connName, provider, model, 200, nil, res.duration.Milliseconds())
+				observ.RecordHedgeCandidate(provider, model, "won")
 				return nil
 			}
 
 			lastErr = res.err
 			RecordAttemptFromContext(ctx, res.connID, res.connName, provider, model, 0, res.err, res.duration.Milliseconds())
+			observ.RecordHedgeCandidate(provider, model, "lost")
 			h.recordHedgeCandidateFailure(ctx, provider, model, res.connID, res.err)
 
 			// If failure is model-scoped (e.g. context overflow, unsupported media/vision,
@@ -300,6 +304,7 @@ func (h *ChatHandler) executeHedged(
 			if hasUE && authTrips.record(ue) {
 				log.WarnCtx(ctx, "hedging", "identical credential errors across candidates, aborting hedge race",
 					"provider", provider, "model", model, "threshold", hedgeAuthFailFastThreshold)
+				observ.RecordHedgeCandidate(provider, model, "aborted")
 				rootCancel()
 				return res.err
 			}
@@ -327,6 +332,7 @@ func (h *ChatHandler) executeHedged(
 				admissionC = nil
 				continue
 			}
+			observ.RecordHedgeCandidate(provider, model, "aborted")
 			rootCancel()
 			return &admissionTimeoutError{ue: &upstreamError{
 				StatusCode: http.StatusTooManyRequests,

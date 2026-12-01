@@ -18,7 +18,7 @@ func TestGonkaConcurrencyCache(t *testing.T) {
 		t.Fatal("expected quotaCacheBlocked to return false initially")
 	}
 
-	RecordGonkaModelConcurrencyBlocked("dahl", model, time.Minute)
+	RecordGonkaModelConcurrencyBlocked("dahl", model)
 
 	if !IsGonkaModelConcurrencyBlocked("dahl", model) {
 		t.Fatal("expected model to be blocked after recording concurrency saturation")
@@ -67,7 +67,7 @@ func TestGonkaConcurrencyCachePerProvider(t *testing.T) {
 	defer ResetGonkaModelConcurrency()
 
 	model := "zai-org/GLM-5.3-Flash"
-	RecordGonkaModelConcurrencyBlocked("dahl", model, time.Minute)
+	RecordGonkaModelConcurrencyBlocked("dahl", model)
 
 	if IsGonkaModelConcurrencyBlocked("gonka24", model) {
 		t.Fatal("gonka24 must not inherit dahl's model cooldown — separate clusters")
@@ -76,11 +76,45 @@ func TestGonkaConcurrencyCachePerProvider(t *testing.T) {
 		t.Fatal("quotaCacheBlocked must not report gonka24 blocked from dahl's entry")
 	}
 
-	RecordGonkaModelConcurrencyBlocked("gonka24", model, time.Minute)
+	RecordGonkaModelConcurrencyBlocked("gonka24", model)
 	if !IsGonkaModelConcurrencyBlocked("gonka24", model) {
 		t.Fatal("expected gonka24 blocked after its own record")
 	}
 	if !IsGonkaModelConcurrencyBlocked("dahl", model) {
 		t.Fatal("dahl entry must survive gonka24's record")
+	}
+}
+
+// A model that keeps saturating the same cluster is parked on an escalating
+// ladder instead of being retried every 10 seconds forever; one clean
+// success resets the ladder to the bottom.
+func TestGonkaStallEscalation(t *testing.T) {
+	ResetGonkaModelConcurrency()
+	defer ResetGonkaModelConcurrency()
+
+	const model = "minimax-m2.7"
+	want := []time.Duration{10 * time.Second, 60 * time.Second, 5 * time.Minute, 5 * time.Minute}
+	for i, w := range want {
+		got := RecordGonkaModelConcurrencyBlocked("gonka24", model)
+		if got != w {
+			t.Fatalf("saturation %d: cooldown = %v, want %v", i+1, got, w)
+		}
+		if !IsGonkaModelConcurrencyBlocked("gonka24", model) {
+			t.Fatalf("saturation %d: model should be blocked", i+1)
+		}
+		// Expire the block so the next record can be observed.
+		gonkaConcurrencyMu.Lock()
+		gonkaModelBlockedUntil[gonkaCacheKey("gonka24", model)] = time.Time{}
+		gonkaConcurrencyMu.Unlock()
+	}
+
+	RecordGonkaModelSuccess("gonka24", model)
+	if got := RecordGonkaModelConcurrencyBlocked("gonka24", model); got != 10*time.Second {
+		t.Fatalf("after a clean success: cooldown = %v, want the ladder reset to 10s", got)
+	}
+
+	// The ladder is per provider+model: dahl's strikes stay at zero.
+	if got := RecordGonkaModelConcurrencyBlocked("dahl", model); got != 10*time.Second {
+		t.Fatalf("dahl cooldown = %v, want 10s — gonka24's strikes must not leak across nodes", got)
 	}
 }

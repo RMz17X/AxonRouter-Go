@@ -1577,15 +1577,15 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
   ],
   "gonka24": [
     {
-      "id": "zai-org/GLM-5.3-Flash",
-      "name": "GLM-5.3 Flash"
+      "id": "glm-5.3-flash",
+      "name": "GLM 5.3 Flash"
     },
     {
-      "id": "deepseek-ai/DeepSeek-V4-Flash-0731",
+      "id": "deepseek-v4-flash-0731",
       "name": "DeepSeek V4 Flash 0731"
     },
     {
-      "id": "MiniMaxAI/MiniMax-M2.7",
+      "id": "minimax-m2.7",
       "name": "MiniMax M2.7"
     }
   ],

@@ -1233,7 +1233,7 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 							log.Warn("combo", "model cluster concurrency saturated, next member",
 								"provider", modelInfo.Provider, "model", modelInfo.Model)
 							if providers.IsGonkaNode(modelInfo.Provider) {
-								RecordGonkaModelConcurrencyBlocked(modelInfo.Provider, modelInfo.Model, 10*time.Second)
+								RecordGonkaModelConcurrencyBlocked(modelInfo.Provider, modelInfo.Model)
 							}
 							h.comboLockRetryable(ctx, &excludeIDs, connID, modelInfo.Provider, modelInfo.Model, attemptPoolID(connData), ue)
 							retry.note(ue)
@@ -1819,7 +1819,7 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 							log.Warn("combo", "model cluster concurrency saturated, next member",
 								"provider", modelInfo.Provider, "model", modelInfo.Model)
 							if providers.IsGonkaNode(modelInfo.Provider) {
-								RecordGonkaModelConcurrencyBlocked(modelInfo.Provider, modelInfo.Model, 10*time.Second)
+								RecordGonkaModelConcurrencyBlocked(modelInfo.Provider, modelInfo.Model)
 							}
 							h.comboLockRetryable(ctx, &excludeIDs, connID, modelInfo.Provider, modelInfo.Model, attemptPoolID(connData), ue)
 							retry.note(ue)

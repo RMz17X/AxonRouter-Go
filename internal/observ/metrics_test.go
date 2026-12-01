@@ -128,15 +128,15 @@ func TestRecordRequestLabels(t *testing.T) {
 
 func TestRecordUsage(t *testing.T) {
 	tests := []struct {
-		name          string
-		provider      string
-		model         string
-		prompt        int
-		completion    int
-		costMicros    float64
-		ttftMillis    int64
-		wantTokens    float64
-		wantCost      float64
+		name           string
+		provider       string
+		model          string
+		prompt         int
+		completion     int
+		costMicros     float64
+		ttftMillis     int64
+		wantTokens     float64
+		wantCost       float64
 		wantTTFTSample float64
 	}{
 		{
@@ -273,5 +273,23 @@ func TestDefaultIsStableAndShared(t *testing.T) {
 	body, _ := io.ReadAll(rec.Body)
 	if !strings.Contains(string(body), "unique-model-marker") {
 		t.Fatal("Handler() did not serve the default instance's registry")
+	}
+}
+func TestRecordHedgeCandidate(t *testing.T) {
+	RecordHedgeCandidate("gonka24", "hedge-metric-marker", "won")
+	RecordHedgeCandidate("gonka24", "hedge-metric-marker", "lost")
+	RecordHedgeCandidate("dahl", "hedge-metric-marker", "aborted")
+
+	rec := httptest.NewRecorder()
+	Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body, _ := io.ReadAll(rec.Body)
+	for _, want := range []string{
+		`router_hedge_candidates_total{model="hedge-metric-marker",outcome="won",provider="gonka24"} 1`,
+		`router_hedge_candidates_total{model="hedge-metric-marker",outcome="lost",provider="gonka24"} 1`,
+		`router_hedge_candidates_total{model="hedge-metric-marker",outcome="aborted",provider="dahl"} 1`,
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("metrics body missing %s", want)
+		}
 	}
 }

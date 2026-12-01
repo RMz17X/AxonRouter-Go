@@ -8,7 +8,16 @@ import (
 var (
 	gonkaConcurrencyMu     sync.RWMutex
 	gonkaModelBlockedUntil = make(map[string]time.Time)
+	gonkaModelStrikes      = make(map[string]int)
 )
+
+// gonkaStallCooldowns is the escalation ladder for a model that keeps
+// saturating the same cluster: the first saturation costs the standing 10s,
+// a repeat within an unexpired observation costs 60s, and a chronic one is
+// parked for 5 minutes instead of being retried every 10 seconds forever
+// (the tiered-stall treatment OBF gives its egresses). One clean success
+// resets the ladder — see RecordGonkaModelSuccess.
+var gonkaStallCooldowns = []time.Duration{10 * time.Second, 60 * time.Second, 5 * time.Minute}
 
 // gonkaCacheKey builds the cooldown key. canonicalLockModel normalises the
 // model id but does not carry the provider, and two Gonka nodes run separate
@@ -20,17 +29,25 @@ func gonkaCacheKey(provider, model string) string {
 
 // RecordGonkaModelConcurrencyBlocked records that a model on a Gonka node
 // (dahl, gonka24) is saturated across that node's cluster, cooling it down
-// for the specified duration (default 10s). The key carries the provider id,
-// so two Gonka nodes serving the same model id cool down independently —
-// their clusters are separate.
-func RecordGonkaModelConcurrencyBlocked(provider, model string, duration time.Duration) {
+// on an escalating ladder (10s → 60s → 5min; see gonkaStallCooldowns). The
+// key carries the provider id, so two Gonka nodes serving the same model id
+// cool down independently — their clusters are separate.
+func RecordGonkaModelConcurrencyBlocked(provider, model string) time.Duration {
 	if model == "" {
-		return
-	}
-	if duration <= 0 {
-		duration = 10 * time.Second
+		return 0
 	}
 	key := gonkaCacheKey(provider, model)
+
+	gonkaConcurrencyMu.Lock()
+	gonkaModelStrikes[key]++
+	strikes := gonkaModelStrikes[key]
+	gonkaConcurrencyMu.Unlock()
+
+	idx := strikes - 1
+	if idx >= len(gonkaStallCooldowns) {
+		idx = len(gonkaStallCooldowns) - 1
+	}
+	duration := gonkaStallCooldowns[idx]
 	until := time.Now().Add(duration)
 
 	gonkaConcurrencyMu.Lock()
@@ -42,6 +59,7 @@ func RecordGonkaModelConcurrencyBlocked(provider, model string, duration time.Du
 		}
 	}
 	gonkaModelBlockedUntil[key] = until
+	return duration
 }
 
 // IsGonkaModelConcurrencyBlocked reports whether a model on a Gonka node is
@@ -76,9 +94,22 @@ func IsGonkaModelConcurrencyBlocked(provider, model string) bool {
 	return false
 }
 
+// RecordGonkaModelSuccess clears the escalation ladder for a model that just
+// served a real upstream success: whatever saturated it before is history.
+func RecordGonkaModelSuccess(provider, model string) {
+	if model == "" {
+		return
+	}
+	key := gonkaCacheKey(provider, model)
+	gonkaConcurrencyMu.Lock()
+	defer gonkaConcurrencyMu.Unlock()
+	delete(gonkaModelStrikes, key)
+}
+
 // ResetGonkaModelConcurrency clears the Gonka model concurrency cache (used in tests).
 func ResetGonkaModelConcurrency() {
 	gonkaConcurrencyMu.Lock()
 	defer gonkaConcurrencyMu.Unlock()
 	gonkaModelBlockedUntil = make(map[string]time.Time)
+	gonkaModelStrikes = make(map[string]int)
 }
