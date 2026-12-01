@@ -13,9 +13,9 @@ var (
 
 // gonkaStallCooldowns is the escalation ladder for a model that keeps
 // saturating the same cluster: the first saturation costs the standing 10s,
-// a repeat within an unexpired observation costs 60s, and a chronic one is
-// parked for 5 minutes instead of being retried every 10 seconds forever
-// (the tiered-stall treatment OBF gives its egresses). One clean success
+// a repeat saturation costs 60s, and a chronic one is parked for 5 minutes
+// instead of being retried every 10 seconds forever (the tiered-stall
+// treatment OBF gives its egresses). Strikes persist until a clean success
 // resets the ladder — see RecordGonkaModelSuccess.
 var gonkaStallCooldowns = []time.Duration{10 * time.Second, 60 * time.Second, 5 * time.Minute}
 
