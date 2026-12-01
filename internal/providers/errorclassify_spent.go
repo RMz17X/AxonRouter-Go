@@ -16,7 +16,6 @@ var spentCredentialMarkers = []string{
 	"insufficient_balance",
 	"insufficient balance",
 	"credit balance is too low",
-	"billing",
 	"payment required",
 	"invalid_api_key",
 	"invalid api key",
@@ -42,6 +41,16 @@ func classifySpentCredential(statusCode int, lowerError string, provider string)
 	if ownsCredentialPolicy(provider) {
 		return ErrorClassification{}, false
 	}
+	// A 402 that names insufficient account funds is model-scoped, not spent:
+	// on providers serving tiered models the account may still pay for other
+	// tiers, so only the model is parked (see isModelScopedError in the chat
+	// fallback, which pins this carve-out). The classifier runs first and its
+	// DeactivateKey verdict would otherwise make that carve-out unreachable.
+	// The exception mirrors the carve-out: "credits are exhausted" / "spending
+	// limit" means the balance itself is gone, so the generic rule applies.
+	if statusCode == 402 && isModelScopedFundsText(lowerError) {
+		return ErrorClassification{}, false
+	}
 	if statusCode == 402 {
 		return spentCredentialVerdict(), true
 	}
@@ -54,6 +63,19 @@ func classifySpentCredential(statusCode int, lowerError string, provider string)
 		}
 	}
 	return ErrorClassification{}, false
+}
+
+// isModelScopedFundsText mirrors the 402 carve-out in isModelScopedError
+// (chat fallback): insufficient account funds on a tiered-model provider parks
+// the model, it does not retire the connection — unless the text also says the
+// credits themselves are exhausted or a spending limit was hit.
+func isModelScopedFundsText(lowerError string) bool {
+	if !strings.Contains(lowerError, "insufficient account funds") &&
+		!strings.Contains(lowerError, "insufficient funds") {
+		return false
+	}
+	return !strings.Contains(lowerError, "credits are exhausted") &&
+		!strings.Contains(lowerError, "spending limit")
 }
 
 // ownedCredentialPolicy names the providers whose credential verdicts are decided

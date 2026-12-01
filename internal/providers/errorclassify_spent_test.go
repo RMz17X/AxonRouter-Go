@@ -21,6 +21,10 @@ func TestClassifySpentCredential(t *testing.T) {
 		{name: "429 is a throttle, not a dead key", status: http.StatusTooManyRequests, body: `{"error":{"message":"rate limit"}}`, want: false},
 		{name: "403 without a credential marker", status: http.StatusForbidden, body: `{"error":{"message":"region not supported"}}`, want: false},
 		{name: "500 is not a credential verdict", status: http.StatusInternalServerError, body: `{"error":{"message":"insufficient_quota"}}`, want: false},
+		{name: "402 insufficient account funds stays model-scoped", status: http.StatusPaymentRequired, body: `{"error":{"message":"Insufficient account funds"}}`, want: false},
+		{name: "402 insufficient funds stays model-scoped", status: http.StatusPaymentRequired, body: `{"error":{"message":"insufficient funds for this model"}}`, want: false},
+		{name: "402 insufficient funds but credits exhausted is spent", status: http.StatusPaymentRequired, body: `{"error":{"message":"insufficient funds: credits are exhausted"}}`, want: true},
+		{name: "403 billing address check is not a spent credential", status: http.StatusForbidden, body: `{"error":{"message":"billing address verification required"}}`, want: false},
 	}
 
 	for _, tt := range tests {
