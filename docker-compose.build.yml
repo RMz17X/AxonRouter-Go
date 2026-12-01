@@ -60,6 +60,9 @@ services:
       PORT: "3177"
       DATA_DIR: /data
       AXONROUTER_IN_CONTAINER: "1"
+      # Pass the image ref through so /api/version can name the deployment
+      # (the gateway cannot read its own image reference from inside).
+      AXONROUTER_IMAGE: axonrouter-go:local
       SHUTDOWN_GRACE_SECONDS: ${SHUTDOWN_GRACE_SECONDS:-30}
     ports:
       - "${PORT:-3177}:3177"
