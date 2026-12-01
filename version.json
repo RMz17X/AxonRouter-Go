@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.101",
-  "releaseNotes": "v1.10.101: Provider detail page leads with its primary action (#27), connections auto-disable on account_review / under review (#27), real upstream lastError preserved when the local breaker rejects (#27), and /api/version reports the published release honestly in a container with buildCommit/buildTime (#28). Note: tags v1.10.99 and v1.10.100 were cut outside a release and still carry VERSION 1.10.98, so the release number jumps to 1.10.101."
+  "latestVersion": "1.10.102",
+  "releaseNotes": "v1.10.102: A release tag must match the version inside it — the release workflow now refuses a tag whose name differs from VERSION, version.json or updater.CurrentVersion, or that is older than the highest existing tag (#29, including prerelease handling). A dashboard model test now reports what the provider actually said instead of the masked client-facing error (#30)."
 }

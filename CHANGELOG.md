@@ -1,5 +1,12 @@
 # Changelog
 
+## [v1.10.102] - 2026-12-01
+
+### Fixed
+
+- **A release tag must match the version inside it (#29).** `v1.10.99` and `v1.10.100` were cut outside a release PR and shipped `VERSION=1.10.98`, so two published images reported a version that was not their own. The release workflow now checks, on every `v*` tag, that the tag name equals `VERSION`, `version.json`'s `latestVersion` and `updater.CurrentVersion`, and that the tag is newer than the highest existing one. Prerelease tags are compared by their base version, so `v1.10.102-rc1` passes and the final `v1.10.102` after it is not rejected as older.
+- **A dashboard model test now reports what the provider actually said (#30).** The test reaches the provider by calling the gateway's own `/v1` lane over loopback, so it received the client-facing masking: `429` was relayed as `503 Upstream service temporarily busy, please retry`, and `402/403` as `503 … capacity temporarily exhausted`. A per-process diagnostic token (`X-Axonrouter-Diagnostic`, constant-time compared) marks the probe, and the chat layer relays the upstream status and body verbatim for it while client traffic keeps the retry-friendly verdict. Every response also carries `X-Axonrouter-Upstream-Status`, so a rewritten status can be shown as `HTTP 401 (relayed as 503)`.
+
 ## [v1.10.101] - 2026-12-01
 
 ### Changed
