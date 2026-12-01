@@ -58,7 +58,7 @@ func (h *ChatHandler) executeHedgedWaves(
 	hedgeDelay time.Duration,
 	maxAttempts int,
 ) error {
-	budget := h.hedgeAdmissionTimeout(provider)
+	budget := h.HedgeAdmissionTimeout(provider)
 	// One trip counter for the whole waves run: identical credential errors
 	// stay identical across waves, so wave 3 must not re-walk what wave 1
 	// already proved global.

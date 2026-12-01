@@ -314,7 +314,7 @@ func (h *ChatHandler) handleAccountFallback(
 		candidates := h.pickHedgeCandidates(allConns, provider, model, maxAttempts)
 		if len(candidates) > 1 {
 			log.InfoCtx(ctx, "hedging", "dispatching hedged request", "provider", provider, "model", model, "candidates", len(candidates), "delay", hedgeDelay)
-			hedgeErr := h.executeHedged(ctx, w, provider, model, "", "", body, isStream, translateResponse, endpoint, candidates, hedgeDelay, maxAttempts, h.hedgeAdmissionTimeout(provider), newHedgeAuthFailFast())
+			hedgeErr := h.executeHedged(ctx, w, provider, model, "", "", body, isStream, translateResponse, endpoint, candidates, hedgeDelay, maxAttempts, h.HedgeAdmissionTimeout(provider), newHedgeAuthFailFast())
 			if hedgeErr == nil {
 				return nil
 			}

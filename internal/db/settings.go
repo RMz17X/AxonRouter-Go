@@ -130,6 +130,13 @@ type ProviderStrategy struct {
 	HedgeDelayMs int `json:"hedgeDelayMs,omitempty"`
 	// HedgeMaxAttempts is the maximum number of parallel/speculative candidates.
 	HedgeMaxAttempts int `json:"hedgeMaxAttempts,omitempty"`
+	// HedgeAdmissionMs overrides the provider's hedge admission budget: how
+	// long the race may run before any candidate committed output, after
+	// which the client gets a retryable verdict instead of silence. Zero
+	// keeps the derived default (Gonka 30s, TokenHarbor 90s, others off);
+	// a negative value forces the budget off. The budget also switches the
+	// race to commit-on-first-write, so this one knob shapes both.
+	HedgeAdmissionMs *int `json:"hedgeAdmissionMs,omitempty"`
 }
 
 // CapacityAdapterEntry defines settings for an input-modality capability adapter pool.
