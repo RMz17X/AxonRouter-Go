@@ -85,6 +85,61 @@ jobs:
           VERSION_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: VERSION_HEAD_REF="$GITHUB_HEAD_REF" bash scripts/check-version-bump.sh
 
+      # A tag is a promise that the build inside it is that version. v1.10.99 and
+      # v1.10.100 were cut outside a release PR and carried VERSION 1.10.98, so two
+      # published images reported a version that was not their own. The PR guard
+      # above cannot see that: it keys on github.event.pull_request.base.sha, which
+      # is empty on a tag push.
+      # Prerelease tags (v1.10.102-rc1) carry the plain base version in the
+      # carriers, so the tag is compared by its base (suffix stripped) and the
+      # publish job still marks it prerelease. Newness is judged on the base
+      # first: a final release outranks any RC of the same base, and an RC
+      # outranks only an earlier RC of that base — plain `sort -V` gets this
+      # backwards (it sorts 1.10.102-rc1 *after* 1.10.102).
+      - name: Version guard (tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#v}"
+          base="${tag%%-*}"
+          file_version="$(tr -d '[:space:]' < VERSION)"
+          json_version="$(sed -n 's/.*"latestVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' version.json | head -n1)"
+          go_version="$(sed -n 's/.*CurrentVersion[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' internal/updater/updater.go | head -n1)"
+          echo "tag=$tag base=$base VERSION=$file_version version.json=$json_version updater=$go_version"
+          fail=0
+          [ "$base" = "$file_version" ] || { echo "error: tag v$tag (base $base) != VERSION $file_version"; fail=1; }
+          [ "$base" = "$json_version" ] || { echo "error: tag v$tag (base $base) != version.json latestVersion $json_version"; fail=1; }
+          [ "$base" = "$go_version" ] || { echo "error: tag v$tag (base $base) != updater.CurrentVersion $go_version"; fail=1; }
+          # A release must also be newer than the tags already published, so a
+          # mistyped tag cannot republish an older number.
+          prev="$(git tag --list 'v*' --sort=-v:refname | grep -v "^v${tag}$" | head -n1 || true)"
+          if [ -n "$prev" ]; then
+            echo "previous tag: $prev"
+            prev="${prev#v}"
+            prev_base="${prev%%-*}"
+            newest_base="$(printf '%s\n%s\n' "$prev_base" "$base" | sort -V | tail -n1)"
+            if [ "$newest_base" != "$base" ]; then
+              echo "error: v$tag is older than v$prev"; fail=1
+            elif [ "$prev_base" = "$base" ]; then
+              # Same base version: a final release outranks any RC of that base,
+              # and an RC outranks only an earlier RC of the same base.
+              case "$tag" in
+                *-*)
+                  case "$prev" in
+                    *-*)
+                      newest="$(printf '%s\n%s\n' "$prev" "$tag" | sort -V | tail -n1)"
+                      [ "$newest" = "$tag" ] || { echo "error: v$tag is older than v$prev"; fail=1; }
+                      ;;
+                    *)
+                      echo "error: v$tag is older than v$prev"; fail=1
+                      ;;
+                  esac
+                  ;;
+              esac
+            fi
+          fi
+          exit "$fail"
+
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
