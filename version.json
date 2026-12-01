@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.103",
-  "releaseNotes": "v1.10.103: A finished credential leaves routing, whatever provider it belongs to — 402 Payment Required, or a 401/403 naming a spent balance or revoked key, now disables the connection instead of parking it (#31, with model-scoped funds 402s and bare billing 403s kept out of the spent-credential rule). A provider with no active connection no longer reads as available, and the combo path uses the same classifier."
+  "latestVersion": "1.10.104",
+  "releaseNotes": "v1.10.104: Provider gonka24 — the second Gonka-network inference node (dahl's origin), wired end-to-end with a live /v1/models fetcher and the shared three-model catalogue (GLM-5.3-Flash, DeepSeek-V4-Flash, MiniMax-M2.7) (#32). The chat-layer Gonka mechanisms that existed only for dahl — per-model cluster-concurrency cooldown, speculative multi-account hedging, and the volatile stall policy — now cover both nodes, with per-node cooldown keys so the two clusters cool down independently."
 }

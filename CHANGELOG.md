@@ -1,5 +1,12 @@
 # Changelog
 
+## [v1.10.104] - 2026-12-01
+
+### Added
+
+- **Provider gonka24 — the second Gonka-network inference node (#32).** Dahl's origin, wired end-to-end: registry entry with a live `/v1/models` fetcher (`https://api.gonka24.com/v1/models`, openai), bearer auth to `https://api.gonka24.com/v1/chat/completions`, the shared three-model catalogue (GLM-5.3-Flash, DeepSeek-V4-Flash, MiniMax-M2.7), `ForwardOpenAI` executor registration, dashboard artwork and picker wiring. It replaces the ad-hoc `openai-compatible-chat-gonka24` custom node (retiring that node and re-homing its keys is a separate owner op).
+- **Gonka-node mechanism generalized (#32).** The chat-layer special cases that existed only for dahl — per-model cluster-concurrency cooldown (10s, process-local cache), speculative multi-account hedging (80ms stagger, rotating pool cursor), and the volatile-provider stall policy (30s stall / 3min bench) — now key on the closed-set predicate `providers.IsGonkaNode` and cover both dahl and gonka24. The concurrency cache key carries the provider id, so the two nodes' clusters cool down independently.
+
 ## [v1.10.103] - 2026-12-01
 
 ### Changed
