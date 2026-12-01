@@ -143,3 +143,96 @@ func TestPickHedgeCandidates(t *testing.T) {
 		t.Errorf("unexpected candidates picked: %v, %v", picked[0].ID, picked[1].ID)
 	}
 }
+
+// Gonka nodes get an admission budget like TokenHarbor: their 429s are
+// instant, so total silence is a stall, and the budget also moves the race
+// to commit-on-first-write (first token wins, not first header).
+func TestHedgeAdmissionTimeout_Gonka(t *testing.T) {
+	h := &ChatHandler{}
+	for _, tt := range []struct {
+		provider string
+		want     time.Duration
+	}{
+		{"dahl", 30 * time.Second},
+		{"gonka24", 30 * time.Second},
+		{"tokenharbor", 90 * time.Second},
+		{"deepseek", 0},
+	} {
+		if got := h.hedgeAdmissionTimeout(tt.provider); got != tt.want {
+			t.Errorf("hedgeAdmissionTimeout(%q) = %v, want %v", tt.provider, got, tt.want)
+		}
+	}
+}
+
+func TestHedgeAuthFailFast(t *testing.T) {
+	ue := func(status int, msg string) *upstreamError {
+		return &upstreamError{
+			StatusCode: status,
+			Body:       []byte(`{"error":{"message":"` + msg + `"}}`),
+		}
+	}
+
+	t.Run("three identical credential errors trip the threshold", func(t *testing.T) {
+		trips := newHedgeAuthFailFast()
+		for i := 0; i < hedgeAuthFailFastThreshold-1; i++ {
+			if trips.record(ue(http.StatusUnauthorized, "invalid api key")) {
+				t.Fatalf("tripped early at count %d", i+1)
+			}
+		}
+		if !trips.record(ue(http.StatusUnauthorized, "invalid api key")) {
+			t.Fatal("expected threshold trip on the third identical error")
+		}
+	})
+
+	t.Run("different messages never trip", func(t *testing.T) {
+		trips := newHedgeAuthFailFast()
+		for _, msg := range []string{"bad key", "key revoked", "no project"} {
+			if trips.record(ue(http.StatusUnauthorized, msg)) {
+				t.Fatal("differing messages must not accumulate into a trip")
+			}
+		}
+	})
+
+	t.Run("status is part of the identity", func(t *testing.T) {
+		trips := newHedgeAuthFailFast()
+		for i := 0; i < hedgeAuthFailFastThreshold-1; i++ {
+			trips.record(ue(http.StatusUnauthorized, "same sentence"))
+		}
+		if trips.record(ue(http.StatusForbidden, "same sentence")) {
+			t.Fatal("401 and 403 with the same text are different conditions")
+		}
+	})
+
+	t.Run("non-credential statuses are not counted", func(t *testing.T) {
+		trips := newHedgeAuthFailFast()
+		for i := 0; i < hedgeAuthFailFastThreshold+2; i++ {
+			if trips.record(ue(http.StatusTooManyRequests, "rate limited")) {
+				t.Fatal("429 must never trip the auth fail-fast")
+			}
+		}
+	})
+
+	t.Run("nil error is a no-op", func(t *testing.T) {
+		trips := newHedgeAuthFailFast()
+		if trips.record(nil) {
+			t.Fatal("nil upstream error must not trip")
+		}
+	})
+
+	t.Run("tripped reports the shared state", func(t *testing.T) {
+		trips := newHedgeAuthFailFast()
+		if trips.tripped() {
+			t.Fatal("fresh counter must not report tripped")
+		}
+		for i := 0; i < hedgeAuthFailFastThreshold; i++ {
+			trips.record(ue(http.StatusUnauthorized, "invalid api key"))
+		}
+		if !trips.tripped() {
+			t.Fatal("counter at threshold must report tripped")
+		}
+		var nilTrips *hedgeAuthFailFast
+		if nilTrips.tripped() || nilTrips.record(ue(http.StatusUnauthorized, "invalid api key")) {
+			t.Fatal("nil counter must never trip")
+		}
+	})
+}
