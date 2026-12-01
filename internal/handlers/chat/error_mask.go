@@ -137,6 +137,30 @@ func MaskClientFacingError(statusCode int, body []byte, rawRetryAfter string, is
 		}
 	}
 
+	// 3b. HTTP 503 Service Unavailable — including the local breaker's own
+	// synthesized verdict (forward.go resilienceAdmit, which fires before any
+	// upstream is contacted) — is relayed as a 429. A bare 503 reads as "the
+	// gateway is down" and CLI agents end the turn instead of retrying (the
+	// c9c4be7e4 agreement); 429 + Retry-After is the verdict their retry
+	// logic always handles. The real status stays on
+	// X-Axonrouter-Upstream-Status, and a dashboard probe gets the verbatim
+	// path in WriteUpstreamFailure instead of this mask.
+	if statusCode == http.StatusServiceUnavailable {
+		maskedStatus = http.StatusTooManyRequests
+		jsonBody, _ := json.Marshal(map[string]any{
+			"error": map[string]any{
+				"message": "Upstream provider is temporarily unavailable, please retry",
+				"type":    "rate_limit_error",
+				"code":    "upstream_rate_limited",
+			},
+		})
+		return MaskedClientError{
+			StatusCode: maskedStatus,
+			Body:       jsonBody,
+			RetryAfter: "1",
+		}
+	}
+
 	// 4. HTTP 404 Not Found on combos:
 	// If a specific combo member was 404 upstream, returning 404 to client makes it think
 	// the virtual combo model name itself doesn't exist on AxonRouter.

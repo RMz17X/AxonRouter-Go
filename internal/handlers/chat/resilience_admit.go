@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"axonrouter/proxy/internal/handlerutil"
 	"axonrouter/proxy/internal/providers"
 )
 
@@ -35,6 +36,15 @@ import (
 // failing provider anyway — the breaker only saves the round trip.
 func (h *ChatHandler) resilienceAdmit(ctx context.Context, provider string, cfg *providers.ProviderConfig) (func(), bool) {
 	if h.Resilience == nil {
+		return func() {}, true
+	}
+	// A dashboard diagnostic probe must never be answered by the breaker:
+	// its whole purpose is to test whether the provider recovered, and a
+	// breaker answering in its place — with a synthesized 503 no upstream
+	// ever produced — leaves the operator no way to probe an open breaker
+	// back to health. Probes skip the semaphore too: one lightweight
+	// request cannot starve a pool.
+	if handlerutil.IsDiagnosticContext(ctx) {
 		return func() {}, true
 	}
 	account := resilienceAccountKey(cfg, h.apiKeyForResilience(cfg))

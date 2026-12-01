@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -72,5 +73,32 @@ func TestMaskClientFacingError_Combo404(t *testing.T) {
 	maskedDirect := MaskClientFacingError(http.StatusNotFound, rawBody, "", false)
 	if maskedDirect.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected 404 preserved for direct model 404, got %d", maskedDirect.StatusCode)
+	}
+}
+
+// A 503 — including the local breaker's synthesized verdict — must never
+// reach a client as a bare 503: CLI agents read it as "gateway down" and end
+// the turn (the c9c4be7e4 agreement). It relays as a retryable 429; the real
+// status stays on X-Axonrouter-Upstream-Status.
+func TestMaskClientFacingError503BecomesRetryable429(t *testing.T) {
+	body := []byte(`{"error":{"message":"provider temporarily unavailable","type":"server_error"}}`)
+	masked := MaskClientFacingError(http.StatusServiceUnavailable, body, "", false)
+	if masked.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("masked status = %d, want 429", masked.StatusCode)
+	}
+	if masked.RetryAfter != "1" {
+		t.Errorf("retry-after = %q, want \"1\"", masked.RetryAfter)
+	}
+	var parsed struct {
+		Error struct {
+			Code string `json:"code"`
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(masked.Body, &parsed); err != nil {
+		t.Fatalf("masked body is not JSON: %v", err)
+	}
+	if parsed.Error.Code != "upstream_rate_limited" || parsed.Error.Type != "rate_limit_error" {
+		t.Errorf("masked error = code %q type %q, want upstream_rate_limited / rate_limit_error", parsed.Error.Code, parsed.Error.Type)
 	}
 }
