@@ -49,6 +49,24 @@ func isMiniMaxH3ImageRequest(provider, model, endpoint string) bool {
 		(endpoint == "/v1/images/generations" || endpoint == "/images/generations")
 }
 
+// isMiniMaxH3ImageEditsRequest reports whether an images-edits request names
+// the MiniMax H3-Image lane. MiniMax's matrix account API (the mavis MCP
+// tool this lane drives) is text-to-image only — image_synthesize takes no
+// reference images — while MiniMax's official edit API
+// (api.minimax.io/v1/images/edits) needs a platform API key the OAuth mavis
+// accounts do not carry. Such a request must be refused honestly here
+// instead of falling through to the generic forwarder, which would POST the
+// mavis credential to the platform endpoint and come back with a confusing
+// 401 "login fail".
+func isMiniMaxH3ImageEditsRequest(provider, model, endpoint string) bool {
+	return isMiniMaxH3Image(provider, model) &&
+		(endpoint == "/v1/images/edits" || endpoint == "/images/edits")
+}
+
+// miniMaxImageEditsUnsupported is the client-facing refusal for edits on the
+// MiniMax H3-Image lane.
+const miniMaxImageEditsUnsupported = "image edits are not supported for MiniMax-H3-Image on this lane: the MiniMax matrix account API is text-to-image only; reference-image editing needs a MiniMax platform API key (api.minimax.io/v1/images/edits)"
+
 func validateMiniMaxImageBody(body []byte, model string) error {
 	if !miniMaxH3ImageModels[model] {
 		return fmt.Errorf("unsupported MiniMax image model %q", model)
