@@ -86,6 +86,11 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	}
 
 	ctx := handlerutil.WithSessionID(r.Context(), handlerutil.ExtractSessionID(r))
+	if handlerutil.IsDiagnosticRequest(r) {
+		// A dashboard model test: failures are relayed verbatim (see
+		// WriteUpstreamFailure) so the operator sees the provider's own words.
+		ctx = handlerutil.MarkDiagnostic(ctx)
+	}
 	ctx = withTokenSaverCache(ctx)
 	// Provider-scope limit state travels with the request: what one attempt
 	// learns (this provider is full) must steer the next one, and must not
@@ -281,12 +286,10 @@ func (h *ChatHandler) handleSingleModel(ctx context.Context, w http.ResponseWrit
 			if ue.Header != nil {
 				rawRetryAfter = ue.Header.Get("Retry-After")
 			}
-			masked := MaskClientFacingError(ue.StatusCode, ue.Body, rawRetryAfter, false)
-			if masked.RetryAfter != "" {
-				cw.Header().Set("Retry-After", masked.RetryAfter)
-			}
-			cw.WriteHeader(masked.StatusCode)
-			cw.Write(masked.Body)
+			// A dashboard model test asks what the provider actually said, so
+			// the probe gets the upstream status and body unmasked; client
+			// traffic keeps the retry-friendly verdict.
+			WriteUpstreamFailure(cw, ctx, ue, false, rawRetryAfter)
 			return
 		}
 		// The generic 502 is the one failure a client cannot act on and the
@@ -404,6 +407,11 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ctx := handlerutil.WithSessionID(r.Context(), handlerutil.ExtractSessionID(r))
+	if handlerutil.IsDiagnosticRequest(r) {
+		// A dashboard model test: failures are relayed verbatim (see
+		// WriteUpstreamFailure) so the operator sees the provider's own words.
+		ctx = handlerutil.MarkDiagnostic(ctx)
+	}
 	ctx = withTokenSaverCache(ctx)
 	ctx = withProviderLimitState(ctx)
 	ctx = translator.WithRequestedModel(ctx, stripModelContextMarker(modelName))
@@ -500,12 +508,10 @@ func (h *ChatHandler) handleMessagesSingleModel(ctx context.Context, w http.Resp
 			if ue.Header != nil {
 				rawRetryAfter = ue.Header.Get("Retry-After")
 			}
-			masked := MaskClientFacingError(ue.StatusCode, ue.Body, rawRetryAfter, false)
-			if masked.RetryAfter != "" {
-				cw.Header().Set("Retry-After", masked.RetryAfter)
-			}
-			cw.WriteHeader(masked.StatusCode)
-			cw.Write(masked.Body)
+			// A dashboard model test asks what the provider actually said, so
+			// the probe gets the upstream status and body unmasked; client
+			// traffic keeps the retry-friendly verdict.
+			WriteUpstreamFailure(cw, ctx, ue, false, rawRetryAfter)
 			return
 		}
 		// The structured line is what makes this failure attributable; see

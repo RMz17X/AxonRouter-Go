@@ -29,8 +29,8 @@ import (
 
 	"axonrouter/proxy/internal/handlers/shared"
 	"axonrouter/proxy/internal/handlerutil"
-	internalproxy "axonrouter/proxy/internal/proxy"
 	"axonrouter/proxy/internal/providers"
+	internalproxy "axonrouter/proxy/internal/proxy"
 )
 
 type v1betaModelEntry struct {

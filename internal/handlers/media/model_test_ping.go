@@ -103,6 +103,10 @@ func (h *MediaHandler) probeModel(r *http.Request, model, kind string) testModel
 	ctx, cancel := context.WithTimeout(r.Context(), testModelTimeout)
 	defer cancel()
 	ctx = handlerutil.WithProbeContext(ctx)
+	// The probe is the dashboard asking "what did the provider say?". Marking it
+	// keeps the chat layer from masking the upstream status and body — the mask
+	// exists for client tools, not for the person debugging a model.
+	ctx = handlerutil.MarkDiagnostic(ctx)
 
 	probe, err := http.NewRequestWithContext(ctx, http.MethodPost, probePath(kind), payload.body)
 	if err != nil {
@@ -298,7 +302,10 @@ type testModelResult struct {
 	Error     string `json:"error,omitempty"`
 	Blocked   bool   `json:"blocked,omitempty"`
 	ResetAt   string `json:"resetAt,omitempty"`
-	// The provider's own verdict, for the credential rule below.
+	// Operator detail. The client-facing lane masks upstream verdicts (429 and
+	// 402/403 become a 503 sentence) so tools retry instead of blaming the
+	// account; the dashboard needs the opposite: which status the provider
+	// answered with, how long it asked us to wait, and what it actually said.
 	UpstreamStatus       int    `json:"upstreamStatus,omitempty"`
 	RetryAfter           string `json:"retryAfter,omitempty"`
 	RawBody              string `json:"rawBody,omitempty"`
@@ -324,11 +331,16 @@ func readProbeResult(rec *httptest.ResponseRecorder, kind string) testModelResul
 		errText := probeErrorText(body, parsed)
 		res := testModelResult{
 			Status:         status,
-			UpstreamStatus: status,
+			UpstreamStatus: upstreamStatusOf(rec, status),
 			RetryAfter:     rec.Header().Get("Retry-After"),
-			RawBody:        strings.TrimSpace(string(body)),
+			RawBody:        truncateProbeBody(body),
 			Error:          "HTTP " + strconv.Itoa(status) + probeDetail(errText),
 		}
+		label := "HTTP " + strconv.Itoa(res.UpstreamStatus)
+		if res.UpstreamStatus != status {
+			label += " (relayed as " + strconv.Itoa(status) + ")"
+		}
+		res.Error = label + probeDetail(errText)
 		if resetAt, blocked := cooldownVerdict(errText); blocked {
 			res.Blocked = true
 			res.ResetAt = resetAt
@@ -337,6 +349,29 @@ func readProbeResult(rec *httptest.ResponseRecorder, kind string) testModelResul
 	}
 
 	return verdictForKind(kind, parsed, status)
+}
+
+// upstreamStatusOf reads the provider's own status out of the relay header the
+// chat layer always sets, falling back to the recorder's status when the kind's
+// handler wrote its own error without going through the relay.
+func upstreamStatusOf(rec *httptest.ResponseRecorder, fallback int) int {
+	if raw := rec.Header().Get("X-Axonrouter-Upstream-Status"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n
+		}
+	}
+	return fallback
+}
+
+// truncateProbeBody keeps the raw upstream answer readable in the dashboard and
+// bounded on the wire.
+func truncateProbeBody(body []byte) string {
+	const limit = 2000
+	text := strings.TrimSpace(string(body))
+	if len(text) > limit {
+		return text[:limit] + "…"
+	}
+	return text
 }
 
 func hasReceivedFirstToken(body []byte) bool {
