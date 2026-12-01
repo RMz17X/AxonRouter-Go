@@ -34,9 +34,12 @@ func TestAggregatorProviders(t *testing.T) {
 		},
 		{
 			// gonka24 is the second Gonka-network node (dahl's origin). Same
-			// cluster software, same three-model catalogue, no extra alias.
+			// cluster software and three-model catalogue, but its ids are bare
+			// and lowercase (glm-5.3-flash) where dahl prefixes the vendor
+			// (zai-org/GLM-5.3-Flash) — verified live against /v1/models with
+			// a harvested key on 2026-12-01.
 			id: "gonka24", baseURL: "https://api.gonka24.com/v1/chat/completions",
-			models:     []string{"zai-org/GLM-5.3-Flash", "deepseek-ai/DeepSeek-V4-Flash-0731", "MiniMaxAI/MiniMax-M2.7"},
+			models:     []string{"glm-5.3-flash", "deepseek-v4-flash-0731", "minimax-m2.7"},
 			modelsList: "https://api.gonka24.com/v1/models", wantFetcher: true,
 		},
 		{

@@ -42,6 +42,7 @@ type Metrics struct {
 	RateLimitQueue     *prometheus.HistogramVec
 	GuardrailDecisions *prometheus.CounterVec
 	GuardrailEval      *prometheus.HistogramVec
+	HedgeCandidates    *prometheus.CounterVec
 }
 
 // latencyBuckets span a fast cached token (50ms) to a very slow streamed turn
@@ -111,11 +112,16 @@ func New() *Metrics {
 			Help:    "Time spent scanning content against the guardrail detectors.",
 			Buckets: []float64{0.0001, 0.00025, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.1, 1},
 		}, []string{"direction"}),
+		HedgeCandidates: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "router_hedge_candidates_total",
+			Help: "Hedged race candidates by outcome: won (committed output), lost (failed or superseded), aborted (race ended by admission budget or auth fail-fast). Cancelled losers that never report are not counted, so won / (won+lost+aborted) approximates the hedge win rate.",
+		}, []string{"provider", "model", "outcome"}),
 	}
 	reg.MustRegister(
 		m.RequestsTotal, m.RequestDuration, m.TimeToFirstToken,
 		m.TokensTotal, m.CostMicros, m.Fallbacks, m.UpstreamErrors,
 		m.RateLimitRejects, m.RateLimitQueue, m.GuardrailDecisions, m.GuardrailEval,
+		m.HedgeCandidates,
 	)
 	return m
 }
@@ -292,4 +298,16 @@ func StatusLabel(status int) string {
 		return unknownLabel
 	}
 	return Label(strconv.Itoa(status))
+}
+
+// RecordHedgeCandidate counts one hedged race candidate outcome. See the
+// HedgeCandidates help text for what each outcome means and how the win
+// rate is derived.
+func RecordHedgeCandidate(provider, model, outcome string) {
+	Default().RecordHedgeCandidate(provider, model, outcome)
+}
+
+// RecordHedgeCandidate counts one hedged race candidate outcome on m.
+func (m *Metrics) RecordHedgeCandidate(provider, model, outcome string) {
+	m.HedgeCandidates.WithLabelValues(Label(provider), Label(model), Label(outcome)).Inc()
 }

@@ -517,8 +517,7 @@ func (h *ChatHandler) handleAccountFallback(
 				"conn", connObj.ID, "provider", provider, "model", model)
 			cooldownSec := 30
 			if providers.IsGonkaNode(provider) {
-				cooldownSec = 10
-				RecordGonkaModelConcurrencyBlocked(provider, model, time.Duration(cooldownSec)*time.Second)
+				cooldownSec = int(RecordGonkaModelConcurrencyBlocked(provider, model).Seconds())
 			}
 			lockKey := canonicalLockModel(provider, model)
 			_ = h.Repo.LockConnectionModel(connObj.ID, lockKey, cooldownSec, 1)

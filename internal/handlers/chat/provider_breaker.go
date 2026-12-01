@@ -157,6 +157,11 @@ func RecordProviderModelSuccess(provider, model string) {
 	if provider == "" || model == "" {
 		return
 	}
+	// A real success proves the model is serving again on this node, so the
+	// Gonka stall-escalation ladder for it starts from the bottom.
+	if providers.IsGonkaNode(provider) {
+		RecordGonkaModelSuccess(provider, model)
+	}
 	now := time.Now()
 	key := providerBreakerKey(provider, model)
 	closed := false
