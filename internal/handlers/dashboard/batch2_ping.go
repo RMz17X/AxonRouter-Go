@@ -26,6 +26,11 @@ type pingResult struct {
 	Error     *string `json:"error"`
 	Status    *int    `json:"status,omitempty"`
 	Note      string  `json:"note,omitempty"`
+	// Operator detail: the provider's own status, wait and body. The probe is
+	// marked diagnostic, so the relay hands these through unmasked.
+	UpstreamStatus int    `json:"upstreamStatus,omitempty"`
+	RetryAfter     string `json:"retryAfter,omitempty"`
+	RawBody        string `json:"rawBody,omitempty"`
 }
 
 var pingHTTPClient = &http.Client{Timeout: 15 * time.Second}
@@ -139,7 +144,15 @@ func (h *DashboardHandler) pingModelByKind(ctx context.Context, origin, fullMode
 		if detail != "" {
 			message += ": " + truncateRunes(detail, limit)
 		}
-		return pingFailure(latencyMs, status, message), nil
+		failure := pingFailure(latencyMs, status, message)
+		if raw := resp.Header.Get(upstreamStatusHeader); raw != "" {
+			if n, convErr := strconv.Atoi(raw); convErr == nil {
+				failure.UpstreamStatus = n
+			}
+		}
+		failure.RetryAfter = resp.Header.Get("Retry-After")
+		failure.RawBody = truncateRunes(strings.TrimSpace(string(rawText)), 2000)
+		return failure, nil
 	}
 
 	switch kind {

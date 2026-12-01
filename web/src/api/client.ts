@@ -2051,7 +2051,21 @@ export const api = {
    * for a plain LLM model.
    */
   testModel: (model: string, kind?: string) =>
-    request<{ ok: boolean; error?: string; note?: string; latencyMs?: number; status?: number; blocked?: boolean; resetAt?: string }>('/api/models/test', {
+    request<{
+      ok: boolean
+      error?: string
+      note?: string
+      latencyMs?: number
+      status?: number
+      blocked?: boolean
+      resetAt?: string
+      /** The provider's own status, when a relay rewrote it for clients. */
+      upstreamStatus?: number
+      /** The provider's Retry-After, verbatim. */
+      retryAfter?: string
+      /** The upstream body, truncated — what the provider actually said. */
+      rawBody?: string
+    }>('/api/models/test', {
       method: 'POST',
       body: JSON.stringify({ model, kind }),
     }),
