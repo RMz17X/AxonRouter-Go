@@ -781,3 +781,46 @@ Where this section and an older habit disagree, this section wins.
    standing release publisher for this repo; how a tag push divides
    publishing between Travis and the `release.yml` publish leg is
    the owner's decision at the first real release.
+7. **Release severity — low / medium / hard / critical (owner rule, 2026-12-02).**
+   Every PR merged since the last release carries a severity, assigned by
+   the reviewing agent from the diff and its real impact — never from the
+   PR title alone, except for the explicit author signal below. The
+   severity of a release is the highest severity among the PRs it
+   contains. The severity decides WHEN the release is cut:
+   - **low** — No user-facing behavior change: docs, comments, dead-code
+     removal, test-only changes, copy. Batches into the next release;
+     counts toward the 3-PR minimum.
+   - **medium** — A normal change: a new feature, a bug fix with a
+     workaround available, a UI improvement, a non-breaking refactor.
+     Batches into the next release; counts toward the 3-PR minimum.
+   - **hard** — Significant user-facing impact with no workaround, but the
+     gateway keeps serving: one provider broken, a widely used model path
+     regressed, a dashboard workflow unusable, a performance regression on
+     the small box (§4.G). Batches into the next release; counts toward
+     the 3-PR minimum. A hard PR does NOT trigger an immediate release
+     on its own.
+   - **critical** — MUST release as soon as possible ("rilis secepatnya").
+     Any ONE of these makes a PR critical:
+     - A security vulnerability: auth bypass, credential / secret / token
+       leak (including into logs), SSRF / RCE, privilege escalation, or a
+       scope / tenant isolation break.
+     - Data loss or corruption: usage / ledger rows lost or misattributed,
+       connections or combos deleted or corrupted, billing / quota
+       accounting wrong.
+     - The gateway cannot serve: `/v1` chat completions failing for all
+       providers, a startup crash, a panic in a hot path, the database
+       unreachable at boot.
+     - Authentication broken for everyone: sign-in, the OAuth device flow,
+       or session handling failing across providers.
+     - The PR title contains "rilis secepatnya" (case-insensitive;
+       "rilis secepat nya" also counts) — the author declares the change
+       urgent. The title signal alone is enough; the reviewer still records
+       WHY it is critical in the review.
+   - **Release rule.** A release is cut when EITHER condition holds:
+     (a) at least 3 PRs have merged since the last release (low, medium
+     and hard all count), OR (b) any PR merged since the last release is
+     critical — then the release is cut immediately, without waiting for
+     3. A critical PR never waits for the batch.
+   - **Record it.** The review report states each PR's severity with one
+     line of justification, and the release notes name the critical PR(s)
+     when a release was triggered by (b).
