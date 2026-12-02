@@ -117,6 +117,28 @@ func MaskClientFacingError(statusCode int, body []byte, rawRetryAfter string, is
 		}
 	}
 
+	// 2b. HTTP 401 Unauthorized from the upstream: the account behind the gateway
+	// is dead or its token expired — not the caller's key. Relayed as a 401, a CLI
+	// reads "your API key is invalid", stops the turn and asks the user to
+	// re-authenticate against a key that was never the problem. It takes the same
+	// retryable lane as the other refusals, with the real status kept in
+	// X-Axonrouter-Upstream-Status for the operator.
+	if statusCode == http.StatusUnauthorized {
+		maskedStatus = http.StatusTooManyRequests
+		jsonBody, _ := json.Marshal(map[string]any{
+			"error": map[string]any{
+				"message": "Upstream provider rejected its own credential for this request, please retry",
+				"type":    "rate_limit_error",
+				"code":    "upstream_auth_failed",
+			},
+		})
+		return MaskedClientError{
+			StatusCode: maskedStatus,
+			Body:       jsonBody,
+			RetryAfter: "1",
+		}
+	}
+
 	// 3. HTTP 402 Payment Required or 403 Forbidden (insufficient balance / quota wall / WAF block):
 	// Retryable for the client, never a 5xx — a 503 made agents end the turn with "gateway down".
 	// The wording does not blame the client's own key, and the code names the upstream so the

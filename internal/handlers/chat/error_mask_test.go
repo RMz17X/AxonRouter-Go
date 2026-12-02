@@ -102,3 +102,25 @@ func TestMaskClientFacingError503BecomesRetryable429(t *testing.T) {
 		t.Errorf("masked error = code %q type %q, want upstream_rate_limited / rate_limit_error", parsed.Error.Code, parsed.Error.Type)
 	}
 }
+
+// TestMaskClientFacingError_401 pins that an upstream 401 never reaches the
+// client as a 401: that status means "your key is invalid" to a CLI, and the key
+// it names is not the one that failed. The retryable lane keeps the client
+// moving; the operator still sees the real status on the response header.
+func TestMaskClientFacingError_401(t *testing.T) {
+	raw := []byte(`{"error":"unauthorized","message":"Invalid API key"}`)
+	masked := MaskClientFacingError(http.StatusUnauthorized, raw, "", false)
+
+	if masked.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429", masked.StatusCode)
+	}
+	if masked.RetryAfter != "1" {
+		t.Errorf("Retry-After = %q, want 1", masked.RetryAfter)
+	}
+	if strings.Contains(string(masked.Body), "Invalid API key") {
+		t.Errorf("the upstream sentence leaked to the client: %s", string(masked.Body))
+	}
+	if !strings.Contains(string(masked.Body), "upstream_auth_failed") {
+		t.Errorf("expected upstream_auth_failed code, got %s", string(masked.Body))
+	}
+}
