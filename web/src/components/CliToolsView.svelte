@@ -13,7 +13,7 @@
     X
   } from 'lucide-svelte'
   import { copyToClipboard } from '../lib/clipboard'
-  import { api, type APIKey, type Combo, type ProviderConnection, type ProviderNode } from '../api/client'
+  import { api, type APIKey, type Combo, type ProviderNode } from '../api/client'
   import ModelPickerModal from './combos/ModelPickerModal.svelte'
   import type { PickerModel } from './combos/pickerData'
   import HermesToolCard from './cli-tools/HermesToolCard.svelte'
@@ -107,7 +107,6 @@
   // Code take one name per tier (model/sonnet/opus/haiku/fable), not a
   // single global model. Connections + combos load lazily on first open.
   let pickerField = $state<string | null>(null)
-  let pickerConnections = $state<ProviderConnection[]>([])
   let pickerCombos = $state<Combo[]>([])
   let pickerNodes = $state<ProviderNode[]>([])
   // The picker opens only once its data is actually in hand. Opening it
@@ -119,21 +118,13 @@
   // the first Pick click pays the load, with the button showing it.
   let pickerOpeningField = $state<string | null>(null)
   let pickerDataPromise: Promise<void> | null = null
-  const pickerDataDone = { connections: false, combos: false, nodes: false }
+  const pickerDataDone = { combos: false, nodes: false }
   function ensurePickerData(): Promise<void> {
-    if (pickerDataDone.connections && pickerDataDone.combos && pickerDataDone.nodes) {
+    if (pickerDataDone.combos && pickerDataDone.nodes) {
       return Promise.resolve()
     }
     if (pickerDataPromise) return pickerDataPromise
     pickerDataPromise = (async () => {
-      if (!pickerDataDone.connections) {
-        try {
-          pickerConnections = await api.getConnections()
-          pickerDataDone.connections = true
-        } catch {
-          /* retried on the next open; picker still offers the rest */
-        }
-      }
       if (!pickerDataDone.combos) {
         try {
           pickerCombos = await api.getCombos()
@@ -1196,7 +1187,6 @@
   <ModelPickerModal
     isOpen={pickerField !== null}
     target="combo"
-    connections={pickerConnections}
     combos={pickerCombos}
     providerNodes={pickerNodes}
     addedModelValues={pickerField ? [mapping[pickerField] ?? ''] : []}
