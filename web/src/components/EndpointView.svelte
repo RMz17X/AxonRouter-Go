@@ -204,13 +204,12 @@
       // switch that only onMount populates keeps showing the value the operator
       // last pressed rather than the one the server stored — which is exactly
       // what a rollback needs to undo.
-      if (typeof settings.tunnelWatchdogEnabled === 'boolean') {
-        tunnelWatchdogEnabled = settings.tunnelWatchdogEnabled
-      }
-      if (typeof settings.tailscaleWatchdogEnabled === 'boolean') {
-        tailscaleWatchdogEnabled = settings.tailscaleWatchdogEnabled
-      }
+      tunnelWatchdogEnabled = settings.tunnelWatchdogEnabled !== false
+      tailscaleWatchdogEnabled = settings.tailscaleWatchdogEnabled !== false
       hideUnusedTunnel = settings.hideUnusedTunnel === true
+      if (typeof settings.tunnelWorkerUrl === 'string') {
+        tunnelWorkerUrl = settings.tunnelWorkerUrl
+      }
     }
   })
 
@@ -261,27 +260,10 @@
     }
   }
 
-  // Load status
+  // Load status (settings are synced from App.svelte via the settings prop)
   async function loadStatus() {
     try {
-      const [settingsRes, tunnelRes] = await Promise.all([
-        api.getSettings().catch(() => null),
-        api.getTunnelStatus().catch(() => null)
-      ])
-
-      if (settingsRes) {
-        requireApiKey = !!settingsRes.requireApiKey
-        tunnelDashboardAccess = !!settingsRes.tunnelDashboardAccess
-        // Absent means on: the watchdog is the default behaviour, and an
-        // operator who never touched the setting must not have it silently
-        // off because a missing key read as false.
-        tunnelWatchdogEnabled = settingsRes.tunnelWatchdogEnabled !== false
-        tailscaleWatchdogEnabled = settingsRes.tailscaleWatchdogEnabled !== false
-        hideUnusedTunnel = settingsRes.hideUnusedTunnel === true
-        tunnelWorkerUrl = settingsRes.tunnelWorkerUrl || ''
-        if (typeof settingsRes.requireLogin === 'boolean') requireLogin = settingsRes.requireLogin
-        if (typeof settingsRes.hasPassword === 'boolean') hasPassword = settingsRes.hasPassword
-      }
+      const tunnelRes = await api.getTunnelStatus().catch(() => null)
       if (tunnelRes) {
         applyTunnelStatus(tunnelRes)
       }
@@ -431,28 +413,29 @@
     }, 2000)
   }
 
-  // Toggle Require API Key
-  async function toggleRequireApiKey(value: boolean) {
-    requireApiKey = value
+  async function patchBooleanSetting(
+    patch: Partial<Settings>,
+    applyLocal: (v: boolean) => void,
+    value: boolean,
+    label: string,
+    refreshAfter = false
+  ) {
+    applyLocal(value)
     try {
-      await api.updateSettings({ requireApiKey: value })
-      onRefresh?.()
+      await api.updateSettings(patch)
+      if (refreshAfter) onRefresh?.()
     } catch (err) {
-      requireApiKey = !value
-      notifications.error(`Failed to update requireApiKey: ${err instanceof Error ? err.message : String(err)}`)
+      applyLocal(!value)
+      notifications.error(`Failed to update ${label}: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
-  // Toggle Tunnel Dashboard Access
-  async function toggleTunnelDashboardAccess(value: boolean) {
-    tunnelDashboardAccess = value
-    try {
-      await api.updateSettings({ tunnelDashboardAccess: value })
-      onRefresh?.()
-    } catch (err) {
-      tunnelDashboardAccess = !value
-      notifications.error(`Failed to update tunnelDashboardAccess: ${err instanceof Error ? err.message : String(err)}`)
-    }
+  function toggleRequireApiKey(value: boolean) {
+    return patchBooleanSetting({ requireApiKey: value }, (v) => (requireApiKey = v), value, 'requireApiKey', true)
+  }
+
+  function toggleTunnelDashboardAccess(value: boolean) {
+    return patchBooleanSetting({ tunnelDashboardAccess: value }, (v) => (tunnelDashboardAccess = v), value, 'tunnelDashboardAccess', true)
   }
 
   // Human-readable name of the method currently in use, for the switch
@@ -514,14 +497,8 @@
   // Toggle the Cloudflare watchdog. Persisted immediately: the running
   // watchdog reads the setting on its next tick, so the change takes effect
   // without a gateway restart.
-  async function toggleTunnelWatchdog(value: boolean) {
-    tunnelWatchdogEnabled = value
-    try {
-      await api.updateSettings({ tunnelWatchdogEnabled: value })
-    } catch (err) {
-      tunnelWatchdogEnabled = !value
-      notifications.error(`Failed to update Cloudflare auto-reconnect: ${err instanceof Error ? err.message : String(err)}`)
-    }
+  function toggleTunnelWatchdog(value: boolean) {
+    return patchBooleanSetting({ tunnelWatchdogEnabled: value }, (v) => (tunnelWatchdogEnabled = v), value, 'Cloudflare auto-reconnect')
   }
 
   // Whether the form differs from the running tunnel. A change means Start has
@@ -572,29 +549,12 @@
   // Toggle the Tailscale watchdog. A separate setting from the Cloudflare one:
   // an operator may supervise one expose path themselves and want the other
   // looked after, and a single switch would force both on or both off.
-  async function toggleTailscaleWatchdog(value: boolean) {
-    tailscaleWatchdogEnabled = value
-    try {
-      await api.updateSettings({ tailscaleWatchdogEnabled: value })
-    } catch (err) {
-      tailscaleWatchdogEnabled = !value
-      notifications.error(`Failed to update Tailscale auto-reconnect: ${err instanceof Error ? err.message : String(err)}`)
-    }
+  function toggleTailscaleWatchdog(value: boolean) {
+    return patchBooleanSetting({ tailscaleWatchdogEnabled: value }, (v) => (tailscaleWatchdogEnabled = v), value, 'Tailscale auto-reconnect')
   }
 
-  // Toggle whether an idle expose row disappears. The optimistic flip and the
-  // rollback match the watchdog toggles: the switch moves the moment it is
-  // pressed, and a failed write puts it back rather than leaving the UI
-  // claiming a state the server never stored.
-  async function toggleHideUnusedTunnel(value: boolean) {
-    hideUnusedTunnel = value
-    try {
-      await api.updateSettings({ hideUnusedTunnel: value })
-      onRefresh?.()
-    } catch (err) {
-      hideUnusedTunnel = !value
-      notifications.error(`Failed to update hide unused tunnel: ${err instanceof Error ? err.message : String(err)}`)
-    }
+  function toggleHideUnusedTunnel(value: boolean) {
+    return patchBooleanSetting({ hideUnusedTunnel: value }, (v) => (hideUnusedTunnel = v), value, 'hide unused tunnel', true)
   }
   // Reset the mapping service to the default. Clearing the setting on the server
   // is what restores it — the backend treats an empty value as "use the

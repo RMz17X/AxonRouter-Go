@@ -20,6 +20,7 @@
   import { notifications } from '../../lib/notifications'
   import { copyToClipboard } from '../../lib/clipboard'
   import Card from '../../lib/ui/Card.svelte'
+  import ConfirmModal from '../../lib/ui/ConfirmModal.svelte'
   import Menu from '../../lib/ui/Menu.svelte'
   import MenuItem from '../../lib/ui/MenuItem.svelte'
   import ApiKeyPolicyModal from './ApiKeyPolicyModal.svelte'
@@ -467,27 +468,51 @@
     })
   }
 
-  function handleRotate(k: APIKey) {
-    // Rotating invalidates the current secret immediately, so it is confirmed
-    // rather than fired from a menu click.
-    if (!confirm(`Replace the secret for "${keyLabel(k)}"? The current key stops working immediately.`))
-      return
-    return runExclusive(k.id, async () => {
-      await api.rotateApiKey(k.id)
-      // The row's displayed secret is stale the moment it is replaced; drop the
-      // reveal so the old value cannot linger on screen.
-      if (shownKeyIds.has(k.id)) toggleShow(k.id)
-      onRefresh?.()
-    })
+  let confirmDialog = $state<{
+    title: string
+    message: string
+    confirmText: string
+    onConfirm: () => Promise<unknown> | void
+  } | null>(null)
+  let confirmBusy = $state(false)
+
+  async function runConfirmedAction() {
+    if (!confirmDialog || confirmBusy) return
+    confirmBusy = true
+    try {
+      await confirmDialog.onConfirm()
+      confirmDialog = null
+    } finally {
+      confirmBusy = false
+    }
   }
 
-  async function handleDelete(k: APIKey) {
-    if (!confirm(`Permanently delete "${keyLabel(k)}"? This cannot be undone.`)) return
-    await runExclusive(k.id, async () => {
-      await api.deleteApiKey(k.id)
-      selectedIds = selectedIds.filter((id) => id !== k.id)
-      onRefresh?.()
-    })
+  function handleRotate(k: APIKey) {
+    confirmDialog = {
+      title: 'Rotate API Key',
+      message: `Replace the secret for "${keyLabel(k)}"? The current key stops working immediately.`,
+      confirmText: 'Rotate Key',
+      onConfirm: () =>
+        runExclusive(k.id, async () => {
+          await api.rotateApiKey(k.id)
+          if (shownKeyIds.has(k.id)) toggleShow(k.id)
+          onRefresh?.()
+        }),
+    }
+  }
+
+  function handleDelete(k: APIKey) {
+    confirmDialog = {
+      title: 'Delete API Key',
+      message: `Permanently delete "${keyLabel(k)}"? This cannot be undone.`,
+      confirmText: 'Delete',
+      onConfirm: () =>
+        runExclusive(k.id, async () => {
+          await api.deleteApiKey(k.id)
+          selectedIds = selectedIds.filter((id) => id !== k.id)
+          onRefresh?.()
+        }),
+    }
   }
 
 
@@ -518,8 +543,12 @@
       .map((id) => apiKeys.find((k) => k.id === id))
       .filter((k): k is APIKey => Boolean(k))
       .map(keyLabel)
-    if (!confirm(`Delete ${names.length} key(s)? ${names.join(', ')}. This cannot be undone.`)) return
-    return runBatchAction('deleted', (id) => api.deleteApiKey(id))
+    confirmDialog = {
+      title: 'Delete Selected Keys',
+      message: `Delete ${names.length} key(s)? ${names.join(', ')}. This cannot be undone.`,
+      confirmText: `Delete (${names.length})`,
+      onConfirm: () => runBatchAction('deleted', (id) => api.deleteApiKey(id)),
+    }
   }
 
  </script>
@@ -1233,3 +1262,15 @@
     }}
   />
 {/if}
+
+<ConfirmModal
+  isOpen={!!confirmDialog}
+  title={confirmDialog?.title || 'Confirm'}
+  message={confirmDialog?.message || ''}
+  confirmText={confirmDialog?.confirmText || 'Confirm'}
+  loading={confirmBusy}
+  onClose={() => {
+    if (!confirmBusy) confirmDialog = null
+  }}
+  onConfirm={runConfirmedAction}
+/>
