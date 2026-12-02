@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.110",
-  "releaseNotes": "v1.10.110: frontend audit cleanup removes the duplicate settings fetch and native confirm dialogs (#43, low); dashboard self-calls now dial the local listener instead of the public origin (#44, hard); freebuff gains a model catalogue and agent routing transcribed from the CLI build (#45, medium)."
+  "latestVersion": "1.10.111",
+  "releaseNotes": "v1.10.111: freebuff session admission follows the CLI 0.2.x route and fingerprint (#46, medium); connections list serves a stale-while-revalidate snapshot with a bounded fatal sweep (#47, medium); model pickers stop pulling the full connections table (#48, medium); a dead freebuff token retires the account and upstream 401s no longer reach the client as 401s (#49, medium)."
 }

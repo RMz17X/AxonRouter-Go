@@ -1,5 +1,62 @@
 # Changelog
 
+## [v1.10.111] - 2026-12-02
+
+### Changed
+
+- **A dead Freebuff token retires the account instead of being retried.** The live
+  service answers a spent token with `401 {"error":"unauthorized","message":"Invalid API key"}`;
+  the extracted error text is the short code, so the account stayed active and every
+  later request paid the same round trip while the dashboard only showed `status: error`.
+  A 401 carrying `unauthorized` / `invalid api key` / `token expired` now disables the
+  connection through the classifier, matching what `probeFreebuff` already reported for
+  the same answer.
+
+### Fixed (client-facing)
+
+- **An upstream `401` no longer reaches the client as a `401`.** That status reads as "your API key is
+  invalid" to a CLI, and the key it names is not the one that failed — it is the gateway's upstream
+  account. It now takes the same retryable lane as the other refusals (`429` with `Retry-After: 1`,
+  `code: upstream_auth_failed`), while `X-Axonrouter-Upstream-Status: 401` and the diagnostic body
+  keep the real verdict for the operator. Verified end to end against a spent Freebuff token: client
+  `429`, header `401`, connection disabled in the same request.
+
+### Changed
+
+- **Model pickers no longer pull the full connections table.** `PersonaModal` and
+  `CliToolsView` fetched `GET /api/connections` unfiltered — 60,505 rows / 31 MB in
+  production — only to feed `resolveModelPickerGroups`, which derives the same
+  provider set and account counts from `providerStats` that `loadPickerExtras`
+  already fetches when the picker opens. The fetch and its state are removed from
+  both views; the picker builds identical groups from the stats.
+
+### Changed
+
+- **Connections list no longer re-reads the whole table on every call.** `GET
+  /api/connections` now serves the previous snapshot while one throttled
+  background reload refreshes it (stale-while-revalidate), so a syncer
+  writing every few seconds no longer makes each list call re-hydrate tens
+  of thousands of rows. Selection, locking and point lookups keep the strict
+  fresh-or-reload contract.
+- **Fatal-disable sweep skips rows it already judged clean.** Each
+  connection's data blob is fingerprinted (FNV-1a); an unchanged blob costs
+  one hash instead of a JSON unmarshal per request. The cache is bounded
+  (128k entries, pruned to 64k) and a changed blob is rescanned.
+- **Add-from-link modal reads per-provider pages** for its name-collision
+  check and model-catalogue donor lookup instead of fetching the unfiltered
+  connections list.
+
+### Changed
+
+- **Session admission uses the CLI's current route and fingerprint.** Admission moved to
+  `POST /api/v1/freebuff/session/admission` in the 0.2.x client, and the CLI sends a header set
+  this executor did not: `x-freebuff-client-version: 0.2.38`, `x-freebuff-wallet-spend-limit:
+  session`, `x-freebuff-multi-session: 1`, `x-freebuff-purchase-continuity: 1` beside the model.
+  The call is feature-detected: admission first, and only a **404/405** on that path falls back to
+  the legacy `POST /session` — a 401/409/429 is the verdict itself and is never retried on the old
+  route, so a dead token does not double the admission traffic. `providers.FreebuffCLIClientVersion`
+  carries the version, next to the user agent.
+
 ## [v1.10.110] - 2026-12-02
 
 ### Added
