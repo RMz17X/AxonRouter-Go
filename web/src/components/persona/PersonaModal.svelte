@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, type Combo, type JailbreakDoc, type PersonaDef, type ProviderConnection } from '../../api/client'
+  import { api, type Combo, type JailbreakDoc, type PersonaDef } from '../../api/client'
   import Button from '../../lib/ui/Button.svelte'
   import Modal from '../../lib/ui/Modal.svelte'
   import ModelPickerModal from '../combos/ModelPickerModal.svelte'
@@ -43,7 +43,9 @@
   // list is shared via props; connections (and combos, only if the
   // page's fetch came back empty) load lazily on first open.
   let showPicker = $state(false)
-  let pickerConnections = $state<ProviderConnection[]>([])
+  // The picker builds its provider groups from providerStats (loadPickerExtras
+  // fetches and derives them itself), so this page no longer pulls the whole
+  // connections table — tens of thousands of rows — just to open a picker.
   let fetchedCombos = $state<Combo[]>([])
   let pickerCombos = $derived(combos.length > 0 ? combos : fetchedCombos)
   let pickerLoaded = $state(false)
@@ -51,9 +53,6 @@
     if (showPicker && !pickerLoaded) {
       pickerLoaded = true
       void (async () => {
-        try {
-          pickerConnections = await api.getConnections()
-        } catch {}
         if (combos.length === 0) {
           try {
             fetchedCombos = await api.getCombos()
@@ -222,7 +221,6 @@
   <ModelPickerModal
     isOpen={showPicker}
     target="combo"
-    connections={pickerConnections}
     combos={pickerCombos}
     addedModelValues={bound}
     onSelect={addBound}
