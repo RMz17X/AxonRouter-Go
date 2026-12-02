@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.109",
-  "releaseNotes": "v1.10.109: free-pi connections are named from the account handle again instead of a series (#40); the dashboard refreshes on tab focus so newly added connections show up (#41); a spent free-pi sign-in session is dropped on every terminal poll verdict instead of being reused until its clock expiry (#42)."
+  "latestVersion": "1.10.110",
+  "releaseNotes": "v1.10.110: frontend audit cleanup removes the duplicate settings fetch and native confirm dialogs (#43, low); dashboard self-calls now dial the local listener instead of the public origin (#44, hard); freebuff gains a model catalogue and agent routing transcribed from the CLI build (#45, medium)."
 }
