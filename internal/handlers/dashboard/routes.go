@@ -39,8 +39,8 @@ type DashboardHandler struct {
 	// patched or rewritten blob changes the fingerprint and is rescanned.
 	// Guarded by its own mutex; entries for deleted connections are bounded
 	// by pruning below.
-	fatalScanMu    sync.Mutex
-	fatalScanSeen  map[string]uint64
+	fatalScanMu   sync.Mutex
+	fatalScanSeen map[string]uint64
 	// Limiter is the process-wide rate limiter, shared with the data plane so the
 	// dashboard reports the same provider windows the dispatch gate enforces. It
 	// is optional: a handler built outside a boot (tests, tooling) has none, and
