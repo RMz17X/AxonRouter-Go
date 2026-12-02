@@ -72,7 +72,8 @@ func TestFreebuffRelay_SessionRequestLandsOnSessionEndpoint(t *testing.T) {
 	if _, err := postFreebuffSession(context.Background(), client, "https://www.codebuff.com", "tok", "m-1", nil); err != nil {
 		t.Fatalf("postFreebuffSession through a relay: %v", err)
 	}
-	assertLanded(t, relay, "/api/v1/freebuff/session")
+	// Admission is the 0.2.x path; the relay must carry it like any other call.
+	assertLanded(t, relay, "/api/v1/freebuff/session/admission")
 }
 
 func TestFreebuffRelay_RunStartLandsOnRunEndpoint(t *testing.T) {

@@ -22,6 +22,12 @@ package providers
 // that misses one of them leaves a path on the old generation.
 const FreebuffCLIUserAgent = "codebuff-cli/0.0.138"
 
+// FreebuffCLIClientVersion is the value the CLI sends as
+// `x-freebuff-client-version`. It tracks the installed release (the CLI reads
+// CODEBUFF_CLI_VERSION), which is a different number from the user-agent the
+// session endpoints historically keyed on.
+const FreebuffCLIClientVersion = "0.2.38"
+
 // freebuffBase3Agents maps a model id to the `base3-free-*` root agent. The
 // `base3-fast-` prefix on the fast DeepSeek route is upstream's own naming, not
 // a typo: it is a different agent, not a variant of the `base3-free-` one.
