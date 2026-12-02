@@ -162,6 +162,10 @@ var ProviderModels = map[string][]string{
 	"fl":          {"deepseek-ai/DeepSeek-V4-Pro", "deepseek-ai/DeepSeek-V4-Flash", "zai-org/GLM-5.2", "zai-org/GLM-5.1", "moonshotai/Kimi-K2.7-Code", "moonshotai/Kimi-K2.6", "moonshotai/Kimi-K2.5"},
 	"fp":          FreePiModels,
 	"free-pi":     FreePiModels,
+	// Freebuff's catalogue comes from the CLI (freebuff_models.go): the provider
+	// page, the model picker and the session banner all read this list.
+	"fb":       FreebuffModels,
+	"freebuff": FreebuffModels,
 	// ElevenLabs declares one catalogue for both service kinds, so the STT ids
 	// sit beside the TTS ones (open-sse/providers/registry/elevenlabs.js models[]).
 	"elevenlabs": {"eleven_multilingual_v2", "eleven_turbo_v2_5", "scribe_v1", "scribe_v2"},

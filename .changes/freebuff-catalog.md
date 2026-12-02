@@ -1,0 +1,28 @@
+### Added
+
+- **Freebuff has a model catalogue again.** The provider shipped no
+  `ProviderModels` entry and no fetcher, so its page listed nothing, the session
+  banner's "Switch model" had no options, and `/v1/models` never advertised an
+  `fb/...` id — the only way in was hand-typing a model string. The list now comes
+  from the Freebuff CLI 0.2.38 build itself (`internal/providers/freebuff_models.go`),
+  in the CLI's own order, and drives the page, the picker and the free/premium badge.
+
+### Fixed
+
+- **The model → root-agent table was a CLI generation behind.** Five mapped ids
+  (`glm-5.2`, `glm-5.3-flash`, `mimo-v2.5`, `muse-spark-1.2-contributor`,
+  `gpt-5.6-luna`) were mapped to agents while eleven models the current CLI offers
+  were absent; an unknown id did not fail, it was silently served by `base2-free`.
+  The table is now transcribed from the CLI's own agent maps, including the
+  `base3-fast-free-deepseek-flash` route for `deepseek-v4-flash-fast` (a different
+  agent prefix, not a variant) and the `base2-free-*` ids that have no base3 agent.
+  An id in neither map is refused with `unknown_freebuff_model` **before** a seat is
+  claimed, instead of being downgraded.
+- **Freebuff refusals are classified by provider.** A ban (`account_banned`,
+  `banned`, `tos_violation`) now disables the account through the classifier rather
+  than waiting for something else to notice; a waiting room (`waiting_room_required`)
+  and a model lock (`model_locked`) park the seat for a minute; a country gate parks
+  it for thirty. Scoped to `freebuff` — no sibling provider sees these markers.
+- **One CLI user agent.** `providers.FreebuffCLIUserAgent` is now the single source
+  for the session, agent-run and dashboard-probe call sites; the probe used to carry
+  its own copy of `codebuff-cli/0.0.138`.

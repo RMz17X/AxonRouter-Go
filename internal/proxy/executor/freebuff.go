@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"axonrouter/proxy/internal/log"
+	"axonrouter/proxy/internal/providers"
 	"axonrouter/proxy/internal/proxy"
 )
 
@@ -24,28 +25,21 @@ const (
 	freebuffChatUserAgent = "ai-sdk/openai-compatible/1.0/codebuff"
 )
 
-var freebuffRootAgentByModel = map[string]string{
-	"deepseek/deepseek-v4-flash":      "base3-free-deepseek-flash",
-	"z-ai/glm-5.2":                    "base3-free-glm",
-	"z-ai/glm-5.3-flash":              "base3-free-glm-5-3-flash",
-	"mimo/mimo-v2.5":                  "base3-free-mimo",
-	"openai/gpt-5.6-luna":             "base3-free-luna",
-	"upstage/solar-pro4":              "base3-free-solar-pro4",
-	"meta/muse-spark-1.2-contributor": "base3-free-muse-spark",
-	"anthropic/claude-fable-5":        "base3-free-fable",
-}
-
 var freebuffRootOpenings = []string{
 	"You are Buffy, the strategic coding assistant.",
 	"You are Buffy, the Freebuff Cloud project planner.",
 	"You are Buffy, a strategic assistant that orchestrates complex coding tasks through specialized sub-agents.",
 }
 
-func rootAgentIdForModel(model string) string {
-	if root, ok := freebuffRootAgentByModel[model]; ok {
-		return root
-	}
-	return "base2-free"
+// rootAgentIdForModel resolves the root agent the Freebuff CLI would start for
+// this model. The table lives in providers (transcribed from the CLI build) so
+// the catalogue and the routing cannot drift apart.
+//
+// An id in neither map is not routed: the CLI would not have offered it, and
+// the previous `base2-free` fallback served current models through an agent that
+// was not built for them. The caller turns the miss into a named error.
+func rootAgentIdForModel(model string) (string, bool) {
+	return providers.FreebuffAgentForModel(model)
 }
 
 func freebuffOrigin(baseURL string) string {
@@ -119,9 +113,17 @@ func startFreebuffRun(ctx context.Context, client *http.Client, baseURL, token, 
 	origin := freebuffOrigin(baseURL)
 	reqURL := origin + freebuffRunPath
 
+	agentID, known := rootAgentIdForModel(model)
+	if !known {
+		return "", &proxy.UpstreamError{
+			StatusCode: http.StatusBadRequest,
+			Body:       []byte(`{"error":{"code":"unknown_freebuff_model","message":"Freebuff does not route this model id; pick one from the provider catalogue"}}`),
+		}
+	}
+
 	payload := map[string]any{
 		"action":         "START",
-		"agentId":        rootAgentIdForModel(model),
+		"agentId":        agentID,
 		"ancestorRunIds": []string{},
 	}
 	bodyBytes, err := json.Marshal(payload)
@@ -135,7 +137,7 @@ func startFreebuffRun(ctx context.Context, client *http.Client, baseURL, token, 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("User-Agent", freebuffCLIUserAgent)
+	req.Header.Set("User-Agent", providers.FreebuffCLIUserAgent)
 
 	resp, err := DoFreebuffHTTP(ctx, client, req)
 	if err != nil {
@@ -184,7 +186,7 @@ func finishFreebuffRun(ctx context.Context, client *http.Client, baseURL, token,
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("User-Agent", freebuffCLIUserAgent)
+	req.Header.Set("User-Agent", providers.FreebuffCLIUserAgent)
 
 	resp, err := DoFreebuffHTTP(finishCtx, client, req)
 	if err == nil {
@@ -215,6 +217,16 @@ func ForwardFreebuff(w http.ResponseWriter, req *Request) error {
 	model, _ := parsedBody["model"].(string)
 	if model == "" {
 		model = "deepseek/deepseek-v4-flash"
+	}
+
+	// A model the CLI does not route is refused before any seat is claimed: the
+	// session POST binds an account to a model, and spending that admission on
+	// an id that cannot start a run would take the seat for nothing.
+	if _, known := rootAgentIdForModel(model); !known {
+		return &proxy.UpstreamError{
+			StatusCode: http.StatusBadRequest,
+			Body:       []byte(`{"error":{"code":"unknown_freebuff_model","message":"Freebuff does not route this model id; pick one from the provider catalogue"}}`),
+		}
 	}
 
 	// 1. Session acquisition: memory L1, cross-process lease L2, coordinated

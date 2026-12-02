@@ -79,7 +79,7 @@ func TestFreebuffRelay_RunStartLandsOnRunEndpoint(t *testing.T) {
 	relay := newRelayFake(t, `{"runId":"run-1"}`)
 	client := newFreebuffRelayedClient(t, relay.URL)
 
-	runID, err := startFreebuffRun(context.Background(), client, "https://www.codebuff.com", "tok", "m-1", nil)
+	runID, err := startFreebuffRun(context.Background(), client, "https://www.codebuff.com", "tok", "deepseek/deepseek-v4-flash", nil)
 	if err != nil {
 		t.Fatalf("startFreebuffRun through a relay: %v", err)
 	}

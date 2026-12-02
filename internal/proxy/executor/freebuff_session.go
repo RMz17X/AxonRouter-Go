@@ -15,13 +15,13 @@ import (
 
 	"axonrouter/proxy/internal/db"
 	"axonrouter/proxy/internal/log"
+	"axonrouter/proxy/internal/providers"
 	"axonrouter/proxy/internal/proxy"
 )
 
 const (
-	freebuffSessionPath  = "/api/v1/freebuff/session"
-	freebuffSessionTTL   = 60 * time.Minute
-	freebuffCLIUserAgent = "codebuff-cli/0.0.138"
+	freebuffSessionPath = "/api/v1/freebuff/session"
+	freebuffSessionTTL  = 60 * time.Minute
 
 	// freebuffInstanceHeader names the session a release (DELETE) targets. The
 	// CLI sends the same header only on GET and DELETE — POST takes the model.
@@ -205,7 +205,7 @@ func releaseFreebuffSession(ctx context.Context, client *http.Client, baseURL, t
 		return 0, fmt.Errorf("create freebuff session release request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("User-Agent", freebuffCLIUserAgent)
+	req.Header.Set("User-Agent", providers.FreebuffCLIUserAgent)
 	req.Header.Set(freebuffInstanceHeader, instanceID)
 
 	resp, err := DoFreebuffHTTP(ctx, client, req)
@@ -415,7 +415,7 @@ func postFreebuffSession(ctx context.Context, client *http.Client, baseURL, toke
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("User-Agent", freebuffCLIUserAgent)
+	req.Header.Set("User-Agent", providers.FreebuffCLIUserAgent)
 	req.Header.Set("x-freebuff-model", model)
 
 	resp, err := DoFreebuffHTTP(ctx, client, req)
