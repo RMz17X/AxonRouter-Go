@@ -103,7 +103,7 @@ func HandleRequestDetailReplay(repo *db.Repo) http.HandlerFunc {
 		payload, _ := json.Marshal(dispatch)
 
 		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost,
-			handlerutil.RequestOrigin(r)+"/v1/chat/completions", bytes.NewReader(payload))
+			handlerutil.SelfOrigin(r)+"/v1/chat/completions", bytes.NewReader(payload))
 		if err != nil {
 			writeReplayFailure(w, err)
 			return
