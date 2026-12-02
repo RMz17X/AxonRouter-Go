@@ -598,10 +598,11 @@ func (h *OAuthHandler) saveDeviceConnection(provider string, t deviceTokens) sav
 	}
 	dataMap["providerSpecificData"] = psd
 	if provider == "free-pi" {
-		// The handle from /me anchors the row (above) but never labels it: a
-		// dashboard row named after an email or a random username is what the
-		// operator asked to stop seeing.
-		name = h.Repo.FreePiConnectionName(id)
+		// The handle from /me both anchors and labels the row: the account
+		// identity is what the operator wants to see (the series naming from
+		// d8f71a34d was reverted by owner order — with a large harvested fleet
+		// the rows must be tellable apart). Email-first naming below already
+		// covers free-pi; nothing to override here.
 	}
 	// CodeBuddy family: upstream stores expires_in || 86400 for all
 	// three providers, so a poll that omits the lifetime still produces

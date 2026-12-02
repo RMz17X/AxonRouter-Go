@@ -1,7 +1,12 @@
 package providers
 
 import (
+	"context"
+	json "encoding/json"
+	"io"
+	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -51,6 +56,43 @@ const (
 	// tracker read.
 	FreePiMeURL = "https://api.freepi.ai/me"
 )
+
+// freePiMeURL is the /me endpoint FreePiAccountHandle reads — a var so tests
+// can point it at a local fake.
+var freePiMeURL = FreePiMeURL
+
+// FreePiAccountHandle resolves the freepi.ai account handle behind a session
+// token via /me — the same call the sign-in flow makes right after minting.
+// An empty result means the token is dead or the lookup failed; callers fall
+// back to their own naming. Used by the paste-a-token door, which has no
+// sign-in flow to carry the handle over.
+func FreePiAccountHandle(token string) string {
+	if token == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, freePiMeURL, nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	var me map[string]any
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&me); err != nil {
+		return ""
+	}
+	handle, _ := me["handle"].(string)
+	return strings.TrimSpace(handle)
+}
 
 // freePiSessionID is this gateway process's free-pi session id, generated once
 // at startup. The CLI sends its local pi-session id as x-session-id on every
