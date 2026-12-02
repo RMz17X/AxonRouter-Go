@@ -222,6 +222,31 @@
     }
   }
 
+  // Auto-refresh on tab focus: an account added from another tab, another
+  // device, or the CLI-side flows lands on the gateway without this page
+  // knowing — the operator switches back and sees it, instead of a stale list
+  // that reads as "the add did nothing". Event-driven, not a poll: nothing
+  // runs while the tab is away, an in-flight load is never doubled, and a
+  // rapid focus/blur dance is throttled to one load per interval.
+  let lastFocusLoad = 0
+  function refreshOnFocus() {
+    if (document.visibilityState !== 'visible') return
+    if (isLoading) return
+    const now = Date.now()
+    if (now - lastFocusLoad < 3000) return
+    lastFocusLoad = now
+    void loadData()
+  }
+
+  onMount(() => {
+    document.addEventListener('visibilitychange', refreshOnFocus)
+    window.addEventListener('focus', refreshOnFocus)
+    return () => {
+      document.removeEventListener('visibilitychange', refreshOnFocus)
+      window.removeEventListener('focus', refreshOnFocus)
+    }
+  })
+
   onMount(() => {
     applyAnimationLevel()
     // A share link is read from the fragment on mount, and from the login stash
