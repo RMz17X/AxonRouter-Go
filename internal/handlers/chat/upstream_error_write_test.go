@@ -60,3 +60,32 @@ func TestWriteUpstreamFailureRejectsAForgedProbeHeader(t *testing.T) {
 		t.Fatalf("forged probe read the raw body: %s", rec.Body.String())
 	}
 }
+
+// TestWriteUpstreamFailureKeepsTheRealStatusForAProbe401 pins the two-sided
+// contract on a 401: the client gets the retryable lane, the operator still sees
+// the provider's own status and sentence.
+func TestWriteUpstreamFailureKeepsTheRealStatusForAProbe401(t *testing.T) {
+	raw := `{"error":"unauthorized","message":"Invalid API key"}`
+
+	client := httptest.NewRecorder()
+	WriteUpstreamFailure(client, context.Background(), &upstreamError{StatusCode: http.StatusUnauthorized, Body: []byte(raw)}, false, "")
+	if client.Code != http.StatusTooManyRequests {
+		t.Fatalf("client status = %d, want 429", client.Code)
+	}
+	if got := client.Header().Get(UpstreamStatusHeader); got != "401" {
+		t.Errorf("client upstatu = %q, want 401", got)
+	}
+	if strings.Contains(client.Body.String(), "Invalid API key") {
+		t.Errorf("client read the raw sentence: %s", client.Body.String())
+	}
+
+	probe := httptest.NewRecorder()
+	WdCtx := handlerutil.MarkDiagnostic(context.Background())
+	WriteUpstreamFailure(probe, WdCtx, &upstreamError{StatusCode: http.StatusUnauthorized, Body: []byte(raw)}, false, "")
+	if probe.Code != http.StatusUnauthorized {
+		t.Fatalf("probe status = %d, want 401", probe.Code)
+	}
+	if probe.Body.String() != raw {
+		t.Errorf("probe body = %s, want verbatim", probe.Body.String())
+	}
+}
