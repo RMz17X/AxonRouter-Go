@@ -154,7 +154,7 @@ func TestForwardFreebuff_FullCycle(t *testing.T) {
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.URL.Path == freebuffSessionPath:
+		case r.URL.Path == freebuffSessionPath || r.URL.Path == freebuffAdmissionPath:
 			atomic.AddInt64(&sessionCalls, 1)
 			if r.Header.Get("Authorization") != "Bearer test-fb-token" {
 				w.WriteHeader(http.StatusUnauthorized)
@@ -298,7 +298,7 @@ func TestForwardFreebuff_FullCycle(t *testing.T) {
 	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.URL.Path == freebuffSessionPath:
+		case r.URL.Path == freebuffSessionPath || r.URL.Path == freebuffAdmissionPath:
 			_, _ = w.Write([]byte(`{"status":"active","instanceId":"fb-inst-999","expiresAt":"2030-01-01T00:00:00Z"}`))
 		case r.URL.Path == freebuffRunPath:
 			var req map[string]any
@@ -366,7 +366,7 @@ func TestForwardFreebuff_InvalidJSON(t *testing.T) {
 
 func TestFreebuff_RequestSession_ModelLocked_Recovery(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != freebuffSessionPath {
+		if r.URL.Path != freebuffSessionPath && r.URL.Path != freebuffAdmissionPath {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
@@ -403,7 +403,7 @@ func TestFreebuff_RequestSession_ModelLocked_Recovery(t *testing.T) {
 
 func TestFreebuff_RequestSession_ModelLocked_ConflictError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != freebuffSessionPath {
+		if r.URL.Path != freebuffSessionPath && r.URL.Path != freebuffAdmissionPath {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
@@ -464,7 +464,7 @@ func TestFreebuff_RequestSession_ModelLocked_ConflictError(t *testing.T) {
 
 func TestForwardFreebuff_ModelLocked_Writes409(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == freebuffSessionPath {
+		if r.URL.Path == freebuffSessionPath || r.URL.Path == freebuffAdmissionPath {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusConflict)
 			_, _ = w.Write([]byte(`{
@@ -524,7 +524,7 @@ func TestForwardFreebuff_ModelLocked_Writes409(t *testing.T) {
 
 func TestFreebuff_RequestSession_EmptyInstanceID(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != freebuffSessionPath {
+		if r.URL.Path != freebuffSessionPath && r.URL.Path != freebuffAdmissionPath {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}

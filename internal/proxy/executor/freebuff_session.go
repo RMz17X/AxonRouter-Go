@@ -21,7 +21,11 @@ import (
 
 const (
 	freebuffSessionPath = "/api/v1/freebuff/session"
-	freebuffSessionTTL  = 60 * time.Minute
+	// Admission moved to its own path in the 0.2.x CLI. The old POST /session
+	// still answers, so the first call is feature-detected: admission, falling
+	// back to the legacy route only when the server does not know it.
+	freebuffAdmissionPath = "/api/v1/freebuff/session/admission"
+	freebuffSessionTTL    = 60 * time.Minute
 
 	// freebuffInstanceHeader names the session a release (DELETE) targets. The
 	// CLI sends the same header only on GET and DELETE — POST takes the model.
@@ -406,10 +410,46 @@ func requestFreebuffSessionWithStore(ctx context.Context, store LeaseStore, clie
 }
 
 func postFreebuffSession(ctx context.Context, client *http.Client, baseURL, token, model string, headers map[string]string) (*freebuffSession, error) {
-	origin := freebuffOrigin(baseURL)
-	reqURL := origin + freebuffSessionPath
+	sess, err, endpointKnown := admitFreebuffSession(ctx, client, baseURL, token, model, headers)
+	if endpointKnown {
+		return sess, err
+	}
+	// The server does not serve the admission path (an older deployment): fall
+	// back to the legacy POST /session, which is what this executor used before.
+	return admitFreebuffSessionLegacy(ctx, client, baseURL, token, model, headers)
+}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader([]byte("{}")))
+// admitFreebuffSession admits through the 0.2.x path with the CLI's headers.
+// It reports endpointKnown=false only when the server answers 404/405 there,
+// which is the single case worth a fallback: any other answer is the session
+// verdict itself.
+func admitFreebuffSession(ctx context.Context, client *http.Client, baseURL, token, model string, headers map[string]string) (*freebuffSession, error, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, freebuffOrigin(baseURL)+freebuffAdmissionPath, bytes.NewReader([]byte("{}")))
+	if err != nil {
+		return nil, fmt.Errorf("create freebuff admission request: %w", err), true
+	}
+	setFreebuffAdmissionHeaders(req, token, model)
+
+	resp, err := DoFreebuffHTTP(ctx, client, req)
+	if err != nil {
+		return nil, fmt.Errorf("freebuff admission request failed: %w", err), true
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
+	if err != nil {
+		return nil, fmt.Errorf("read freebuff admission response: %w", err), true
+	}
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+		return nil, nil, false
+	}
+	return parseFreebuffSession(resp.StatusCode, respBytes, model)
+}
+
+// admitFreebuffSessionLegacy is the pre-0.2.x admission: POST /session with the
+// model in `x-freebuff-model`.
+func admitFreebuffSessionLegacy(ctx context.Context, client *http.Client, baseURL, token, model string, headers map[string]string) (*freebuffSession, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, freebuffOrigin(baseURL)+freebuffSessionPath, bytes.NewReader([]byte("{}")))
 	if err != nil {
 		return nil, fmt.Errorf("create freebuff session request: %w", err)
 	}
@@ -426,9 +466,32 @@ func postFreebuffSession(ctx context.Context, client *http.Client, baseURL, toke
 
 	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
 	if err != nil {
-		return nil, fmt.Errorf("read freebuff session response: %w", err)
+		return nil, fmt.Errorf("read freebuff session request response: %w", err)
 	}
 
+	sess, err, _ := parseFreebuffSession(resp.StatusCode, respBytes, model)
+	return sess, err
+}
+
+// setFreebuffAdmissionHeaders reproduces the CLI's admission fingerprint: the
+// client version, the model, the spend limit the session opens with, and the
+// multi-session pair the 0.2.x client always sends. Omitting them does not
+// fail — it admits a session the CLI would not have asked for.
+func setFreebuffAdmissionHeaders(req *http.Request, token, model string) {
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("User-Agent", providers.FreebuffCLIUserAgent)
+	req.Header.Set("x-freebuff-client-version", providers.FreebuffCLIClientVersion)
+	req.Header.Set("x-freebuff-model", model)
+	req.Header.Set("x-freebuff-wallet-spend-limit", "session")
+	req.Header.Set("x-freebuff-multi-session", "1")
+	req.Header.Set("x-freebuff-purchase-continuity", "1")
+}
+
+// parseFreebuffSession turns an admission/session answer into a session. Both
+// endpoints answer the same shape; the model-locked and country-block branches
+// predate admission and are kept verbatim.
+func parseFreebuffSession(statusCode int, respBytes []byte, model string) (*freebuffSession, error, bool) {
 	var data struct {
 		Status             string `json:"status"`
 		InstanceID         string `json:"instanceId"`
@@ -442,56 +505,37 @@ func postFreebuffSession(ctx context.Context, client *http.Client, baseURL, toke
 	}
 	_ = json.Unmarshal(respBytes, &data)
 
-	// Handle model_locked response
-	if data.Status == "model_locked" || data.Error == "model_locked" || (resp.StatusCode == http.StatusConflict && (data.CurrentModel != "" || strings.Contains(string(respBytes), "model_locked"))) {
+	if data.Status == "model_locked" || data.Error == "model_locked" || (statusCode == http.StatusConflict && (data.CurrentModel != "" || strings.Contains(string(respBytes), "model_locked"))) {
 		currentModel := data.CurrentModel
 		requestedModel := data.RequestedModel
 		if requestedModel == "" {
 			requestedModel = model
 		}
-
-		// If requestedModel matches currentModel and instanceId is present, accept session!
 		if requestedModel == currentModel && data.InstanceID != "" {
-			expiresAt := time.Now().Add(freebuffSessionTTL)
-			if data.ExpiresAt != "" {
-				if t, err := time.Parse(time.RFC3339, data.ExpiresAt); err == nil {
-					expiresAt = t
-				}
-			}
-			return &freebuffSession{
-				InstanceID: data.InstanceID,
-				ExpiresAt:  expiresAt,
-			}, nil
+			return freebuffSessionFromFields(data.InstanceID, data.ExpiresAt), nil, true
 		}
-
-		return nil, newModelLockedError(nil, currentModel, model)
+		return nil, newModelLockedError(nil, currentModel, model), true
 	}
 
-	if resp.StatusCode != http.StatusOK {
-		// Only a refusal counts here: a successful admission also carries
-		// countryBlockReason, and failing on that would break every turn.
+	if statusCode != http.StatusOK {
 		if freebuffCountryRefusal(respBytes) {
-			return nil, newCountryBlockedError(nil, data.CountryCode, data.CountryBlockReason)
+			return nil, newCountryBlockedError(nil, data.CountryCode, data.CountryBlockReason), true
 		}
-		return nil, &proxy.UpstreamError{
-			StatusCode: resp.StatusCode,
-			Body:       respBytes,
-		}
+		return nil, &proxy.UpstreamError{StatusCode: statusCode, Body: respBytes}, true
 	}
 
 	if data.InstanceID == "" {
-		return nil, errors.New("freebuff session returned empty instanceId")
+		return nil, errors.New("freebuff session returned empty instanceId"), true
 	}
+	return freebuffSessionFromFields(data.InstanceID, data.ExpiresAt), nil, true
+}
 
+func freebuffSessionFromFields(instanceID, expiresAtRaw string) *freebuffSession {
 	expiresAt := time.Now().Add(freebuffSessionTTL)
-	if data.ExpiresAt != "" {
-		if t, err := time.Parse(time.RFC3339, data.ExpiresAt); err == nil {
+	if expiresAtRaw != "" {
+		if t, err := time.Parse(time.RFC3339, expiresAtRaw); err == nil {
 			expiresAt = t
 		}
 	}
-
-	return &freebuffSession{
-		InstanceID: data.InstanceID,
-		ExpiresAt:  expiresAt,
-	}, nil
+	return &freebuffSession{InstanceID: instanceID, ExpiresAt: expiresAt}
 }

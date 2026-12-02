@@ -20,7 +20,7 @@ func TestSwitchFreebuffModel_ReleasesHeldSessionThenAdmitsNewModel(t *testing.T)
 	var calls []string
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != freebuffSessionPath {
+		if r.URL.Path != freebuffSessionPath && r.URL.Path != freebuffAdmissionPath {
 			http.NotFound(w, r)
 			return
 		}
