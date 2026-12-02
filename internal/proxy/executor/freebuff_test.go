@@ -121,21 +121,27 @@ func TestFreebuff_EnsureEndTurnTool(t *testing.T) {
 }
 
 func TestFreebuff_RootAgentIdForModel(t *testing.T) {
-	cases := map[string]string{
-		"deepseek/deepseek-v4-flash":      "base3-free-deepseek-flash",
-		"z-ai/glm-5.3-flash":              "base3-free-glm-5-3-flash",
-		"openai/gpt-5.6-luna":             "base3-free-luna",
-		"mimo/mimo-v2.5":                  "base3-free-mimo",
-		"upstage/solar-pro4":              "base3-free-solar-pro4",
-		"meta/muse-spark-1.2-contributor": "base3-free-muse-spark",
-		"anthropic/claude-fable-5":        "base3-free-fable",
-		"unknown/random-model":            "base2-free",
+	cases := []struct {
+		model string
+		agent string
+		known bool
+	}{
+		{"deepseek/deepseek-v4-flash", "base3-free-deepseek-flash", true},
+		{"z-ai/glm-5.3-flash", "base3-free-glm-5-3-flash", true},
+		{"openai/gpt-5.6-luna", "base3-free-luna", true},
+		{"mimo/mimo-v2.5", "base3-free-mimo", true},
+		{"upstage/solar-pro4", "base3-free-solar-pro4", true},
+		{"meta/muse-spark-1.2-contributor", "base3-free-muse-spark", true},
+		// Fable has no base3 agent; the CLI keeps it on base2.
+		{"anthropic/claude-fable-5", "base2-free-fable", true},
+		// An id the CLI does not list is refused, not downgraded to base2-free.
+		{"unknown/random-model", "", false},
 	}
 
-	for m, expected := range cases {
-		got := rootAgentIdForModel(m)
-		if got != expected {
-			t.Errorf("rootAgentIdForModel(%q) = %q, want %q", m, got, expected)
+	for _, tt := range cases {
+		got, ok := rootAgentIdForModel(tt.model)
+		if ok != tt.known || got != tt.agent {
+			t.Errorf("rootAgentIdForModel(%q) = (%q,%v), want (%q,%v)", tt.model, got, ok, tt.agent, tt.known)
 		}
 	}
 }

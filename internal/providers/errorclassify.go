@@ -778,7 +778,6 @@ func ClassifyErrorForProvider(statusCode int, errorText string, backoffLevel int
 		return cls
 	}
 
-
 	if cls, ok := classifyAntigravity(statusCode, lowerError, backoffLevel, provider); ok {
 		return cls
 	}
@@ -787,6 +786,11 @@ func ClassifyErrorForProvider(statusCode int, errorText string, backoffLevel int
 		return cls
 	}
 	if cls, ok := classifyDeepAIAuth(statusCode, lowerError, provider); ok {
+		return cls
+	}
+	// Freebuff's own verdicts: a ban retires the account, a waiting room or a
+	// model lock parks the seat instead of the payer.
+	if cls, ok := classifyFreebuff(statusCode, lowerError, provider); ok {
 		return cls
 	}
 	// A finished credential is not a throttle: `402 Payment Required`, or a

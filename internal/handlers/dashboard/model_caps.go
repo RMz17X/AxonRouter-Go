@@ -37,6 +37,11 @@ func isModelFree(provider, modelID string) bool {
 	if providers.ResolveAlias(provider) == "free-pi" {
 		return providers.IsFreePiFreeModel(cleanID)
 	}
+	// Freebuff's free seats are the CLI's own split, not a price: the same
+	// catalogue mixes free and premium rows.
+	if providers.ResolveAlias(provider) == "freebuff" {
+		return providers.IsFreebuffFreeModel(cleanID)
+	}
 	if providers.IsFreeTierModel(cleanID) {
 		return true
 	}
