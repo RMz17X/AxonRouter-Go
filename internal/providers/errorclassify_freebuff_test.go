@@ -101,3 +101,22 @@ func TestClassifyErrorWithBodyRoutesFreebuffThroughItsOwnRule(t *testing.T) {
 		t.Fatalf("fb alias did not reach the freebuff seat rule: %+v", cls)
 	}
 }
+
+// TestClassifyFreebuffDeadToken pins the 401 that the live service actually
+// sends: `{"error":"unauthorized","message":"Invalid API key"}`. It is the
+// account being dead, so the connection leaves routing instead of being retried
+// on every request.
+func TestClassifyFreebuffDeadToken(t *testing.T) {
+	// The caller passes the extracted error text, lowercased — which for this
+	// service is the short code, not the sentence.
+	cls, ok := classifyFreebuff(http.StatusUnauthorized, "unauthorized", "freebuff")
+	if !ok {
+		t.Fatal("a 401 invalid-api-key must be classified")
+	}
+	if !cls.DeactivateKey {
+		t.Errorf("DeactivateKey = false, want true: %+v", cls)
+	}
+	if cls.ModelScoped {
+		t.Error("a dead token is account-scoped, not model-scoped")
+	}
+}

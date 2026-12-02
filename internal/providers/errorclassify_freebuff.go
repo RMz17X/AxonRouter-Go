@@ -22,6 +22,21 @@ var (
 		`"tos_violation"`,
 	}
 
+	// A 401 saying the token is invalid is the account being dead, not the
+	// client's own key: the dashboard probe already reads it that way
+	// (probeFreebuff: "Invalid token or expired"). Without this, the account
+	// stayed active and every later request paid the same round trip.
+	freebuffDeadTokenMarkers = []string{
+		// The service's 401 carries `error:"unauthorized"` and the sentence in
+		// `message`; extractErrorText keeps the short code, so both spellings
+		// have to be recognised.
+		"unauthorized",
+		"invalid api key",
+		"invalid token",
+		"token expired",
+		"token_expired",
+	}
+
 	// The waiting room and the per-model lock both resolve on their own, and
 	// both are about the seat the account holds right now, not about the payer.
 	freebuffSeatMarkers = []string{
@@ -54,6 +69,18 @@ func classifyFreebuff(statusCode int, lowerError, provider string) (ErrorClassif
 				BannedAccount:  true,
 				CooldownMs:     0,
 			}, true
+		}
+	}
+
+	if statusCode == http.StatusUnauthorized {
+		for _, marker := range freebuffDeadTokenMarkers {
+			if strings.Contains(lowerError, marker) {
+				return ErrorClassification{
+					ShouldFallback: true,
+					DeactivateKey:  true,
+					CooldownMs:     0,
+				}, true
+			}
 		}
 	}
 
