@@ -7,7 +7,7 @@
   // create-or-adopt the node, store the key, import the catalogue.
   import Modal from '../../lib/ui/Modal.svelte'
   import Button from '../../lib/ui/Button.svelte'
-  import { api, type ProviderNode } from '../../api/client'
+  import { api, type ProviderConnection, type ProviderNode } from '../../api/client'
   import {
     applyModelFilters,
     type CatalogModel,
@@ -101,11 +101,25 @@
     cardChecked = checked
     cardExpanded = expanded
     // Two reads the write path needs: the nodes already here (adopt or create)
-    // and the connection names (so a bulk name collision becomes Key 2).
-    Promise.all([api.getProviderNodes(), api.getConnections()])
-      .then(([nodes, conns]) => {
+    // and the connection names (so a bulk name collision becomes Key 2). The
+    // names come per link provider through the paginated read — the table now
+    // holds tens of thousands of rows, and an unfiltered list call costs the
+    // modal a multi-megabyte payload for names it only compares within one
+    // provider at a time.
+    Promise.all([
+      api.getProviderNodes(),
+      Promise.all(
+        links.map((l) =>
+          api
+            .getConnectionsPage(l.prov, 1, 500)
+            .then((p) => p.connections || [])
+            .catch(() => [] as ProviderConnection[])
+        )
+      ),
+    ])
+      .then(([nodes, perProvider]) => {
         existingNodes = nodes
-        existingNames = conns.map((c) => c.name || '')
+        existingNames = perProvider.flat().map((c) => c.name || '')
       })
       .catch(() => {
         existingNodes = []
@@ -286,8 +300,11 @@
     let modelError = ''
     try {
       if (form.modelMode === 'auto') {
-        const conns = await api.getConnections()
-        const mine = conns.find((c) => c.provider === link.prov)
+        // One provider-filtered page is all this check needs: it looks for any
+        // existing connection of the link's provider to pull its model
+        // catalogue from, not the whole table.
+        const page = await api.getConnectionsPage(link.prov, 1, 1)
+        const mine = (page.connections || [])[0]
         if (mine) {
           const res = await api.getConnectionModels(mine.id)
           const raw = (res.models || []).map((m) => (typeof m === 'string' ? m : (m.id || m.model || ''))).filter(Boolean)

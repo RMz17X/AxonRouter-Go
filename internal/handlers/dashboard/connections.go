@@ -11,6 +11,7 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net/http"
 	"regexp"
@@ -40,7 +41,12 @@ func (h *DashboardHandler) HandleGetConnections(w http.ResponseWriter, r *http.R
 	// The aggregate views that motivated the guard read
 	// /api/providers/stats instead; this endpoint stays the list of
 	// record.
-	conns, err := h.Repo.GetProviderConnections(providerFilter, false)
+	// The stale-while-revalidate read: a writer invalidating the snapshot
+	// (a syncer inserting a connection every few seconds) no longer makes
+	// every list call pay a full re-read and re-hydrate of the provider's
+	// whole table. The strict fresh-or-reload contract stays on
+	// GetProviderConnections for selection and locking.
+	conns, err := h.Repo.GetProviderConnectionsStaleWhileRevalidate(providerFilter, false)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -547,6 +553,13 @@ func isFatalAccountDisableError(msg string) bool {
 	return false
 }
 
+// fnv64 fingerprints a connection's data blob for the fatal-sweep cache.
+func fnv64(s string) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(s))
+	return h.Sum64()
+}
+
 func (h *DashboardHandler) autoDisableFatalConnections(conns []*models.ProviderConnection) {
 	if h == nil || h.Repo == nil {
 		return
@@ -555,12 +568,42 @@ func (h *DashboardHandler) autoDisableFatalConnections(conns []*models.ProviderC
 		if c == nil || c.IsActive == 0 || strings.TrimSpace(c.Data) == "" {
 			continue
 		}
+		// The sweep's verdict only changes when the blob changes, and during a
+		// syncer storm this list is served every few seconds over tens of
+		// thousands of rows. Fingerprint the blob first: an already-judged
+		// row costs one hash instead of a JSON unmarshal.
+		fp := fnv64(c.Data)
+		h.fatalScanMu.Lock()
+		seen, scanned := h.fatalScanSeen[c.ID]
+		if scanned && seen == fp {
+			h.fatalScanMu.Unlock()
+			continue
+		}
+		h.fatalScanMu.Unlock()
+
 		var data map[string]any
 		if err := json.Unmarshal([]byte(c.Data), &data); err != nil || data == nil {
 			continue
 		}
 		errMsg := lastErrorText(data)
 		if !isFatalAccountDisableError(errMsg) {
+			h.fatalScanMu.Lock()
+			if h.fatalScanSeen == nil {
+				h.fatalScanSeen = make(map[string]uint64)
+			}
+			h.fatalScanSeen[c.ID] = fp
+			if len(h.fatalScanSeen) > 128000 {
+				// Bounded: drop the oldest half rather than grow without
+				// limit on a small box. Exact lru order is not worth the
+				// bookkeeping — a pruned id is rescanned once.
+				for id := range h.fatalScanSeen {
+					delete(h.fatalScanSeen, id)
+					if len(h.fatalScanSeen) <= 64000 {
+						break
+					}
+				}
+			}
+			h.fatalScanMu.Unlock()
 			continue
 		}
 		c.IsActive = 0

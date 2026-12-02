@@ -6,6 +6,7 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"axonrouter/proxy/internal/models"
@@ -297,14 +298,30 @@ func (r *Repo) storeProviderConnections(key providerConnsKey, rows []*models.Pro
 	}
 }
 
-// invalidateProviderConnections drops every snapshot. Connection
+// invalidateProviderConnections drops every snapshot's freshness. Connection
 // writers through this Repo call it: a dashboard edit, a lock, a
 // cooldown change must be visible to the next selection immediately,
 // not at the TTL boundary.
+//
+// The expired entries keep their rows: they become the stale generation
+// GetProviderConnectionsStaleWhileRevalidate serves while one background
+// reload runs, so a write storm (a syncer inserting a connection every few
+// seconds) no longer makes every reader pay a full re-read and re-hydrate
+// of tens of thousands of rows. Freshness contracts are untouched — the
+// standard accessor still reloads synchronously on a miss, and the by-id
+// index entries carry the same expired stamp so point lookups fall through
+// to the database exactly as they did when the maps were nil'd.
 func (r *Repo) invalidateProviderConnections() {
 	r.providerConnsMu.Lock()
-	r.providerConns = nil
-	r.providerConnsIndex = nil
+	past := time.Now().Add(-time.Second)
+	for k, entry := range r.providerConns {
+		entry.expires = past
+		r.providerConns[k] = entry
+	}
+	for id, entry := range r.providerConnsIndex {
+		entry.expires = past
+		r.providerConnsIndex[id] = entry
+	}
 	r.providerConnsMu.Unlock()
 }
 
@@ -443,6 +460,91 @@ func (r *Repo) GetProviderConnections(provider string, activeOnly bool) ([]*mode
 		return nil, err
 	}
 	return cloneProviderConnections(loaded.([]*models.ProviderConnection)), nil
+}
+
+// GetProviderConnectionsStaleWhileRevalidate is the read path for surfaces
+// that list connections for humans and external pollers (the dashboard list,
+// a syncer's existence check): serve the snapshot even when a writer just
+// invalidated it, and refresh in the background instead of making the caller
+// wait out a full re-read of tens of thousands of rows.
+//
+// Fresh snapshot → returned as GetProviderConnections would. Stale (a writer
+// invalidated within the last few seconds) → returned immediately while one
+// throttled background load re-reads the table; the next caller after that
+// load sees fresh rows. Nothing cached at all (cold start) → the synchronous
+// load, identical to GetProviderConnections.
+//
+// The trade-off is explicit: a connection created or disabled a moment ago may
+// be absent from this view for the reload's duration. Selection, locking and
+// the by-id index keep the strict contract via GetProviderConnections — this
+// accessor is only for listing surfaces.
+func (r *Repo) GetProviderConnectionsStaleWhileRevalidate(provider string, activeOnly bool) ([]*models.ProviderConnection, error) {
+	cacheKey := providerConnsKey{provider: provider, activeOnly: activeOnly}
+	if snapshot, ok := r.cachedProviderConnections(cacheKey); ok {
+		return snapshot, nil
+	}
+	if stale, ok := r.staleProviderConnections(cacheKey); ok {
+		r.kickProviderConnsRefresh(provider, activeOnly)
+		return stale, nil
+	}
+	return r.GetProviderConnections(provider, activeOnly)
+}
+
+// staleProviderConnections returns the expired generation's rows for key, if
+// one is still held. invalidateProviderConnections keeps the rows precisely so
+// this can serve them.
+func (r *Repo) staleProviderConnections(key providerConnsKey) ([]*models.ProviderConnection, bool) {
+	r.providerConnsMu.RLock()
+	entry, ok := r.providerConns[key]
+	r.providerConnsMu.RUnlock()
+	if !ok || len(entry.rows) == 0 {
+		return nil, false
+	}
+	return cloneProviderConnections(entry.rows), true
+}
+
+// providerConnsRefreshAt throttles the background reload spawn: one attempt
+// every few seconds, however many readers arrive mid-storm. singleflight
+// collapses whatever does spawn with any concurrent synchronous load.
+var providerConnsRefreshAt atomic.Int64
+
+const providerConnsRefreshThrottle = 3 * time.Second
+
+func (r *Repo) kickProviderConnsRefresh(provider string, activeOnly bool) {
+	now := time.Now().UnixMilli()
+	last := providerConnsRefreshAt.Load()
+	if now-last < providerConnsRefreshThrottle.Milliseconds() || !providerConnsRefreshAt.CompareAndSwap(last, now) {
+		return
+	}
+	loadKey := fmt.Sprintf("%s\x1f%t", provider, activeOnly)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		_, _, _ = r.providerConnsLoads.Do(loadKey+"\x1frefresh", func() (any, error) {
+			// The fresh snapshot may have been rebuilt by a synchronous
+			// caller in the meantime; storeProviderConnections is
+			// idempotent, so an unnecessary reload only costs one query.
+			query := "SELECT " + providerConnectionColumns + " FROM providerConnections "
+			var args []any
+			switch {
+			case provider != "" && activeOnly:
+				query += "WHERE provider = ? AND isActive = 1 "
+				args = append(args, provider)
+			case provider != "":
+				query += "WHERE provider = ? "
+				args = append(args, provider)
+			case activeOnly:
+				query += "WHERE isActive = 1 "
+			}
+			query += connectionSortOrder
+			connections, err := r.listProviderConnectionsContext(ctx, query, args)
+			if err != nil {
+				return nil, err
+			}
+			r.storeProviderConnections(providerConnsKey{provider: provider, activeOnly: activeOnly}, connections)
+			return connections, nil
+		})
+	}()
 }
 
 // GetConnectionsWithProxyPool queries only rows that have proxyPoolId set in their data JSON,

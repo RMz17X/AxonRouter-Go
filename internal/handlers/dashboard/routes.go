@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"net/http"
+	"sync"
 
 	"axonrouter/proxy/internal/db"
 	"axonrouter/proxy/internal/handlers/chat"
@@ -32,6 +33,14 @@ type DashboardHandler struct {
 	// judged against rather than a second estimate that can drift from it. Nil
 	// when the handler was built outside a boot (tests, tooling).
 	Resilience *resilience.Controller
+	// fatalScanSeen remembers the Data-blob fingerprint of every connection
+	// the fatal-disable sweep already judged clean, so the connections list
+	// stops unmarshalling tens of thousands of data blobs per request. A
+	// patched or rewritten blob changes the fingerprint and is rescanned.
+	// Guarded by its own mutex; entries for deleted connections are bounded
+	// by pruning below.
+	fatalScanMu    sync.Mutex
+	fatalScanSeen  map[string]uint64
 	// Limiter is the process-wide rate limiter, shared with the data plane so the
 	// dashboard reports the same provider windows the dispatch gate enforces. It
 	// is optional: a handler built outside a boot (tests, tooling) has none, and
