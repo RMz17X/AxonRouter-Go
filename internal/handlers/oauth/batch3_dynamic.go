@@ -82,9 +82,28 @@ func (h *OAuthHandler) HandleOAuthDynamicGet(w http.ResponseWriter, r *http.Requ
 		dynIDEStatus(w, provider)
 	case "device-code":
 		h.dynDeviceCode(w, r, provider)
+	case "poll", "exchange", "register-session", "manual-code", "bulk-jwt":
+		// POST-only actions: a POST that followed a 301/302 redirect
+		// arrives here as a GET (redirect followers rewrite POST to
+		// GET), so the action is known but the method is wrong. Answer
+		// 405 naming the POST route instead of the misleading 400
+		// "Unknown action".
+		w.Header().Set("Allow", "POST")
+		axonError(w, http.StatusMethodNotAllowed, postOnlyActionMessage(provider, action))
 	default:
 		axonError(w, http.StatusBadRequest, "Unknown action")
 	}
+}
+
+// postOnlyActionMessage names the POST route for an action the dynamic GET
+// dispatcher does not serve. The device provider's poll has a dedicated
+// static route; every other provider goes through the generic POST
+// dispatch route.
+func postOnlyActionMessage(provider, action string) string {
+	if provider == "device" && action == "poll" {
+		return "poll is a POST-only action; use POST /api/oauth/device/poll"
+	}
+	return fmt.Sprintf("action %s requires POST; use POST /api/oauth/%s/%s", action, provider, action)
 }
 
 // HandleOAuthDynamicPost serves POST /api/oauth/{provider}/{action}. Axon
