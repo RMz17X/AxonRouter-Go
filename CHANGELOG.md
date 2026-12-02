@@ -1,5 +1,19 @@
 # Changelog
 
+## [v1.10.109] - 2026-12-02
+
+### Fixed
+
+- **A spent free-pi sign-in session is dropped on every terminal poll verdict (#42).** `already_used`, `denied`, `consent_required`, `expired`, and any other refusal now forget the cached session, so the next Connect click mints a fresh one instead of reusing a dead session until its clock expiry. Pending outcomes (network trouble, 429, 5xx, pending poll) keep the session.
+
+### Fixed
+
+- **Dashboard refreshes on tab focus (#41).** Returning to a visible tab (or refocusing the window) reloads the connection list, so accounts added from another tab, device, or CLI flow show up without a manual reload. Event-driven, not a poll; an in-flight load is never doubled and rapid focus/blur is throttled to one load per 3 seconds.
+
+### Fixed
+
+- **Free-pi connections are named from the account handle again (#40).** The sign-in door labels the row from the `/me` handle and the paste-a-token door resolves it live from the pasted token; a dead token or a failed lookup falls back to the `free-pi`, `free-pi 2`, … series. Reverts the series naming from `d8f71a34d` by owner order; the account anchor (a re-login merges into the same row) is unchanged.
+
 ## [v1.10.108] - 2026-12-01
 
 ### Fixed

@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.108",
-  "releaseNotes": "v1.10.108: free-pi's harvested fleet joins the hedge system with its own policy (75ms delay, 8 max attempts, dedicated rotating cursor) (#38); /v1/images/edits for the MiniMax H3-Image lane now returns an honest 400 instead of a confusing 401 from the platform endpoint (#39)."
+  "latestVersion": "1.10.109",
+  "releaseNotes": "v1.10.109: free-pi connections are named from the account handle again instead of a series (#40); the dashboard refreshes on tab focus so newly added connections show up (#41); a spent free-pi sign-in session is dropped on every terminal poll verdict instead of being reused until its clock expiry (#42)."
 }
