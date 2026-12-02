@@ -66,7 +66,7 @@ func (h *DashboardHandler) HandleTestConnectionModel(w http.ResponseWriter, r *h
 		kind = "llm"
 	}
 	_, fullModel := pingFullModel(conn.Provider, body.Model)
-	result, pingErr := h.pingModelByKind(r.Context(), handlerutil.RequestOrigin(r), fullModel, kind, id)
+	result, pingErr := h.pingModelByKind(r.Context(), handlerutil.SelfOrigin(r), fullModel, kind, id)
 	if pingErr != nil {
 		handlerutil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "Test failed"})
 		return
@@ -157,7 +157,7 @@ func (h *DashboardHandler) HandleTestConnectionModels(w http.ResponseWriter, r *
 		return
 	}
 
-	origin := handlerutil.RequestOrigin(r)
+	origin := handlerutil.SelfOrigin(r)
 	pingOne := func(m registryProbeModel) (testModelsResult, error) {
 		kind := m.Kind
 		if kind == "" {

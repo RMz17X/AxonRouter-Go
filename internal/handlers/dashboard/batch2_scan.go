@@ -244,7 +244,7 @@ func (h *DashboardHandler) HandleScanFreeModels(w http.ResponseWriter, r *http.R
 		}
 	}
 
-	origin := handlerutil.RequestOrigin(r)
+	origin := handlerutil.SelfOrigin(r)
 	wantsStream := strings.Contains(r.Header.Get("Accept"), "text/event-stream") ||
 		strings.Contains(r.URL.RequestURI(), "stream=1")
 

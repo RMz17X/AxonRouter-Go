@@ -1,6 +1,7 @@
 package app
 
 import (
+	"axonrouter/proxy/internal/handlerutil"
 	"context"
 	"errors"
 	"fmt"
@@ -204,6 +205,7 @@ func ProvideServer(p ServerParams) *http.Server {
 				smart.NewCanaryWorker(p.Repo, nil).Start(shutdown.Context())
 			}
 
+			handlerutil.SetSelfListenerAddr(addr)
 			log.Printf("AxonRouter-Go Proxy (%s) starting on port %d", updater.CurrentVersion, p.Config.Port)
 
 			go func() {

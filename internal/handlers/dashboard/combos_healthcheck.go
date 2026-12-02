@@ -103,7 +103,7 @@ func (h *DashboardHandler) HandleTestCombo(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	origin := handlerutil.RequestOrigin(r)
+	origin := handlerutil.SelfOrigin(r)
 	apiKey := h.firstActiveAPIKey()
 	client := &http.Client{Timeout: comboTestTimeout}
 	results := h.runComboTestTargets(r.Context(), client, origin, apiKey, targets)
