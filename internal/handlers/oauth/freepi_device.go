@@ -194,20 +194,28 @@ func freepiPoll(ctx context.Context, code string, session map[string]any) (devic
 	switch {
 	case status == http.StatusForbidden && strVal(resp, "code") == "denied",
 		strVal(resp, "code") == "access_denied":
+		// Every terminal verdict below spends the session: keeping it cached
+		// would hand the same dead session back to every Connect click until
+		// its clock expiry, and freepi answers each poll with expired or
+		// already_used (the operator's 09:26 session reused at 09:45).
+		forgetFreePiSession()
 		return deviceTokens{}, fmt.Errorf("free-pi sign-in was denied. Start again and approve the request in the browser")
 	case status == http.StatusForbidden && strings.Contains(strings.ToLower(strVal(resp, "message")), "consent"),
 		strVal(resp, "code") == "consent_required":
+		forgetFreePiSession()
 		return deviceTokens{}, fmt.Errorf("free-pi did not record consent for this sign-in. Start the sign-in again")
 	case status == http.StatusGone && strVal(resp, "code") == "expired",
 		strVal(resp, "message") == "expired_token":
 		forgetFreePiSession()
 		return deviceTokens{}, fmt.Errorf("the free-pi sign-in code expired. Start the sign-in again")
 	case status == http.StatusConflict && strVal(resp, "code") == "already_used":
+		forgetFreePiSession()
 		return deviceTokens{}, fmt.Errorf("the browser sign-in completed, but the reply was lost. Start the sign-in again")
 	case status == http.StatusTooManyRequests || status >= 500:
 		// Same policy as the CLI: back off and keep polling.
 		return deviceTokens{}, fmt.Errorf("pending: free-pi is busy (HTTP %d), still trying", status)
 	default:
+		forgetFreePiSession()
 		return deviceTokens{}, fmt.Errorf("free-pi sign-in failed (HTTP %d): %s", status, refusalText(status, resp))
 	}
 }
