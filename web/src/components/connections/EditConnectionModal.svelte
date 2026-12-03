@@ -13,6 +13,7 @@
     probeReplacementKey,
     type CredentialCheck
   } from './credential'
+  import { croliBridgeUrlPayload, croliBridgeUrlSeed } from './croliBridgeUrl'
   import {
     emailPrivacy,
     formatEmailLabel,
@@ -24,6 +25,7 @@
     priority?: number
     apiKey?: string
     testStatus?: string
+    providerSpecificData?: { baseUrl?: string }
   }
 
   type TestStatus = 'ok' | 'error' | null
@@ -101,6 +103,13 @@
 
   const isOAuth = $derived(connection.authType === 'oauth')
 
+  // Croli only: the bridge URL is the connection's upstream identity, and
+  // the modal is the only place it can be corrected without deleting the
+  // row (audit P5). Seeded once per open like the other fields above.
+  const isCroli = $derived(connection.provider === 'croli' || connection.provider === 'cr')
+  // svelte-ignore state_referenced_locally — seeded once per open by design (see above)
+  let bridgeUrl = $state(croliBridgeUrlSeed(connection))
+
   /** On-demand probe of the typed key, for the Check button beside the field. */
   async function checkReplacementKey() {
     if (!apiKey.trim()) return
@@ -155,6 +164,14 @@
       // recreating the un-reorderable pair the reorder endpoint repairs.
       if (priority !== seededPriority) {
         payload.priority = priority
+      }
+      // A changed bridge URL travels through providerSpecificData, which the
+      // backend merges per key — the stored key and proxy pool survive the
+      // edit. An unchanged or blanked field sends nothing (see
+      // croliBridgeUrlPayload).
+      const bridge = croliBridgeUrlPayload(connection, bridgeUrl)
+      if (bridge) {
+        payload.providerSpecificData = bridge.providerSpecificData
       }
       const rotation = credentialUpdate(apiKey)
       if (rotation) {
@@ -264,6 +281,22 @@
           class="w-full px-2.5 py-1.5 text-xs border border-border rounded-md bg-background text-text-main focus:outline-none focus:border-primary"
         />
       </div>
+
+      {#if isCroli}
+        <div>
+          <label class="block text-xs font-medium text-text-muted mb-1" for="edit-conn-bridge-url">Bridge URL</label>
+          <input
+            id="edit-conn-bridge-url"
+            type="text"
+            bind:value={bridgeUrl}
+            placeholder="http://127.0.0.1:8088"
+            class="w-full px-2.5 py-1.5 text-xs border border-border rounded-md bg-background text-text-main focus:outline-none focus:border-primary font-mono"
+          />
+          <p class="mt-1 text-xs text-text-subtle">
+            The croli2api bridge this connection discovers models from and chats through.
+          </p>
+        </div>
+      {/if}
 
       {#if testStatus}
         <div class="text-xs {testStatus === 'ok' ? 'text-green-500' : 'text-red-500'}">
