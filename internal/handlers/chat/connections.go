@@ -723,6 +723,13 @@ func (h *ChatHandler) GetProviderConfig(provider string, connData *ConnectionDat
 func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionData) (*providers.ProviderConfig, error) {
 	var baseCfg *providers.ProviderConfig
 
+	// The croli bridge lives wherever the operator runs it: without the
+	// connection's base URL there is no upstream to dial, and the honest
+	// failure is that sentence rather than a dial to an empty host.
+	if providers.ResolveAlias(provider) == providers.CroliID && (connData == nil || connData.BaseURL == "") {
+		return nil, fmt.Errorf("croli connection needs the bridge URL (set the bridge address, e.g. http://127.0.0.1:8088, on the connection)")
+	}
+
 	if connData != nil && connData.BaseURL != "" {
 		// The override is completed to a chat-completions route: the dashboard
 		// stores a bare host for a self-hosted endpoint (the Ollama Local host

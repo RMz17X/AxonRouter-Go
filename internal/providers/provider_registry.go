@@ -558,6 +558,22 @@ var ProviderRegistry = map[string]ProviderMeta{
 		},
 		ModelsFetcher: &Fetcher{URL: FreePiCatalogURL, Type: "freepi-free"},
 	},
+	// The croli2api bridge: one process per Croli account, OpenAI-compatible,
+	// its own --api-key. The base URL is per connection (the bridge's host),
+	// so the registry entry deliberately carries no BaseURL.
+	"croli": {
+		ID:           "croli",
+		Name:         "Croli (bridge)",
+		Alias:        "cr",
+		Category:     CategoryFreeTier,
+		AuthType:     "apikey",
+		Color:        "#7C3AED",
+		Icon:         "link",
+		ServiceKinds: []string{"llm"},
+		Notice: &Notice{
+			Text: "Self-hosted croli2api bridge: one Croli account per bridge process, OpenAI-compatible on /v1. Add the bridge URL (http://host:port) and the bridge's --api-key as the connection key. Credits reset daily at 00:00 UTC; a 503 'no available channel' is the pool being down, not your account.",
+		},
+	},
 	"gemini-cli": {
 		ID:           "gemini-cli",
 		Name:         "Gemini CLI",

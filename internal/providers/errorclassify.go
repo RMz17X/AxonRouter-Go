@@ -793,6 +793,11 @@ func ClassifyErrorForProvider(statusCode int, errorText string, backoffLevel int
 	if cls, ok := classifyFreebuff(statusCode, lowerError, provider); ok {
 		return cls
 	}
+	// The croli bridge: a dead channel parks the model, a refused credential
+	// retires the bridge connection, a signature bypass is nobody's fault to lock.
+	if cls, ok := classifyCroli(statusCode, lowerError, provider); ok {
+		return cls
+	}
 	// A finished credential is not a throttle: `402 Payment Required`, or a
 	// 401/403 that says the balance is empty or the key was revoked. The
 	// connection leaves routing instead of being retried forever — this is the
