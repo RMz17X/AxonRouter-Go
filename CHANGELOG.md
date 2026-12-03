@@ -1,5 +1,39 @@
 # Changelog
 
+## [v1.10.113] - 2026-12-03
+
+### Added
+
+- **Croli joins the provider catalogue as a first-class provider** (`croli`, alias `cr`), for the
+  community `croli2api` bridge: one bridge process per Croli account, OpenAI-compatible on `/v1`,
+  authenticated with the bridge's own `--api-key`.
+- **The bridge URL is a per-connection field** (`Bridge URL` in the add-connection modal, stored as
+  `providerSpecificData.baseUrl`) — one bridge per account is the bridge's documented rotation model,
+  so no registry constant could ever be right. A connection without one fails with a sentence that
+  says so, not a dial to an empty host. Dials to the bridge are loopback-allowed (`LocalByDesign`),
+  like ollama-local: the bridge runs on loopback, LAN or a tunnel by design.
+- **The model catalogue is discovered from the bridge, not listed.** The Croli pool changes, so the
+  provider page reads `{bridge}/v1/models` from each active connection and serves the union
+  (deduplicated, cached per origin for five minutes, bounded cache, one dead bridge skipped while
+  another answers). Editing a connection prunes the cache.
+- **The bridge's failure vocabulary is classified, provider-scoped**: `503 no available channel` and
+  `model_not_found` park the *model* for a minute — a dead channel is the pool being down, not the
+  account; a bridge refusing our key (`401 unauthorized` / `device key unusable`) retires the
+  connection; `access_denied "update Croli"` (a signature bypass) is a request fault with nothing to
+  lock. Sibling providers never see these markers.
+
+### Fixed
+
+- **fix(croli): discovery now uses the SSRF-guarded transport** — the bridge catalogue fetch rides a shared pooled client on `proxy.NewSafeTransport()` with the loopback allowance, exactly like the chat lane; a bridge URL can no longer dial metadata/LAN targets with the bridge key attached.
+- **perf(croli): discovery is cached, collapsed and parallel** — failed fetches are negative-cached for 60s, concurrent misses for one origin collapse into a single fetch, per-origin fetches run in parallel (bounded), and `GET /api/provider-models` skips croli discovery when `?provider=` asks for another provider.
+- **fix(croli): an expired catalogue is served stale while the bridge is down** instead of blanking the model picker mid-outage.
+- **fix(croli): cache prune is per origin on edit (old + new URL) and on delete**, instead of wiping every bridge's catalogue.
+- **feat(croli): the bridge URL is editable** — the Edit Connection modal gains a Bridge URL field for croli, seeded from the stored URL and sent back through `providerSpecificData`.
+
+### Fixed
+
+- **Freebuff initial session admission no longer sends instance-only continuity headers.** `setFreebuffAdmissionHeaders` now omits `x-freebuff-multi-session` and `x-freebuff-purchase-continuity` on initial `POST /api/v1/freebuff/session/admission` requests where no `x-freebuff-instance-id` exists yet (matching the Freebuff CLI `0.2.38` client). Previously, sending `x-freebuff-purchase-continuity: 1` without an instance ID caused upstream to reject chat completions with `400 {"error":"invalid_request","message":"Desktop purchase admission requires an instance id."}`.
+
 ## [v1.10.112] - 2026-12-02
 
 ### Fixed

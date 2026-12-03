@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.112",
-  "releaseNotes": "v1.10.112: GET on a POST-only OAuth action now answers 405 instead of the misleading 400 \"Unknown action\" (#50, low)."
+  "latestVersion": "1.10.113",
+  "releaseNotes": "v1.10.113: freebuff admission stops sending instance-only headers without an instance id (#51, hard); croli joins as a first-class provider for the croli2api bridge (#52, medium); croli discovery hardened — SSRF-guarded transport, negative cache, stale catalogue, per-origin prune, editable bridge URL (#53, medium)."
 }
