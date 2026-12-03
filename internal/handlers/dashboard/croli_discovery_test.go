@@ -32,7 +32,7 @@ func TestFetchCroliModelsOpenAIShape(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	got, err := providers.FetchCroliModels(proxy.WithAllowLoopback(context.Background()), croliDiscoveryClient, ts.URL, "bridge-key")
+	got, err := providers.FetchCroliModels(context.Background(), ts.URL, "bridge-key", http.DefaultClient)
 	if err != nil {
 		t.Fatalf("fetchCroliModels: %v", err)
 	}
@@ -47,7 +47,7 @@ func TestFetchCroliModelsPlainShape(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	got, err := providers.FetchCroliModels(proxy.WithAllowLoopback(context.Background()), croliDiscoveryClient, ts.URL, "k")
+	got, err := providers.FetchCroliModels(context.Background(), ts.URL, "k", http.DefaultClient)
 	if err != nil {
 		t.Fatalf("fetchCroliModels: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestFetchCroliModelsRefusal(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	if _, err := providers.FetchCroliModels(proxy.WithAllowLoopback(context.Background()), croliDiscoveryClient, ts.URL, "k"); err == nil {
+	if _, err := providers.FetchCroliModels(context.Background(), ts.URL, "k", http.DefaultClient); err == nil {
 		t.Fatal("expected the refusal to surface as an error")
 	}
 }
@@ -193,7 +193,7 @@ func croliDiscoverySeed(t *testing.T, origin string, models []string, fetchedAt 
 // timeout: a blocked dial fails fast, a dialled one would hang or leak.
 func TestFetchCroliModelsBlockedForMetadataIP(t *testing.T) {
 	t.Setenv("ALLOW_PRIVATE_NETWORKING", "")
-	_, err := providers.FetchCroliModels(proxy.WithAllowLoopback(context.Background()), croliDiscoveryClient, "http://169.254.169.254", "bridge-key")
+	_, err := fetchCroliModels(context.Background(), croliConnCreds{origin: "http://169.254.169.254", key: "bridge-key"})
 	if err == nil {
 		t.Fatal("expected the metadata IP to be refused")
 	}

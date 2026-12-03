@@ -197,13 +197,7 @@ func (h *DashboardHandler) croliModelsForOrigin(ctx context.Context, c croliConn
 	// Concurrent misses for one origin collapse into a single upstream
 	// fetch; the leader's result serves every waiter.
 	v, err, _ := croliDiscoveryFlight.Do(c.origin, func() (any, error) {
-		// Croli is local-by-design, so loopback bridges are legitimate
-		// targets: the loopback allowance travels on the request context
-		// exactly as the chat lane sets it. Private/reserved targets stay
-		// blocked by the transport's SSRF guard.
-		fetchCtx, cancel := context.WithTimeout(proxy.WithAllowLoopback(ctx), croliDiscoverTimeout)
-		defer cancel()
-		return providers.FetchCroliModels(fetchCtx, croliDiscoveryClient, c.origin, c.key)
+		return fetchCroliModels(ctx, c)
 	})
 	if err != nil {
 		log.Warn("croli", "model discovery failed", "origin", c.origin, "error", err)
@@ -239,6 +233,21 @@ func (h *DashboardHandler) croliModelsForOrigin(ctx context.Context, c croliConn
 	croliDiscoveryCache[c.origin] = croliDiscovered{models: models, fetchedAt: time.Now()}
 	croliDiscoveryMu.Unlock()
 	return models
+}
+
+// fetchCroliModels reads one bridge's catalogue through the shared parser
+// in providers.FetchCroliModels — one parser for the dashboard and the live
+// catalog, so the two cannot drift. The transport stays the dashboard's
+// SSRF-guarded client (P1): a bridge URL is operator input, and a bare
+// &http.Client{} would dial metadata/LAN targets with the bridge key
+// attached. Croli is local-by-design, so the loopback allowance travels on
+// the request context exactly as the chat lane sets it, and the fetch keeps
+// its own 3-second bound.
+func fetchCroliModels(ctx context.Context, c croliConnCreds) ([]string, error) {
+	ctx = proxy.WithAllowLoopback(ctx)
+	fetchCtx, cancel := context.WithTimeout(ctx, croliDiscoverTimeout)
+	defer cancel()
+	return providers.FetchCroliModels(fetchCtx, c.origin, c.key, croliDiscoveryClient)
 }
 
 // pruneCroliDiscoveryCache drops every cached entry. Wired to the connection
