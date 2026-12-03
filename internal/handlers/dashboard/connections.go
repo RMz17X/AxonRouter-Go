@@ -1124,6 +1124,13 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 		return
 	}
 
+	// A croli connection carries the bridge URL its catalogue was discovered
+	// from; an edit must not leave the old bridge's models on the page for the
+	// cache TTL.
+	if existing.Provider == providers.CroliID {
+		pruneCroliDiscoveryCache()
+	}
+
 	if existing.Provider == "gemini-web" && hasAPIKey {
 		var oldRaw map[string]any
 		if existing.Data != "" && json.Unmarshal([]byte(existing.Data), &oldRaw) == nil {

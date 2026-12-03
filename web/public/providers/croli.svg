@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="24" fill="#7C3AED"/>
+  <!-- two bridge halves joined by a link: the bridge between account and API -->
+  <g stroke="#ffffff" stroke-width="9" fill="none" stroke-linecap="round">
+    <path d="M46 52 a14 14 0 1 0 0 24 h8"/>
+    <path d="M82 76 a14 14 0 1 0 0 -24 h-8"/>
+    <line x1="56" y1="64" x2="72" y2="64"/>
+  </g>
+</svg>

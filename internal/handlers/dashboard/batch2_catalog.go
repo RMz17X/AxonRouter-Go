@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	json "encoding/json/v2"
 	"net/http"
 	"sort"
@@ -333,6 +334,14 @@ func (h *DashboardHandler) aggregateProviderModels() map[string][]map[string]any
 	aggregate := map[string][]map[string]any{}
 	for providerID := range providerIDs {
 		systemModels := make([]map[string]any, 0)
+		// Croli's catalogue lives on the operator's bridge, not in the registry:
+		// discover it from the active connections (cached), so the page and the
+		// model picker reflect what the pool actually serves right now.
+		if providerID == providers.CroliID {
+			for _, modelID := range h.discoverCroliModels(context.Background()) {
+				systemModels = append(systemModels, map[string]any{"id": modelID, "name": modelID, "source": "system"})
+			}
+		}
 		for _, modelID := range providers.GetProviderModels(providerID) {
 			entry := map[string]any{"id": modelID, "name": modelID, "source": "system"}
 			if kind := providers.GetProviderModelKind(providerID, modelID); kind != "" {
