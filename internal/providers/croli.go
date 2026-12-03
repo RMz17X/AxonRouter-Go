@@ -1,15 +1,5 @@
 package providers
 
-import (
-	"context"
-	json "encoding/json/v2"
-	"fmt"
-	"io"
-	"net/http"
-	"net/url"
-	"strings"
-)
-
 // Croli — a first-class surface for the community `croli2api` bridge.
 //
 // The bridge turns one Croli account into a plain OpenAI-compatible endpoint
@@ -25,6 +15,16 @@ import (
 //     discovered from the bridge's own `/v1/models` instead of a static list;
 //   - the failure vocabulary is the bridge's, and a dead channel must not be
 //     read as a dead account (errorclassify_croli.go).
+
+import (
+	"context"
+	json "encoding/json/v2"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+)
 
 const (
 	CroliID    = "croli"
@@ -46,13 +46,17 @@ const CroliModelsPath = "/v1/models"
 // is dropped, because a stored URL may name a route and the discovery path is
 // fixed.
 //
-// The caller supplies the client: a bridge URL is operator input, so the call
-// must ride an SSRF-guarded transport (dashboard: croliDiscoveryClient, chat:
-// the handler's client) with the loopback allowance on the context — croli is
-// LocalByDesign. A nil client falls back to http.DefaultClient. The caller
-// also owns the timeout: the dashboard wraps the call in croliDiscoverTimeout,
-// the live catalog in croliCatalogHTTP.
-func FetchCroliModels(ctx context.Context, client *http.Client, origin, key string) ([]string, error) {
+// The HTTP client is supplied by the caller, and the fetch is bounded by the
+// caller's context: this package cannot build the SSRF-guarded transport
+// (internal/proxy imports internal/providers, so the reverse import would be
+// a cycle), and a bare &http.Client{} here would dial operator-supplied
+// bridge URLs — including metadata/LAN targets — with the bridge key
+// attached. Callers pass their guarded client (dashboard:
+// croliDiscoveryClient; live catalog: ChatHandler.Client).
+func FetchCroliModels(ctx context.Context, origin, key string, client *http.Client) ([]string, error) {
+	if client == nil {
+		return nil, fmt.Errorf("croli discovery needs an HTTP client")
+	}
 	origin = strings.TrimSpace(origin)
 	if origin == "" {
 		return nil, fmt.Errorf("croli discovery needs the bridge URL")
@@ -69,9 +73,6 @@ func FetchCroliModels(ctx context.Context, client *http.Client, origin, key stri
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Accept", "application/json")
 
-	if client == nil {
-		client = http.DefaultClient
-	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("croli discovery request failed: %w", err)
