@@ -32,15 +32,18 @@ func TestPostFreebuffSessionUsesAdmissionEndpoint(t *testing.T) {
 		t.Errorf("instanceId = %q, want inst-adm", sess.InstanceID)
 	}
 	want := map[string]string{
-		"x-freebuff-client-version":      "0.2.38",
-		"x-freebuff-model":               "deepseek/deepseek-v4-flash",
-		"x-freebuff-wallet-spend-limit":  "session",
-		"x-freebuff-multi-session":       "1",
-		"x-freebuff-purchase-continuity": "1",
+		"x-freebuff-client-version":     "0.2.38",
+		"x-freebuff-model":              "deepseek/deepseek-v4-flash",
+		"x-freebuff-wallet-spend-limit": "session",
 	}
 	for k, v := range want {
 		if got := gotHeaders.Get(k); got != v {
 			t.Errorf("%s = %q, want %q", k, got, v)
+		}
+	}
+	for _, absent := range []string{"x-freebuff-multi-session", "x-freebuff-purchase-continuity"} {
+		if got := gotHeaders.Get(absent); got != "" {
+			t.Errorf("%s = %q, want absent without an instance id", absent, got)
 		}
 	}
 	if got := gotHeaders.Get("Authorization"); got != "Bearer tok" {

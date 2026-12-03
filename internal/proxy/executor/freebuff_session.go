@@ -473,10 +473,14 @@ func admitFreebuffSessionLegacy(ctx context.Context, client *http.Client, baseUR
 	return sess, err
 }
 
-// setFreebuffAdmissionHeaders reproduces the CLI's admission fingerprint: the
-// client version, the model, the spend limit the session opens with, and the
-// multi-session pair the 0.2.x client always sends. Omitting them does not
-// fail — it admits a session the CLI would not have asked for.
+// setFreebuffAdmissionHeaders reproduces the CLI's initial admission headers:
+// client version, model, and session wallet spend limit.
+//
+// Do not send x-freebuff-multi-session or x-freebuff-purchase-continuity
+// without an existing x-freebuff-instance-id: the CLI only sets those when
+// resuming/continuing an instance, and upstream rejects an instance-less
+// purchase-continuity POST with 400 "Desktop purchase admission requires an
+// instance id."
 func setFreebuffAdmissionHeaders(req *http.Request, token, model string) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -484,8 +488,6 @@ func setFreebuffAdmissionHeaders(req *http.Request, token, model string) {
 	req.Header.Set("x-freebuff-client-version", providers.FreebuffCLIClientVersion)
 	req.Header.Set("x-freebuff-model", model)
 	req.Header.Set("x-freebuff-wallet-spend-limit", "session")
-	req.Header.Set("x-freebuff-multi-session", "1")
-	req.Header.Set("x-freebuff-purchase-continuity", "1")
 }
 
 // parseFreebuffSession turns an admission/session answer into a session. Both
