@@ -1126,9 +1126,10 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 
 	// A croli connection carries the bridge URL its catalogue was discovered
 	// from; an edit must not leave the old bridge's models on the page for the
-	// cache TTL.
+	// cache TTL. Prune per origin — the old URL and the new one — instead of
+	// wiping every bridge's catalogue for a rename.
 	if existing.Provider == providers.CroliID {
-		pruneCroliDiscoveryCache()
+		pruneCroliDiscoveryCacheForConnection(existing, dataStr)
 	}
 
 	if existing.Provider == "gemini-web" && hasAPIKey {
@@ -1288,9 +1289,27 @@ func (h *DashboardHandler) HandleDeleteConnection(w http.ResponseWriter, r *http
 		return
 	}
 
+	// Read the row before deleting it: a croli connection's bridge URL is
+	// the cache key its catalogue was discovered under. A failed read
+	// changes nothing — the delete below still runs as before.
+	var deleted *models.ProviderConnection
+	if conn, err := h.Repo.GetProviderConnectionByID(id); err == nil {
+		deleted = conn
+	}
+
 	if err := h.Repo.DeleteProviderConnection(id); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+
+	// A deleted bridge must stop offering its models at once, not for the
+	// rest of the cache TTL.
+	if deleted != nil && deleted.Provider == providers.CroliID {
+		if c, ok := croliConnCredsFrom(deleted); ok {
+			pruneCroliDiscoveryCacheForOrigin(c.origin)
+		} else {
+			pruneCroliDiscoveryCache()
+		}
 	}
 
 	InvalidateProviderStatsCache()
