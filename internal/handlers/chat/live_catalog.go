@@ -21,6 +21,7 @@ import (
 	"axonrouter/proxy/internal/log"
 	"axonrouter/proxy/internal/models"
 	"axonrouter/proxy/internal/providers"
+	internalproxy "axonrouter/proxy/internal/proxy"
 )
 
 // Live model discovery for /v1/models, ported from the upstream
@@ -35,6 +36,7 @@ const (
 	liveCatalogTTL       = 30 * time.Minute
 	liveCatalogNegTTL    = 30 * time.Minute
 	liveCatalogFastHTTP  = 1000 * time.Millisecond
+	croliCatalogHTTP     = 3 * time.Second
 	kiroCatalogHTTP      = 3 * time.Second
 	kiroRuntimeSDKVer    = "1.0.0"
 	kiroAgentOS          = "windows"
@@ -155,6 +157,31 @@ func (h *ChatHandler) resolveLiveCatalog(ctx context.Context, conn *models.Provi
 	case providerID == "zed":
 		fetch = func(ctx context.Context, token string) []LiveModel {
 			return h.fetchZedLiveCatalog(ctx, conn, connData, token)
+		}
+	case providerID == providers.CroliID:
+		// The bridge publishes whatever the Croli pool serves right now, on
+		// its own /v1/models. The stored base URL is the bridge root; the
+		// shared fetcher trims any route an operator pasted and pins the
+		// discovery path. The fetch rides the chat lane's SSRF-guarded
+		// client with the loopback allowance croli carries by design, and
+		// inherits the singleflight + negative cache of resolveLiveCatalog.
+		fetch = func(ctx context.Context, token string) []LiveModel {
+			origin := connData.BaseURL
+			if origin == "" {
+				return nil
+			}
+			fetchCtx, cancel := context.WithTimeout(internalproxy.WithAllowLoopback(ctx), croliCatalogHTTP)
+			defer cancel()
+			ids, err := providers.FetchCroliModels(fetchCtx, h.Client, origin, token)
+			if err != nil {
+				log.Warn("models", "croli live catalog failed", "conn", conn.ID, "error", err)
+				return nil
+			}
+			out := make([]LiveModel, 0, len(ids))
+			for _, id := range ids {
+				out = append(out, LiveModel{ID: id, Name: id})
+			}
+			return out
 		}
 	case isCompatibleProviderID(providerID):
 		// Upstream fetchCompatibleModelIds: custom nodes publish whatever their

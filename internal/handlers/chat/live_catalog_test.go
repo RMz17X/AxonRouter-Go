@@ -1,8 +1,15 @@
 package chat
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
+
+	"axonrouter/proxy/internal/handlers/shared"
+	"axonrouter/proxy/internal/models"
+	"axonrouter/proxy/internal/providers"
 )
 
 func TestExpandKiroVariants(t *testing.T) {
@@ -172,5 +179,51 @@ func TestLiveCatalogStoreNegativeWithTTL(t *testing.T) {
 
 	if time.Until(entry2.expiresAt) < 23*time.Hour {
 		t.Errorf("liveCatalogStoreNegative must not overwrite longer TTL, got %v", time.Until(entry2.expiresAt))
+	}
+}
+
+// TestResolveLiveCatalogCroli proves /v1/models serves the bridge's catalogue
+// for a croli connection: the bridge root comes from the connection's base URL,
+// the bridge key travels as the Bearer token, and a route pasted into the
+// stored URL is trimmed back to /v1/models.
+func TestResolveLiveCatalogCroli(t *testing.T) {
+	var gotPath, gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"glm-5.3-flash"},{"id":"deepseek-v4.1-flash"}]}`))
+	}))
+	defer srv.Close()
+
+	// resolveLiveCatalog caches process-wide; clear the entries afterwards so
+	// no other test can observe this bridge's catalogue.
+	t.Cleanup(func() {
+		liveCatalogStore.mu.Lock()
+		liveCatalogStore.entries = make(map[string]liveCatalogEntry)
+		liveCatalogStore.mu.Unlock()
+	})
+
+	h := &ChatHandler{Client: srv.Client()}
+	conn := &models.ProviderConnection{ID: "conn-croli-live-test"}
+	cd := &shared.ConnectionData{BaseURL: srv.URL + "/v1/chat/completions", APIKey: "bridge-key"}
+
+	got := h.resolveLiveCatalog(context.Background(), conn, cd, providers.CroliID)
+	if len(got) != 2 || got[0].ID != "glm-5.3-flash" || got[1].ID != "deepseek-v4.1-flash" {
+		t.Fatalf("resolveLiveCatalog(croli) = %v, want [glm-5.3-flash deepseek-v4.1-flash]", idsOf(got))
+	}
+	if gotPath != providers.CroliModelsPath {
+		t.Errorf("bridge path = %q, want %q", gotPath, providers.CroliModelsPath)
+	}
+	if gotAuth != "Bearer bridge-key" {
+		t.Errorf("Authorization = %q, want %q", gotAuth, "Bearer bridge-key")
+	}
+	if got[0].Name != "glm-5.3-flash" {
+		t.Errorf("model Name = %q, want the id", got[0].Name)
+	}
+
+	// A second call answers from the cache without re-dialling the bridge.
+	gotAgain := h.resolveLiveCatalog(context.Background(), conn, cd, providers.CroliID)
+	if len(gotAgain) != 2 {
+		t.Fatalf("cached resolveLiveCatalog(croli) = %v", idsOf(gotAgain))
 	}
 }

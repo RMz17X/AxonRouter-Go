@@ -878,6 +878,12 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 		return
 	}
 
+	// A new croli connection brings a new bridge origin; the aggregate must not
+	// keep serving a stale union.
+	if req.Provider == providers.CroliID {
+		pruneCroliDiscoveryCache()
+	}
+
 	InvalidateProviderStatsCache()
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status": "ok",

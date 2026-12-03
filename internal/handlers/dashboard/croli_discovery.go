@@ -3,8 +3,6 @@ package dashboard
 import (
 	"context"
 	json "encoding/json/v2"
-	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -199,7 +197,13 @@ func (h *DashboardHandler) croliModelsForOrigin(ctx context.Context, c croliConn
 	// Concurrent misses for one origin collapse into a single upstream
 	// fetch; the leader's result serves every waiter.
 	v, err, _ := croliDiscoveryFlight.Do(c.origin, func() (any, error) {
-		return fetchCroliModels(ctx, c)
+		// Croli is local-by-design, so loopback bridges are legitimate
+		// targets: the loopback allowance travels on the request context
+		// exactly as the chat lane sets it. Private/reserved targets stay
+		// blocked by the transport's SSRF guard.
+		fetchCtx, cancel := context.WithTimeout(proxy.WithAllowLoopback(ctx), croliDiscoverTimeout)
+		defer cancel()
+		return providers.FetchCroliModels(fetchCtx, croliDiscoveryClient, c.origin, c.key)
 	})
 	if err != nil {
 		log.Warn("croli", "model discovery failed", "origin", c.origin, "error", err)
@@ -235,63 +239,6 @@ func (h *DashboardHandler) croliModelsForOrigin(ctx context.Context, c croliConn
 	croliDiscoveryCache[c.origin] = croliDiscovered{models: models, fetchedAt: time.Now()}
 	croliDiscoveryMu.Unlock()
 	return models
-}
-
-// fetchCroliModels reads one bridge's catalogue. The bridge speaks OpenAI
-// (`{"data":[{"id":...}]}`); the plain `{"models":[...]}` shape is accepted too
-// so a future bridge revision does not silently blank the page.
-func fetchCroliModels(ctx context.Context, c croliConnCreds) ([]string, error) {
-	// Croli is local-by-design, so loopback bridges are legitimate targets:
-	// the loopback allowance travels on the request context exactly as the
-	// chat lane sets it. Private/reserved targets stay blocked by the
-	// transport's SSRF guard.
-	ctx = proxy.WithAllowLoopback(ctx)
-	fetchCtx, cancel := context.WithTimeout(ctx, croliDiscoverTimeout)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, c.origin+providers.CroliModelsPath, nil)
-	if err != nil {
-		return nil, fmt.Errorf("create croli discovery request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+c.key)
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := croliDiscoveryClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("croli discovery request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, fmt.Errorf("read croli discovery response: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("croli discovery status %d: %.200s", resp.StatusCode, string(body))
-	}
-
-	var openai struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(body, &openai); err == nil && len(openai.Data) > 0 {
-		out := make([]string, 0, len(openai.Data))
-		for _, m := range openai.Data {
-			if id := strings.TrimSpace(m.ID); id != "" {
-				out = append(out, id)
-			}
-		}
-		return out, nil
-	}
-
-	var plain struct {
-		Models []string `json:"models"`
-	}
-	if err := json.Unmarshal(body, &plain); err == nil && len(plain.Models) > 0 {
-		return plain.Models, nil
-	}
-	return nil, fmt.Errorf("croli discovery returned no models")
 }
 
 // pruneCroliDiscoveryCache drops every cached entry. Wired to the connection
