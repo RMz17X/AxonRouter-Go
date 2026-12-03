@@ -12,6 +12,7 @@ const minimaxCodeCreditExhaustedCooldownMs = 48 * 60 * 60 * 1000 // 2 days
 
 var minimaxCodeAuthFailureMarkers = []string{
 	"auth failed",
+	"invalid access token",
 	"unauthorized",
 	"invalid_grant",
 	"token revoked",
