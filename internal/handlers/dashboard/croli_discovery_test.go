@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"axonrouter/proxy/internal/models"
+	"axonrouter/proxy/internal/providers"
 	"axonrouter/proxy/internal/proxy"
 )
 
@@ -31,7 +32,7 @@ func TestFetchCroliModelsOpenAIShape(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	got, err := fetchCroliModels(context.Background(), croliConnCreds{origin: ts.URL, key: "bridge-key"})
+	got, err := providers.FetchCroliModels(proxy.WithAllowLoopback(context.Background()), croliDiscoveryClient, ts.URL, "bridge-key")
 	if err != nil {
 		t.Fatalf("fetchCroliModels: %v", err)
 	}
@@ -46,7 +47,7 @@ func TestFetchCroliModelsPlainShape(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	got, err := fetchCroliModels(context.Background(), croliConnCreds{origin: ts.URL, key: "k"})
+	got, err := providers.FetchCroliModels(proxy.WithAllowLoopback(context.Background()), croliDiscoveryClient, ts.URL, "k")
 	if err != nil {
 		t.Fatalf("fetchCroliModels: %v", err)
 	}
@@ -62,7 +63,7 @@ func TestFetchCroliModelsRefusal(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	if _, err := fetchCroliModels(context.Background(), croliConnCreds{origin: ts.URL, key: "k"}); err == nil {
+	if _, err := providers.FetchCroliModels(proxy.WithAllowLoopback(context.Background()), croliDiscoveryClient, ts.URL, "k"); err == nil {
 		t.Fatal("expected the refusal to surface as an error")
 	}
 }
@@ -192,7 +193,7 @@ func croliDiscoverySeed(t *testing.T, origin string, models []string, fetchedAt 
 // timeout: a blocked dial fails fast, a dialled one would hang or leak.
 func TestFetchCroliModelsBlockedForMetadataIP(t *testing.T) {
 	t.Setenv("ALLOW_PRIVATE_NETWORKING", "")
-	_, err := fetchCroliModels(context.Background(), croliConnCreds{origin: "http://169.254.169.254", key: "bridge-key"})
+	_, err := providers.FetchCroliModels(proxy.WithAllowLoopback(context.Background()), croliDiscoveryClient, "http://169.254.169.254", "bridge-key")
 	if err == nil {
 		t.Fatal("expected the metadata IP to be refused")
 	}
