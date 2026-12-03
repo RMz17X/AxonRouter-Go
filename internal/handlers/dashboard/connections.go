@@ -632,7 +632,13 @@ type createConnectionRequest struct {
 	AuthType             string         `json:"authType"`
 	Name                 string         `json:"name"`
 	DisplayName          string         `json:"displayName"`
+	Email                string         `json:"email"`
 	APIKey               string         `json:"apiKey"`
+	AccessToken          string         `json:"accessToken"`
+	RefreshToken         string         `json:"refreshToken"`
+	TokenType            string         `json:"tokenType"`
+	ExpiresAt            string         `json:"expiresAt"`
+	ExpiresIn            int            `json:"expiresIn"`
 	TestStatus           string         `json:"testStatus"`
 	ProxyPoolID          string         `json:"proxyPoolId"`
 	Priority             *int           `json:"priority"`
@@ -656,6 +662,36 @@ func isCompatibleNodeProviderID(providerID string) bool {
 	return strings.HasPrefix(providerID, "openai-compatible-") ||
 		strings.HasPrefix(providerID, "anthropic-compatible-") ||
 		strings.HasPrefix(providerID, "custom-embedding-")
+}
+
+// foldTopLevelOAuthFields copies top-level OAuth token fields into dataMap
+// when they were not already nested under data, preserving backward
+// compatibility with collectors that post flat connection payloads.
+func foldTopLevelOAuthFields(dataMap map[string]any, req *createConnectionRequest) {
+	if dataMap == nil || req == nil {
+		return
+	}
+	setIfAbsent := func(key, val string) {
+		if val == "" {
+			return
+		}
+		if existing, ok := dataMap[key]; !ok || existing == nil || existing == "" {
+			dataMap[key] = val
+		}
+	}
+	setIfAbsent("accessToken", req.AccessToken)
+	if req.AccessToken != "" {
+		setIfAbsent("apiKey", req.AccessToken)
+	}
+	setIfAbsent("refreshToken", req.RefreshToken)
+	setIfAbsent("tokenType", req.TokenType)
+	setIfAbsent("email", req.Email)
+	if req.ExpiresIn > 0 {
+		if existing, ok := dataMap["expiresIn"]; !ok || existing == nil || existing == 0 {
+			dataMap["expiresIn"] = req.ExpiresIn
+		}
+	}
+	setIfAbsent("expiresAt", req.ExpiresAt)
 }
 
 // HandleCreateConnection handles POST /api/connections.
@@ -723,6 +759,7 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 	if apiKey != "" {
 		dataMap["apiKey"] = apiKey
 	}
+	foldTopLevelOAuthFields(dataMap, &req)
 	if len(req.ProviderSpecificData) > 0 {
 		dataMap["providerSpecificData"] = req.ProviderSpecificData
 	}
