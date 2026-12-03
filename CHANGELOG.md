@@ -1,5 +1,13 @@
 # Changelog
 
+## [v1.10.115] - 2026-12-04
+
+### Fixed
+
+- **Croli live catalog: `FetchCroliModels` now fails closed on a nil HTTP client** instead of falling back to an un-guarded `http.DefaultClient`, and the `/v1/models` fetch for a croli bridge is bounded at 1s like the other fast fetchers, so a hung bridge can no longer stall the catalog.
+- **Dashboard OAuth ingest: `POST /api/connections` now folds top-level `accessToken`, `refreshToken`, `tokenType`, `email`, `expiresIn`, and `expiresAt` into `data` when absent**, keeping refresh tokens and expiry intact for collector-synced accounts.
+- **MiniMax Code error policy: added `"invalid access token"` to `minimaxCodeAuthFailureMarkers`** so connections that cannot be refreshed on 401 are deactivated cleanly instead of staying active and retrying 401.
+
 ## [v1.10.114] - 2026-12-03
 
 ### Fixed
