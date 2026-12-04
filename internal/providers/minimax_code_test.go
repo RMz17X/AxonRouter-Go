@@ -123,9 +123,14 @@ func TestMiniMaxCodeThinkingLevels(t *testing.T) {
 		{"minimax-code-global", "MiniMax-M3.1-Flash-Preview", []string{"low", "medium", "high", "xhigh", "max"}},
 		{"minimax-code-global", "MiniMax-M3", []string{"none", "high"}},
 		// The published aliases must resolve to the same sets as the ids.
+		{"mmc", "MiniMax-M4", []string{"low", "medium", "high", "xhigh", "max"}},
 		{"mmc", "MiniMax-M3", []string{"none", "high"}},
 		{"mmg", "MiniMax-M4", []string{"low", "medium", "high", "xhigh", "max"}},
 		{"mmg", "MiniMax-M3.1-Flash-Preview", []string{"low", "medium", "high", "xhigh", "max"}},
+		// API-key lanes expose M4 over OpenAI chat completions with the same
+		// five efforts and no disable switch.
+		{"minimax", "MiniMax-M4", []string{"low", "medium", "high", "xhigh", "max"}},
+		{"minimax-cn", "MiniMax-M4", []string{"low", "medium", "high", "xhigh", "max"}},
 	}
 
 	for _, tt := range tests {
