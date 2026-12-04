@@ -97,6 +97,10 @@
     onAddConnection?: () => void
     onStartFreebuff?: () => void
     onSelectFreebuffAccount?: (connId: string) => void
+    /** Navigate to another provider's detail page — the global account
+     *  search uses it so a hit under a different provider is one click
+     *  away instead of a dead end. */
+    onOpenProvider?: (providerId: string) => void
   }
 
   let {
@@ -125,7 +129,8 @@
     onRefresh,
     onAddConnection,
     onStartFreebuff,
-    onSelectFreebuffAccount
+    onSelectFreebuffAccount,
+    onOpenProvider
   }: Props = $props()
 
   // Catalog & node resolution, mirroring the host page's derivations
@@ -239,7 +244,7 @@
   )
 
   // Connections pagination
-  let connPageSize = $state<number>(10)
+  let connPageSize = $state<number>(25)
   let connPage = $state<number>(1)
 
   // Account search, mirroring the Quota Tracker's: submit on Enter or
@@ -249,6 +254,14 @@
   let connSearchQuery = $state('')
   let appliedConnSearch = $state('')
   let pagedTotal = $state<number | null>(null)
+
+  // A search is answered from the whole database, not just this provider:
+  // the same handle often exists under several providers, and the roster
+  // above only shows this one's matches. While a search is applied this
+  // holds the matches that belong to OTHER providers (this provider's own
+  // hits stay in the roster).
+  let globalMatches = $state<ProviderConnection[]>([])
+  let globalMatchesLoading = $state(false)
 
   // While an account search is applied, the count is the filtered
   // total the server reports for the search (X-Total-Count), not the
@@ -314,6 +327,26 @@
     if (providerId) {
       loadPagedConnections(providerId, connPage, connPageSize)
     }
+  })
+
+  $effect(() => {
+    void appliedConnSearch
+    if (!appliedConnSearch) {
+      globalMatches = []
+      return
+    }
+    globalMatchesLoading = true
+    api
+      .getConnectionsPage(undefined, 1, 12, appliedConnSearch)
+      .then((data) => {
+        globalMatches = (data.connections || []).filter((c) => c.provider !== providerId)
+      })
+      .catch(() => {
+        globalMatches = []
+      })
+      .finally(() => {
+        globalMatchesLoading = false
+      })
   })
 
   let paginatedConnections = $derived(
@@ -498,9 +531,6 @@
   let showApplyProxyModal = $state(false)
   let isApplyingProxy = $state(false)
   let isResettingCooldown = $state(false)
-  // Non-null while a reorder request is in flight; the chevrons disable on it
-  // so a second click cannot fire a swap computed from a stale list.
-  let reorderingConnId = $state<string | null>(null)
   // Bulk-apply progress + abort flag for the Apply Proxy modal.
   let applyProxyDone = $state(0)
   let applyProxyAbort = $state(false)
@@ -905,29 +935,10 @@
     }
   }
 
-  // Priority reordering.
-  // Single server-side transactional call instead of two independent PUTs:
-  // a partial failure between those two writes left two rows sharing a
-  // priority, and a stable sort over tied priorities made every later click a
-  // literal no-op — the pair became permanently un-reorderable through the UI.
-  // The in-flight flag also stops a second click from firing a swap computed
-  // from the same stale list (last-write-wins, so the list appeared frozen).
-  async function swapPriority(idx: number, delta: -1 | 1) {
-    const conn = providerConnections[idx]
-    if (!conn || reorderingConnId) return
-    const target = providerConnections[idx + delta]
-    if (!target) return
-
-    reorderingConnId = conn.id
-    try {
-      await api.reorderConnection(conn.id, delta < 0 ? 'up' : 'down')
-      onRefresh()
-    } catch (err) {
-      alert(`Reorder failed: ${err instanceof Error ? err.message : String(err)}`)
-    } finally {
-      reorderingConnId = null
-    }
-  }
+  // Priority reordering lives in the edit modal (priority field): on a
+  // roster of thousands, page-local chevron swaps were noise — they could
+  // only swap two adjacent rows the user was already looking at, while the
+  // real ordering comes from the server's priority/updatedAt sort.
 
   // Single connection toggling & deleting
   async function toggleConnectionActive(conn: ProviderConnection) {
@@ -1642,29 +1653,34 @@
           </button>
         </div>
       {/if}
-      <!-- Account search (Quota Tracker parity): the server filters the
-           provider's whole list, so this finds accounts on any page. -->
+      <!-- Account search: the server filters the WHOLE connection table
+           (name, email, id, provider, display identity), so a match on any
+           page of any provider is findable; this provider's own hits stay in
+           the roster, other providers' hits appear in the panel below. -->
       <form
         onsubmit={(e) => {
           e.preventDefault()
           handleConnSearch()
         }}
-        class="flex items-center gap-1 px-1 py-2"
+        class="flex flex-wrap items-center gap-1.5 px-1 py-2"
       >
-        <input
-          bind:value={connSearchQuery}
-          type="search"
-          placeholder="Search name or email"
-          aria-label="Search accounts by name or email"
-          class="h-8 w-44 rounded-lg border border-border-subtle bg-surface-2 px-2 text-xs text-text-main outline-none transition-colors placeholder:text-text-muted"
-        />
+        <div class="relative">
+          <span class="material-symbols-outlined pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[18px] text-text-muted">search</span>
+          <input
+            bind:value={connSearchQuery}
+            type="search"
+            placeholder="Cari akun di semua provider…"
+            aria-label="Search accounts across all providers by name, email, or identity"
+            class="h-9 w-64 rounded-lg border border-border-subtle bg-surface-2 pl-8 pr-2 text-xs text-text-main outline-none transition-colors placeholder:text-text-muted focus:border-primary"
+          />
+        </div>
         <button
           type="submit"
           aria-label="Search"
           title="Search"
-          class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-border-subtle bg-surface-2 text-text-muted transition-colors hover:bg-surface-3 hover:text-text-main"
+          class="flex h-9 cursor-pointer items-center justify-center rounded-lg border border-border-subtle bg-surface-2 px-3 text-xs font-medium text-text-main transition-colors hover:bg-surface-3"
         >
-          <span class="material-symbols-outlined text-[18px]">search</span>
+          Search
         </button>
         {#if appliedConnSearch}
           <button
@@ -1672,26 +1688,50 @@
             onclick={handleClearConnSearch}
             aria-label="Clear search"
             title="Clear search"
-            class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-surface-3 hover:text-text-main"
+            class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-surface-3 hover:text-text-main"
           >
             <span class="material-symbols-outlined text-[18px]">close</span>
           </button>
-          <span class="text-xs text-text-muted">{totalConnectionsCount} matching accounts</span>
+          <span class="text-xs text-text-muted">{totalConnectionsCount} akun cocok</span>
         {/if}
       </form>
+      {#if appliedConnSearch && globalMatches.length > 0}
+        <div class="mx-1 mb-2 rounded-lg border border-border-subtle bg-surface-2 p-2">
+          <p class="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-text-muted">
+            <span class="material-symbols-outlined text-[14px]">travel_explore</span>
+            {globalMatchesLoading ? 'Mencari di provider lain…' : `Cocok juga di ${globalMatches.length} provider lain`}
+          </p>
+          <div class="flex flex-col gap-1">
+            {#each globalMatches as gm (gm.id)}
+              <button
+                type="button"
+                onclick={() => onOpenProvider?.(gm.provider || '')}
+                class="flex cursor-pointer items-center justify-between gap-2 rounded px-2 py-1.5 text-left transition-colors hover:bg-surface-3"
+              >
+                <span class="min-w-0 truncate text-xs font-medium text-text-main">
+                  {gm.name || gm.email || gm.id}
+                </span>
+                <span class="flex shrink-0 items-center gap-1.5">
+                  <span class="rounded-full bg-surface-3 px-2 py-0.5 text-[10px] font-medium text-text-muted">{gm.provider}</span>
+                  <span
+                    class="h-1.5 w-1.5 rounded-full {(gm.isActive as number) === 1 ? 'bg-success' : 'bg-text-muted/40'}"
+                    title={(gm.isActive as number) === 1 ? 'active' : 'inactive'}
+                  ></span>
+                </span>
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
       {#if appliedConnSearch && paginatedConnections.length === 0 && !isLoadingConnections}
         <p class="px-1 pb-2 text-xs text-text-muted">
           No accounts match "{appliedConnSearch}".
         </p>
       {/if}
-      <!-- relative z-50: the open row proxy dropdown paints a fixed inset-0
-           click-away backdrop over the whole viewport, which otherwise swallows
-           the first click on any priority chevron. -->
-      <div class="relative z-50 flex min-w-0 flex-col divide-y divide-black/[0.03] dark:divide-white/[0.03] max-h-[500px] overflow-y-auto pr-1">
-        {#each paginatedConnections as conn, localIdx (conn.id)}
-          {@const globalIdx = (connPage - 1) * connPageSize + localIdx}
-          {@const isFirst = globalIdx === 0}
-          {@const isLast = globalIdx === totalConnectionsCount - 1}
+      <!-- Rows flow naturally: pagination owns the length, so there is no
+           second scrollbar fighting the page's own. -->
+      <div class="relative z-50 flex min-w-0 flex-col divide-y divide-black/[0.03] dark:divide-white/[0.03]">
+        {#each paginatedConnections as conn (conn.id)}
           {@const isSelected = selectedConnIds.includes(conn.id)}
           {@const status = oneByOneStatuses[conn.id]}
           {@const specificData = conn.providerSpecificData as Record<string, unknown> | undefined}
@@ -1707,7 +1747,6 @@
             lastErr.toLowerCase().includes('verify your account') ||
             lastErr.toLowerCase().includes('invalid_grant') ||
             lastErr.toLowerCase().includes('token refresh rejected')}
-          {@const priorityNum = conn.priority ?? globalIdx + 1}
           {@const isConnActive = ((conn.isActive as number | boolean) === 1 || (conn.isActive as number | boolean) === true) && conn.testStatus !== 'disabled' && !isFatalDisabledErr}
           {@const cooldownInfo = getCooldownInfo(conn)}
           {@const health = connectionHealthById.get(conn.id)}
@@ -1731,34 +1770,8 @@
               <div class="group flex min-w-0 flex-col gap-3 rounded-lg p-2 transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02] sm:flex-row sm:items-center sm:justify-between">
                 <!-- Left info -->
                 <div class="flex min-w-0 flex-1 items-start gap-2 sm:items-center sm:gap-3">
-                  <!-- Reorder buttons. z-[60] sits above the row proxy
-                       dropdown's fixed inset-0 click-away backdrop (z-40): a
-                       positioned backdrop paints above unpositioned content, so
-                       without this the first chevron click after opening a
-                       dropdown is always swallowed. -->
-                  <div class="relative z-[60] flex shrink-0 flex-col">
-                    <button
-                      type="button"
-                      disabled={isFirst || !!reorderingConnId}
-                      title={isFirst ? 'Already first' : 'Move up'}
-                      onclick={() => swapPriority(globalIdx, -1)}
-                      class="p-1 rounded disabled:opacity-40 {isFirst || reorderingConnId ? 'text-text-muted/30 cursor-not-allowed' : 'hover:bg-sidebar text-text-muted hover:text-primary cursor-pointer'}"
-                    >
-                      <span class="material-symbols-outlined text-sm">keyboard_arrow_up</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isLast || !!reorderingConnId}
-                      title={isLast ? 'Already last' : 'Move down'}
-                      onclick={() => swapPriority(globalIdx, 1)}
-                      class="p-1 rounded disabled:opacity-40 {isLast || reorderingConnId ? 'text-text-muted/30 cursor-not-allowed' : 'hover:bg-sidebar text-text-muted hover:text-primary cursor-pointer'}"
-                    >
-                      <span class="material-symbols-outlined text-sm">keyboard_arrow_down</span>
-                    </button>
-                  </div>
-
-                  <!-- Lock icon -->
-                  <span class="material-symbols-outlined shrink-0 text-base text-text-muted">lock</span>
+                  <!-- Priority lives in the edit modal: on a roster of
+                       thousands, page-local chevron swaps are noise. -->
 
                   <!-- Title & badges -->
                   <div class="flex-1 min-w-0">
@@ -1977,8 +1990,12 @@
                         </div>
                       {/if}
 
-                      <!-- Priority tag -->
-                      <span class="text-xs text-text-muted">#{priorityNum}</span>
+                      <!-- Priority tag: only when the row actually carries
+                           one — unset rows sort last server-side and a
+                           synthetic #0 would be a lie. -->
+                      {#if conn.priority != null}
+                        <span class="text-xs text-text-muted">#{conn.priority}</span>
+                      {/if}
                       <!-- Credits left, fetched on demand via the Actions
                            menu (upstream ConnectionRow isCreditAware). -->
                       {#if isCreditAwareConn(conn) && creditInfoByConn[conn.id]}
@@ -2357,11 +2374,12 @@
         {/each}
       </div>
 
-      <!-- Pagination Controls -->
+      <!-- Pagination Controls (the footer select owns the page size) -->
       {#if connTotalPages > 1}
         <div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-text-muted">
-          <div class="flex items-center gap-2">
-            <span>Showing {(connPage - 1) * connPageSize + 1} to {Math.min(connPage * connPageSize, totalConnectionsCount)} of {totalConnectionsCount} accounts</span>
+          <div class="flex items-center gap-1">
+            <div class="flex items-center gap-2">
+              <span>Showing {(connPage - 1) * connPageSize + 1} to {Math.min(connPage * connPageSize, totalConnectionsCount)} of {totalConnectionsCount} accounts</span>
             <select
               value={connPageSize}
               onchange={(e) => {
@@ -2398,6 +2416,7 @@
             </button>
           </div>
         </div>
+      </div>
       {/if}
     {/if}
 
