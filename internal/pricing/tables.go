@@ -10,6 +10,13 @@ var (
 		"MiniMax-M2.5": {InputPer1M: 0.5, OutputPer1M: 2, CachedPer1M: 0.25, ReasoningPer1M: 3, CacheCreationPer1M: 0.5},
 		"MiniMax-M2.7": {InputPer1M: 0.5, OutputPer1M: 2, CachedPer1M: 0.25, ReasoningPer1M: 3, CacheCreationPer1M: 0.5},
 		"MiniMax-M3":   {InputPer1M: 0.3, OutputPer1M: 1.2, CachedPer1M: 0.06, ReasoningPer1M: 1.8, CacheCreationPer1M: 0.3},
+		// M3.1 Flash and M4 rates from the vendor's own model pages
+		// (platform.minimax.io, read 2026-12-04): M3.1 Flash $0.15/$0.60 with
+		// $0.015 cache reads, M4 $0.80/$3.10 with $0.05 cache reads. Without
+		// these rows both ids fell through to the `MiniMax-*` wildcard at
+		// $0.5/$2, over-charging M3.1 Flash by ~3.3x in cost accounting.
+		"MiniMax-M3.1-Flash": {InputPer1M: 0.15, OutputPer1M: 0.6, CachedPer1M: 0.015, ReasoningPer1M: 0.6, CacheCreationPer1M: 0.15},
+		"MiniMax-M4":         {InputPer1M: 0.8, OutputPer1M: 3.1, CachedPer1M: 0.05, ReasoningPer1M: 3.1, CacheCreationPer1M: 0.8},
 		// Agnes AI. From the vendor's agnes-30-pro doc page: cache read is 10% of
 		// regular input. Reasoning and cache-creation rates are unpublished, so
 		// they stay zero and CalculateCost falls back to output/input the way
