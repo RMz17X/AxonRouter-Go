@@ -90,7 +90,7 @@ func TestMiniMaxCodeSitesAreNotAliased(t *testing.T) {
 // The catalog has to carry the models the registry publishes, or the dashboard
 // shows an empty provider the moment it is connected.
 func TestMiniMaxCodeModels(t *testing.T) {
-	want := []string{"MiniMax-M3.1-Flash-Preview", "MiniMax-M3", "MiniMax-M2.7", "MiniMax-M2.7-highspeed"}
+	want := []string{"MiniMax-M4", "MiniMax-M3.1-Flash-Preview", "MiniMax-M3", "MiniMax-M2.7", "MiniMax-M2.7-highspeed"}
 	for _, provider := range []string{"minimax-code", "minimax-code-global"} {
 		models := ProviderModels[provider]
 		if len(models) == 0 {
@@ -113,16 +113,24 @@ func TestMiniMaxCodeThinkingLevels(t *testing.T) {
 		model    string
 		want     []string
 	}{
+		{"minimax-code", "MiniMax-M4", []string{"low", "medium", "high", "xhigh", "max"}},
 		{"minimax-code", "MiniMax-M3.1-Flash", []string{"low", "medium", "high", "xhigh", "max"}},
 		{"minimax-code", "MiniMax-M3.1-Flash-Preview", []string{"low", "medium", "high", "xhigh", "max"}},
 		{"minimax-code", "MiniMax-M3", []string{"none", "high"}},
 		{"minimax-code", "MiniMax-M2.7", []string{"low", "medium", "high", "xhigh", "max"}},
+		{"minimax-code-global", "MiniMax-M4", []string{"low", "medium", "high", "xhigh", "max"}},
 		{"minimax-code-global", "MiniMax-M3.1-Flash", []string{"low", "medium", "high", "xhigh", "max"}},
 		{"minimax-code-global", "MiniMax-M3.1-Flash-Preview", []string{"low", "medium", "high", "xhigh", "max"}},
 		{"minimax-code-global", "MiniMax-M3", []string{"none", "high"}},
 		// The published aliases must resolve to the same sets as the ids.
+		{"mmc", "MiniMax-M4", []string{"low", "medium", "high", "xhigh", "max"}},
 		{"mmc", "MiniMax-M3", []string{"none", "high"}},
+		{"mmg", "MiniMax-M4", []string{"low", "medium", "high", "xhigh", "max"}},
 		{"mmg", "MiniMax-M3.1-Flash-Preview", []string{"low", "medium", "high", "xhigh", "max"}},
+		// API-key lanes expose M4 over OpenAI chat completions with the same
+		// five efforts and no disable switch.
+		{"minimax", "MiniMax-M4", []string{"low", "medium", "high", "xhigh", "max"}},
+		{"minimax-cn", "MiniMax-M4", []string{"low", "medium", "high", "xhigh", "max"}},
 	}
 
 	for _, tt := range tests {
@@ -143,6 +151,7 @@ func TestMiniMaxCodeCapabilities(t *testing.T) {
 		vision     bool
 		canDisable bool
 	}{
+		{"MiniMax-M4", true, false},
 		{"MiniMax-M3.1-Flash", true, false},
 		{"MiniMax-M3.1-Flash-Preview", true, false},
 		{"MiniMax-M3", true, true},
@@ -173,12 +182,35 @@ func TestMiniMaxCodeCapabilities(t *testing.T) {
 	}
 }
 
+// M4 also rides the API-key lanes (minimax / minimax-cn) on the
+// OpenAI-compatible /v1/chat/completions surface: reasoning_effort low..max,
+// always on, image and video input, 1M/256K limits. Those providers have no
+// per-model table, so the pattern row is the declaration.
+func TestMiniMaxM4APILaneCaps(t *testing.T) {
+	for _, provider := range []string{"minimax", "minimax-cn"} {
+		caps := GetCapabilitiesForModel(provider, "MiniMax-M4")
+		if !caps.Vision || !caps.VideoInput || !caps.Reasoning || !caps.Tools {
+			t.Errorf("%s caps = %+v, want vision+video+reasoning+tools", provider, caps)
+		}
+		if caps.ThinkingFormat != "openai" {
+			t.Errorf("%s ThinkingFormat = %q, want openai", provider, caps.ThinkingFormat)
+		}
+		if caps.CanDisableThinking() {
+			t.Errorf("%s allows disabling thinking, want always-on", provider)
+		}
+		if caps.ContextWindow != 1000000 || caps.MaxOutput != 262144 {
+			t.Errorf("%s limits = %d/%d, want 1000000/262144", provider, caps.ContextWindow, caps.MaxOutput)
+		}
+	}
+}
+
 // The catalog the mcode sites serve (agent.minimax.cn|io/mavis/api/v1/models)
 // is the only source of truth for these windows. A model without a row in the
 // minimax-code table falls through to the substring table's 128000/4096 floor,
 // which is what mmg/MiniMax-M3.1-Flash advertised until the table caught up.
 func TestMiniMaxCodeCatalogLimits(t *testing.T) {
 	want := map[string][2]int{
+		"MiniMax-M4":                 {400000, 128000},
 		"MiniMax-M3.1-Flash":         {512000, 128000},
 		"MiniMax-M3.1-Flash-Preview": {512000, 128000},
 		"MiniMax-M3":                 {512000, 128000},

@@ -3795,6 +3795,10 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
   ],
   "minimax-cn": [
     {
+      "id": "MiniMax-M4",
+      "name": "MiniMax M4"
+    },
+    {
       "id": "MiniMax-M3",
       "name": "MiniMax M3",
       "targetFormat": "claude"
@@ -3853,6 +3857,10 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     }
   ],
   "minimax": [
+    {
+      "id": "MiniMax-M4",
+      "name": "MiniMax M4"
+    },
     {
       "id": "MiniMax-M3",
       "name": "MiniMax M3",
@@ -3923,6 +3931,12 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
   ],
   "minimax-code": [
     {
+      "id": "MiniMax-M4",
+      "name": "MiniMax M4",
+      "targetFormat": "claude",
+      "supportedFormats": ["claude"]
+    },
+    {
       "id": "MiniMax-M3.1-Flash",
       "name": "MiniMax M3.1 Flash",
       "targetFormat": "claude",
@@ -3954,6 +3968,12 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     }
   ],
   "minimax-code-global": [
+    {
+      "id": "MiniMax-M4",
+      "name": "MiniMax M4",
+      "targetFormat": "claude",
+      "supportedFormats": ["claude"]
+    },
     {
       "id": "MiniMax-M3.1-Flash",
       "name": "MiniMax M3.1 Flash",
