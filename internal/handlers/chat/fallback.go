@@ -283,8 +283,8 @@ func (h *ChatHandler) handleAccountFallback(
 	// else keeps its order behind them. Placed after the strategy sweep so
 	// a rotation cannot scatter the balance order again.
 	if minimaxBalanceOrderedProviders()[provider] {
-		if snaps, snapErr := h.Repo.MiniMaxBalanceSnapshots(provider, miniMaxBalanceSnapshotMaxAge); snapErr == nil {
-			allConns = orderMiniMaxCandidatesByBalance(allConns, snaps)
+		if ranks := miniMaxBalanceRanks.ranksFor(h.Repo, provider); len(ranks) > 0 {
+			allConns = orderMiniMaxCandidatesByBalance(allConns, ranks)
 		}
 	}
 

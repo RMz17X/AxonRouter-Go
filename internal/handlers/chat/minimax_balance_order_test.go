@@ -3,7 +3,6 @@ package chat
 import (
 	"testing"
 
-	"axonrouter/proxy/internal/db"
 	"axonrouter/proxy/internal/models"
 )
 
@@ -19,14 +18,14 @@ func TestOrderMiniMaxCandidatesByBalance(t *testing.T) {
 		connWithID("unknown-b"),
 		connWithID("mid-500"),
 	}
-	snaps := []db.MiniMaxBalanceState{
-		{ConnectionID: "empty-known", Balance: 0},
-		{ConnectionID: "rich-7000", Balance: 7000},
-		{ConnectionID: "mid-500", Balance: 500},
-		{ConnectionID: "stale-ignored", Balance: 999999},
+	// The cache stores only solvent ranks; a zero or unknown row never
+	// enters the map, exactly as ranksFor builds it.
+	balance := map[string]int64{
+		"rich-7000": 7000,
+		"mid-500":   500,
 	}
 
-	got := orderMiniMaxCandidatesByBalance(conns, snaps)
+	got := orderMiniMaxCandidatesByBalance(conns, balance)
 	want := []string{"rich-7000", "mid-500", "empty-known", "unknown-a", "unknown-b"}
 	if len(got) != len(want) {
 		t.Fatalf("got %d rows, want %d", len(got), len(want))
@@ -40,11 +39,8 @@ func TestOrderMiniMaxCandidatesByBalance(t *testing.T) {
 
 func TestOrderMiniMaxCandidatesByBalanceKeepsOrderWithoutSolventSnapshots(t *testing.T) {
 	conns := []*models.ProviderConnection{connWithID("a"), connWithID("b")}
-	snaps := []db.MiniMaxBalanceState{
-		{ConnectionID: "a", Balance: 0},
-		{ConnectionID: "c", Balance: 5000},
-	}
-	got := orderMiniMaxCandidatesByBalance(conns, snaps)
+	balance := map[string]int64{"c": 5000}
+	got := orderMiniMaxCandidatesByBalance(conns, balance)
 	if got[0].ID != "a" || got[1].ID != "b" {
 		t.Fatalf("no solvent known account: order changed to %v", connIDs(got))
 	}

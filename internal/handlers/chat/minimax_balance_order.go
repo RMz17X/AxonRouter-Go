@@ -2,6 +2,7 @@ package chat
 
 import (
 	"sort"
+	"sync"
 	"time"
 
 	"axonrouter/proxy/internal/db"
@@ -27,23 +28,66 @@ func minimaxBalanceOrderedProviders() map[string]bool {
 	}
 }
 
-// orderMiniMaxCandidatesByBalance moves the accounts a fresh credits
-// snapshot knows to be solvent ahead of the rest, richest first, and leaves
-// every other connection in its incoming order behind them. Ties keep the
-// incoming order (stable sort). A connection the snapshot does not know, or
-// one whose last read was zero, keeps its place — the snapshot is a hint,
-// never a verdict; the upstream still decides who can pay.
-func orderMiniMaxCandidatesByBalance(conns []*models.ProviderConnection, snaps []db.MiniMaxBalanceState) []*models.ProviderConnection {
-	if len(conns) == 0 || len(snaps) == 0 {
-		return conns
+// miniMaxBalanceRankCache keeps the solvent-account ranks one provider's
+// snapshot produced, so the chat hot path pays for the balance query once a
+// minute instead of once a request: the snapshot table joins two thousand
+// rows per provider, and the fallback loop would otherwise run that join on
+// every completion. The claim sweep refreshes the underlying table every six
+// hours, so a sixty-second cache trails it by nothing an operator can act on.
+type miniMaxBalanceRankCache struct {
+	mu      sync.Mutex
+	ranks   map[string]map[string]int64
+	expires map[string]time.Time
+}
+
+const miniMaxBalanceRankTTL = 60 * time.Second
+
+var miniMaxBalanceRanks = &miniMaxBalanceRankCache{
+	ranks:   make(map[string]map[string]int64),
+	expires: make(map[string]time.Time),
+}
+
+// ranksFor returns the cached solvent ranks for provider, refreshing from the
+// balance table when the entry has aged out. A failed query leaves the
+// previous ranks in place and returns whatever the cache holds (possibly
+// empty), so ordering degrades to the incoming order rather than erroring.
+func (c *miniMaxBalanceRankCache) ranksFor(repo *db.Repo, provider string) map[string]int64 {
+	if repo == nil || provider == "" {
+		return nil
 	}
-	balance := make(map[string]int64, len(snaps))
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if ranks, ok := c.ranks[provider]; ok && time.Now().Before(c.expires[provider]) {
+		return ranks
+	}
+	snaps, err := repo.MiniMaxBalanceSnapshots(provider, miniMaxBalanceSnapshotMaxAge)
+	if err != nil {
+		// Keep serving the previous ranks until the next tick; a database
+		// hiccup must not reorder the queue by nothing.
+		if ranks, ok := c.ranks[provider]; ok {
+			return ranks
+		}
+		return nil
+	}
+	ranks := make(map[string]int64, len(snaps))
 	for _, s := range snaps {
 		if s.Balance > 0 {
-			balance[s.ConnectionID] = s.Balance
+			ranks[s.ConnectionID] = s.Balance
 		}
 	}
-	if len(balance) == 0 {
+	c.ranks[provider] = ranks
+	c.expires[provider] = time.Now().Add(miniMaxBalanceRankTTL)
+	return ranks
+}
+
+// orderMiniMaxCandidatesByBalance moves the accounts the cached ranks know
+// to be solvent ahead of the rest, richest first, and leaves every other
+// connection in its incoming order behind them. Ties keep the incoming order
+// (stable sort). A connection the ranks do not know, or one whose last read
+// was zero, keeps its place — the snapshot is a hint, never a verdict; the
+// upstream still decides who can pay.
+func orderMiniMaxCandidatesByBalance(conns []*models.ProviderConnection, balance map[string]int64) []*models.ProviderConnection {
+	if len(conns) == 0 || len(balance) == 0 {
 		return conns
 	}
 	type ranked struct {
