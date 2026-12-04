@@ -3116,6 +3116,7 @@
         onAddConnection={handleAddConnectionClick}
         onStartFreebuff={startFreebuffFlow}
         onSelectFreebuffAccount={selectFreebuffAccount}
+        onOpenProvider={(id) => onSelectProvider?.(id)}
       />
     {/if}
   </section>
