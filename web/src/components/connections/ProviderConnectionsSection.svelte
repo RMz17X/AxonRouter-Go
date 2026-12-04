@@ -616,7 +616,14 @@
     const usage = connectionQuotas[conn.id]
     if (usage?.quotas) {
       const quotaEntries = Object.entries(usage.quotas)
-      const exhausted = quotaEntries.filter(([_, q]) => {
+      // MiniMax Code: the M Plan windows are RATE WINDOWS (remaining is a
+      // 0-100 percent figure that hits exactly 0 when the window is spent,
+      // then resets) — a spent window is not an exhausted account, and the
+      // credits balance beside it is what says whether the account can pay.
+      // Only the credit row may flag exhaustion on these providers.
+      const isMiniMax = conn.provider === 'minimax-code' || conn.provider === 'minimax-code-global'
+      const exhausted = quotaEntries.filter(([, q]) => {
+        if (isMiniMax && !(q as { isCreditBalance?: boolean }).isCreditBalance) return false
         const total = Number(q.total)
         if (!Number.isFinite(total) || total <= 0) return false
         return (
