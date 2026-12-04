@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.118",
-  "releaseNotes": "v1.10.118: MiniMax Code chat candidates ordered by the credits snapshot, richest-first, with balance ranks cached 60s (#59, medium)."
+  "latestVersion": "1.10.119",
+  "releaseNotes": "v1.10.119: MiniMax balance ranks cached for 10 minutes instead of 60 seconds (#60, low)."
 }
