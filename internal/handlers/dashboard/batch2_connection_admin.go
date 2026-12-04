@@ -93,6 +93,16 @@ func (h *DashboardHandler) HandleResetConnectionStatus(w http.ResponseWriter, r 
 		handlerutil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "Failed to reset connection status"})
 		return
 	}
+	// resetConnectionData nulls every modelLock_* key in the blob, but the
+	// selector answers IsConnectionModelLocked from the speed-layer overlay
+	// first — a lock whose blob half was just cleared would keep the
+	// connection silently skipped until the overlay entry expired on its
+	// own. ClearConnectionModelLocks drops both halves (it deliberately
+	// keeps the durable modelGone_* verdicts).
+	if err := h.Repo.ClearConnectionModelLocks(r.Context(), conn.ID); err != nil {
+		handlerutil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "Failed to reset connection status"})
+		return
+	}
 	if err := h.Repo.SetConnectionStatus(conn.ID, true); err != nil {
 		handlerutil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "Failed to reset connection status"})
 		return
@@ -109,7 +119,14 @@ func (h *DashboardHandler) HandleResetConnectionStatus(w http.ResponseWriter, r 
 }
 
 // HandleUnlockConnectionModel serves POST /api/providers/{id}/unlock-model:
-// releases only the model affinity lock (lockedToModel / lockedToModelUntil).
+// releases the model affinity lock (lockedToModel / lockedToModelUntil) AND
+// the per-model failure lock for the requested model. The lock a fallback
+// failure writes lives in two places — the data blob and the speed-layer
+// overlay — and IsConnectionModelLocked consults the overlay first, so a
+// data-only clear left the operator staring at a connection the selector
+// kept skipping silently: the pin fell through to the strategy on every
+// request while the dashboard showed nothing wrong. UnlockConnectionModel
+// clears the blob, the snapshot patch and the overlay in one call.
 func (h *DashboardHandler) HandleUnlockConnectionModel(w http.ResponseWriter, r *http.Request) {
 	id := getURLParam(r, "id")
 	conn, err := h.Repo.GetProviderConnectionByID(id)
@@ -120,6 +137,12 @@ func (h *DashboardHandler) HandleUnlockConnectionModel(w http.ResponseWriter, r 
 	data := connDataMap(conn)
 	data["lockedToModel"] = nil
 	data["lockedToModelUntil"] = nil
+	if model := strings.TrimSpace(r.URL.Query().Get("model")); model != "" {
+		if err := h.Repo.UnlockConnectionModel(conn.ID, model); err != nil {
+			handlerutil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "Failed to unlock model"})
+			return
+		}
+	}
 	if err := h.persistConnectionData(conn, data); err != nil {
 		handlerutil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "Failed to unlock model"})
 		return
