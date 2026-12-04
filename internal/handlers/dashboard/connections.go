@@ -48,10 +48,6 @@ func (h *DashboardHandler) HandleGetConnections(w http.ResponseWriter, r *http.R
 	// GetProviderConnections for selection and locking.
 	//
 	// An explicit SEARCH does not ride the snapshot at all: it goes straight
-	// to PostgreSQL, so a connection inserted seconds ago is found
-	// immediately — a stale generation hid brand-new accounts from the very
-	// search that was looking for them.
-	// An explicit SEARCH does not ride the snapshot at all: it goes straight
 	// to PostgreSQL, so a connection the syncer inserted a second ago is
 	// found immediately — a stale snapshot generation hid brand-new accounts
 	// from the very search that was looking for them. The SQL path also
@@ -113,51 +109,6 @@ func (h *DashboardHandler) HandleGetConnections(w http.ResponseWriter, r *http.R
 		sanitized = append(sanitized, sanitizeProviderConnection(c))
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, sanitized)
-}
-
-// filterConnectionsBySearch narrows a connection list to the rows whose
-// identity matches the search text as a case-insensitive literal
-// substring — the same field set the Quota Tracker's SQL search covers
-// (clientUsageSearchClause): name, email, connection id, provider, and
-// the display identity stored in data (displayName, username,
-// githubLogin). This endpoint filters its in-memory snapshot, so the
-// match is a plain substring test rather than a LIKE pattern.
-func filterConnectionsBySearch(conns []*models.ProviderConnection, search string) []*models.ProviderConnection {
-	needle := strings.ToLower(search)
-	out := make([]*models.ProviderConnection, 0, len(conns))
-	for _, c := range conns {
-		if c != nil && connectionMatchesSearch(c, needle) {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
-func connectionMatchesSearch(c *models.ProviderConnection, needle string) bool {
-	for _, field := range []*string{c.Name, c.Email} {
-		if field != nil && strings.Contains(strings.ToLower(*field), needle) {
-			return true
-		}
-	}
-	if strings.Contains(strings.ToLower(c.ID), needle) ||
-		strings.Contains(strings.ToLower(c.Provider), needle) {
-		return true
-	}
-	if c.Data != "" {
-		var identity struct {
-			DisplayName string `json:"displayName"`
-			Username    string `json:"username"`
-			GithubLogin string `json:"githubLogin"`
-		}
-		if json.Unmarshal([]byte(c.Data), &identity) == nil {
-			for _, value := range []string{identity.DisplayName, identity.Username, identity.GithubLogin} {
-				if value != "" && strings.Contains(strings.ToLower(value), needle) {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 // HandleGetProvidersClient handles GET /api/providers and GET /api/providers/client.

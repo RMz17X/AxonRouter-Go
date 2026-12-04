@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"axonrouter/proxy/internal/models"
 )
@@ -102,7 +101,6 @@ func clientUsageWhere(f ClientUsagePageFilter, level int) (string, []any) {
 			clauses = append(clauses, active)
 		case "inactive":
 			clauses = append(clauses, "NOT "+active)
-			args = append(args, time.Now().UTC())
 		}
 		if strings.TrimSpace(f.Search) != "" {
 			clauses = append(clauses, clientUsageSearchClause(&args, f.Search))

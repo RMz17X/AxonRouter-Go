@@ -9,11 +9,11 @@ import (
 	"axonrouter/proxy/internal/db"
 )
 
-// TestClientUsagePageCooldownExpiry pins the status filter to the same
-// definition of a live model lock the serving path uses: an expired
-// RFC3339 lock is not a cooldown, so a recovered account belongs in the
-// active bucket. The SQL filter used to match on the lock key alone,
-// which kept an account inactive forever after any model failure.
+// TestClientUsagePageCooldownExpiry pins the status filter to the
+// serving definition of "active": the row is enabled (isActive = 1).
+// A per-model lock no longer moves an enabled account into the
+// inactive bucket — a lock parks one model, not the account — so a
+// live-locked account is active and only a disabled row is inactive.
 func TestClientUsagePageCooldownExpiry(t *testing.T) {
 	repo := pgBulkRepo(t)
 	ctx := context.Background()
@@ -53,11 +53,11 @@ func TestClientUsagePageCooldownExpiry(t *testing.T) {
 	}{
 		{
 			name: "active",
-			want: []string{"conn-clean", "conn-expired-lock"},
+			want: []string{"conn-clean", "conn-expired-lock", "conn-live-lock"},
 		},
 		{
 			name: "inactive",
-			want: []string{"conn-disabled", "conn-live-lock"},
+			want: []string{"conn-disabled"},
 		},
 	}
 	for _, tt := range tests {
