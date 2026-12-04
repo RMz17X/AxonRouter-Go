@@ -157,19 +157,23 @@ export function sortVisibleConnections<T extends ProviderConnectionLike>(
 
   // MiniMax Code credits are amounts, not percentages, and the operator
   // reads the page richest-first: the accounts that can still pay lead.
-  // The card's own credit row carries the amount, so the same first-quota
-  // read the codex sort uses answers here too.
+  // The balance row carries the amount in `total` (creditsQuota writes
+  // used=0/total=balance and no remaining), so the reader takes the
+  // connection's isCreditBalance row and falls back total-ward; accounts
+  // with no credit row keep their relative order behind the known ones.
   if (providerFilter === 'minimax-code' || providerFilter === 'minimax-code-global') {
+    const creditAmount = (connection: ProviderConnectionLike): number => {
+      const quotas = quotaData[connection.id]?.quotas || []
+      const credit = quotas.find((q) => q.isCreditBalance)
+      if (!credit) return Number.POSITIVE_INFINITY
+      const amount = credit.remaining ?? credit.total
+      return typeof amount === 'number' && Number.isFinite(amount) ? amount : Number.POSITIVE_INFINITY
+    }
     return [...connections].sort((a, b) => {
-      const creditA = getConnectionQuotaRemaining(a, quotaData)
-      const creditB = getConnectionQuotaRemaining(b, quotaData)
+      const creditA = creditAmount(a)
+      const creditB = creditAmount(b)
       const creditDiff = creditB - creditA
-      if (creditDiff !== 0 && Number.isFinite(creditA) && Number.isFinite(creditB)) {
-        return creditDiff
-      }
-      if (Number.isFinite(creditA) !== Number.isFinite(creditB)) {
-        return Number.isFinite(creditA) ? -1 : 1
-      }
+      if (creditDiff !== 0) return creditDiff
       return (getConnectionLabel(a) || '').localeCompare(getConnectionLabel(b) || '')
     })
   }
