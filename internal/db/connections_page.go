@@ -89,13 +89,17 @@ func clientUsageWhere(f ClientUsagePageFilter, level int) (string, []any) {
 		args = append(args, f.Provider)
 	}
 	if level >= 2 {
-		active := "(isActive = 1 AND NOT EXISTS (SELECT 1 FROM jsonb_each_text(data) AS l(k, v)" +
-			" WHERE l.k LIKE 'modelLock_%' AND l.v LIKE '____-__-__T%'" +
-			" AND l.v::timestamptz > ?))"
+		// "Active" means the row is enabled: isActive = 1. A live modelLock
+		// used to exclude a row from the active bucket too — but a lock is
+		// per-MODEL state (one spent M Plan window or one parked model), not
+		// account liveness, and on a provider whose accounts rotate through
+		// model locks the quota tracker then hid thousands of enabled,
+		// payable accounts from both the list and the search. The lock still
+		// shows on the row as its own countdown badge.
+		active := "(isActive = 1)"
 		switch f.AccountStatus {
 		case "active":
 			clauses = append(clauses, active)
-			args = append(args, time.Now().UTC())
 		case "inactive":
 			clauses = append(clauses, "NOT "+active)
 			args = append(args, time.Now().UTC())

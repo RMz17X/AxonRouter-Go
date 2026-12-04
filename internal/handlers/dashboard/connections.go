@@ -46,19 +46,44 @@ func (h *DashboardHandler) HandleGetConnections(w http.ResponseWriter, r *http.R
 	// every list call pay a full re-read and re-hydrate of the provider's
 	// whole table. The strict fresh-or-reload contract stays on
 	// GetProviderConnections for selection and locking.
+	//
+	// An explicit SEARCH does not ride the snapshot at all: it goes straight
+	// to PostgreSQL, so a connection inserted seconds ago is found
+	// immediately — a stale generation hid brand-new accounts from the very
+	// search that was looking for them.
+	// An explicit SEARCH does not ride the snapshot at all: it goes straight
+	// to PostgreSQL, so a connection the syncer inserted a second ago is
+	// found immediately — a stale snapshot generation hid brand-new accounts
+	// from the very search that was looking for them. The SQL path also
+	// paginates and counts in the statement, so the total is the search's
+	// own and X-Total-Count keeps its meaning for the pager.
+	if search := strings.TrimSpace(r.URL.Query().Get("search")); search != "" {
+		pageQ := parsePositiveIntQuery(r.URL.Query().Get("page"), 1)
+		pageSizeQ := parsePositiveIntQuery(r.URL.Query().Get("pageSize"), 25)
+		rows, total, err := h.Repo.SearchProviderConnectionsPage(providerFilter, search, pageSizeQ, (pageQ-1)*pageSizeQ)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		w.Header().Set("X-Total-Count", strconv.Itoa(total))
+		w.Header().Set("Access-Control-Expose-Headers", "X-Total-Count")
+		sanitized := make([]map[string]any, 0, len(rows))
+		for _, c := range rows {
+			if c == nil {
+				continue
+			}
+			sanitized = append(sanitized, sanitizeProviderConnection(c))
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, sanitized)
+		return
+	}
+
 	conns, err := h.Repo.GetProviderConnectionsStaleWhileRevalidate(providerFilter, false)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	h.autoDisableFatalConnections(conns)
-
-	// The Provider Detail account search rides on this endpoint: the
-	// filter runs over the provider's whole list before pagination, so
-	// X-Total-Count reports the filtered total the pager must show.
-	if search := strings.TrimSpace(r.URL.Query().Get("search")); search != "" {
-		conns = filterConnectionsBySearch(conns, search)
-	}
 
 	total := len(conns)
 	page := parsePositiveIntQuery(r.URL.Query().Get("page"), 0)
