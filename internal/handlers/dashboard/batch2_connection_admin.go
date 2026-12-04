@@ -137,15 +137,20 @@ func (h *DashboardHandler) HandleUnlockConnectionModel(w http.ResponseWriter, r 
 	data := connDataMap(conn)
 	data["lockedToModel"] = nil
 	data["lockedToModelUntil"] = nil
+	// Persist FIRST, then clear the per-model lock: persistConnectionData
+	// is a full-blob replace of the snapshot decoded above, so calling
+	// UnlockConnectionModel before it would write the stale modelLock_*
+	// timestamp straight back over the nulling. Same ordering as
+	// HandleResetConnectionStatus above.
+	if err := h.persistConnectionData(conn, data); err != nil {
+		handlerutil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "Failed to unlock model"})
+		return
+	}
 	if model := strings.TrimSpace(r.URL.Query().Get("model")); model != "" {
 		if err := h.Repo.UnlockConnectionModel(conn.ID, model); err != nil {
 			handlerutil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "Failed to unlock model"})
 			return
 		}
-	}
-	if err := h.persistConnectionData(conn, data); err != nil {
-		handlerutil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "Failed to unlock model"})
-		return
 	}
 	updated, err := h.Repo.GetProviderConnectionByID(conn.ID)
 	if err != nil || updated == nil {
