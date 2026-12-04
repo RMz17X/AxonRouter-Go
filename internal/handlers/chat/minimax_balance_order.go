@@ -35,16 +35,23 @@ func minimaxBalanceOrderedProviders() map[string]bool {
 // every completion. The claim sweep refreshes the underlying table every six
 // hours, so a sixty-second cache trails it by nothing an operator can act on.
 type miniMaxBalanceRankCache struct {
-	mu      sync.Mutex
-	ranks   map[string]map[string]int64
-	expires map[string]time.Time
+	mu           sync.Mutex
+	ranks        map[string]map[string]int64
+	expires      map[string]time.Time
+	refreshingAt map[string]time.Time
 }
 
 const miniMaxBalanceRankTTL = 60 * time.Second
 
+// miniMaxBalanceRankRefreshThrottle bounds how often a cold or expired entry
+// may trigger the balance query: concurrent callers inside this window serve
+// the previous ranks instead of racing duplicate joins.
+const miniMaxBalanceRankRefreshThrottle = 5 * time.Second
+
 var miniMaxBalanceRanks = &miniMaxBalanceRankCache{
-	ranks:   make(map[string]map[string]int64),
-	expires: make(map[string]time.Time),
+	ranks:        make(map[string]map[string]int64),
+	expires:      make(map[string]time.Time),
+	refreshingAt: make(map[string]time.Time),
 }
 
 // ranksFor returns the cached solvent ranks for provider, refreshing from the
@@ -55,15 +62,31 @@ func (c *miniMaxBalanceRankCache) ranksFor(repo *db.Repo, provider string) map[s
 	if repo == nil || provider == "" {
 		return nil
 	}
+	// Fast path: a fresh entry answers under a short read window and the
+	// query never runs under the lock — a two-thousand-row join blocking
+	// every concurrent completion on this provider would be the exact
+	// bottleneck this cache exists to remove. A caller that finds the entry
+	// expired marks the refresh attempt and runs the query outside the
+	// lock; concurrent callers inside the throttle window serve the
+	// previous ranks instead of racing duplicate joins.
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if ranks, ok := c.ranks[provider]; ok && time.Now().Before(c.expires[provider]) {
+		c.mu.Unlock()
 		return ranks
 	}
+	if last := c.refreshingAt[provider]; !last.IsZero() && time.Since(last) < miniMaxBalanceRankRefreshThrottle {
+		ranks := c.ranks[provider]
+		c.mu.Unlock()
+		return ranks
+	}
+	c.refreshingAt[provider] = time.Now()
+	c.mu.Unlock()
 	snaps, err := repo.MiniMaxBalanceSnapshots(provider, miniMaxBalanceSnapshotMaxAge)
 	if err != nil {
 		// Keep serving the previous ranks until the next tick; a database
 		// hiccup must not reorder the queue by nothing.
+		c.mu.Lock()
+		defer c.mu.Unlock()
 		if ranks, ok := c.ranks[provider]; ok {
 			return ranks
 		}
@@ -75,8 +98,10 @@ func (c *miniMaxBalanceRankCache) ranksFor(repo *db.Repo, provider string) map[s
 			ranks[s.ConnectionID] = s.Balance
 		}
 	}
+	c.mu.Lock()
 	c.ranks[provider] = ranks
 	c.expires[provider] = time.Now().Add(miniMaxBalanceRankTTL)
+	c.mu.Unlock()
 	return ranks
 }
 
