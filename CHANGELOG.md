@@ -1,5 +1,23 @@
 # Changelog
 
+## [v1.10.116] - 2026-12-04
+
+### Added
+
+- **MiniMax-M4 on every MiniMax lane.** `minimax` / `mm`, `minimax-cn`, `minimax-code` / `mmc` and `minimax-code-global` / `mmg` now publish `MiniMax-M4`, the 2.74T natively multimodal flagship released 2026-12-03. Declared capabilities: vision + video input, reasoning always on (`low`/`medium`/`high`/`xhigh`/`max`, default `max`, no disable switch — `none` answers HTTP 400), tools. The mcode lanes declare the mavis catalogue default 400,000 context / 128,000 output (1M is an opt-in higher-usage window); the platform API lanes declare 1,000,000 / 262,144. The Anthropic lanes keep `claude-adaptive` (`output_config.effort`); the API-key lanes use `openai` (`reasoning_effort`). Web search rides the provider's existing `webSearch` service kind, so no new route was needed.
+
+### Fixed
+
+- **MiniMax-M3.1-Flash and M4 cost accounting.** Neither id had a pricing row, so both fell through to the `MiniMax-*` wildcard at $0.50 in / $2.00 out. Added the published rates: M3.1 Flash $0.15 / $0.60 with $0.015 cache reads, M4 $0.80 / $3.10 with $0.05 cache reads. M3.1 Flash was previously over-charged ~3.3×.
+
+## [v1.10.115] - 2026-12-04
+
+### Fixed
+
+- **Croli live catalog: `FetchCroliModels` now fails closed on a nil HTTP client** instead of falling back to an un-guarded `http.DefaultClient`, and the `/v1/models` fetch for a croli bridge is bounded at 1s like the other fast fetchers, so a hung bridge can no longer stall the catalog.
+- **Dashboard OAuth ingest: `POST /api/connections` now folds top-level `accessToken`, `refreshToken`, `tokenType`, `email`, `expiresIn`, and `expiresAt` into `data` when absent**, keeping refresh tokens and expiry intact for collector-synced accounts.
+- **MiniMax Code error policy: added `"invalid access token"` to `minimaxCodeAuthFailureMarkers`** so connections that cannot be refreshed on 401 are deactivated cleanly instead of staying active and retrying 401.
+
 ## [v1.10.114] - 2026-12-03
 
 ### Fixed

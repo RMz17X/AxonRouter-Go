@@ -23,6 +23,14 @@ func TestClassifyMinimaxCode401AuthFailed(t *testing.T) {
 			wantFallback:   true,
 		},
 		{
+			name:           "minimax-code-global 401 invalid access token deactivates key",
+			provider:       "minimax-code-global",
+			statusCode:     http.StatusUnauthorized,
+			errorText:      `invalid access token`,
+			wantDeactivate: true,
+			wantFallback:   true,
+		},
+		{
 			name:           "mmg alias 401 auth failed deactivates key",
 			provider:       "mmg",
 			statusCode:     http.StatusUnauthorized,

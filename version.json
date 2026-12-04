@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.114",
-  "releaseNotes": "v1.10.114: croli bridge catalogue served to clients via /v1/models with a 3s SSRF-guarded fetch, single fetcher and prune-on-create (#54, medium); croli provider artwork (croli.png) verified shipped in the dashboard build."
+  "latestVersion": "1.10.116",
+  "releaseNotes": "v1.10.116: MiniMax-M4 on every MiniMax lane with vendor-verified pricing and limits (#57, medium); M3.1 Flash pricing corrected from the wildcard rate."
 }

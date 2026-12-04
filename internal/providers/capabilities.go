@@ -676,6 +676,15 @@ var providerCapabilities = map[string]map[string]Capabilities{
 	// thinkingCanDisable:false. Port of upstream decolua/9router
 	// open-sse/providers/capabilities.js plus the catalog read.
 	"minimax-code": {
+		// M4 (2026-12-03) is the 2.74T natively multimodal flagship: text,
+		// image and video input, reasoning always on with output_config.effort
+		// low..max and no disable switch (a "none" or disabled thinking block
+		// answers HTTP 400). Same adaptive-effort wire as M3.1 Flash, so
+		// claude-adaptive covers it. Limits are the mavis catalogue's own
+		// default window (400000/128000, read 2026-12-04); 1000000 is only an
+		// opt-in higher-usage context option, so the declared default stays
+		// 400000. The platform API lanes declare 1M/262144 instead.
+		"MiniMax-M4":                 {Vision: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 400000, MaxOutput: 128000},
 		"MiniMax-M3.1-Flash":         {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 512000, MaxOutput: 128000},
 		"MiniMax-M3.1-Flash-Preview": {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingCanDisable: new(false), ContextWindow: 512000, MaxOutput: 128000},
 		"MiniMax-M3":                 {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "claude-adaptive", ContextWindow: 512000, MaxOutput: 128000},
@@ -989,6 +998,11 @@ var patternCapabilities = []patternCapability{
 	{pattern: "*deepseek*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "deepseek"}},
 
 	{pattern: "*minimax*image*", caps: Capabilities{ImageOutput: true, Tools: true}},
+	// M4 on the API-key lanes (minimax / minimax-cn) is the OpenAI-compatible
+	// /v1/chat/completions shape: reasoning_effort low..max, always on, so
+	// ThinkingCanDisable stays false and the openai writer never emits "none".
+	// Video input counts because M4 accepts video_url blocks next to image_url.
+	{pattern: "*minimax-m4*", caps: Capabilities{Vision: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingCanDisable: new(false), ContextWindow: 1000000, MaxOutput: 262144}},
 	{pattern: "*minimax-m3*", caps: Capabilities{Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "minimax"}},
 	{pattern: "*minimax-m2.7*", caps: Capabilities{Reasoning: true, Tools: true, ThinkingFormat: "minimax", ThinkingCanDisable: new(false)}},
 	{pattern: "*minimax-m2.5*", caps: Capabilities{Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "minimax", ThinkingCanDisable: new(false)}},

@@ -17,6 +17,18 @@ func TestGetPricingForModel_Parity(t *testing.T) {
 		found    bool
 	}{
 		{
+			name: "minimax m4", provider: "minimax", model: "MiniMax-M4",
+			want:  ModelPricing{InputPer1M: 0.8, OutputPer1M: 3.1, CachedPer1M: 0.05, ReasoningPer1M: 3.1, CacheCreationPer1M: 0.8},
+			found: true,
+		},
+		{
+			// Without its own row M3.1 Flash fell through to the `MiniMax-*`
+			// wildcard ($0.5/$2) instead of the published $0.15/$0.60.
+			name: "minimax m3.1 flash", provider: "minimax-code", model: "MiniMax-M3.1-Flash",
+			want:  ModelPricing{InputPer1M: 0.15, OutputPer1M: 0.6, CachedPer1M: 0.015, ReasoningPer1M: 0.6, CacheCreationPer1M: 0.15},
+			found: true,
+		},
+		{
 			name: "canonical model", provider: "anthropic", model: "claude-sonnet-4-5-20250929",
 			want:  ModelPricing{InputPer1M: 3, OutputPer1M: 15, CachedPer1M: 0.3, ReasoningPer1M: 15, CacheCreationPer1M: 3.75},
 			found: true,
@@ -231,9 +243,9 @@ func TestCalculateCost_ReasoningSubsetIsChargedOnce(t *testing.T) {
 
 	t.Run("a reasoning count larger than the output floors at zero", func(t *testing.T) {
 		tokens := TokenCounts{
-			PromptTokens:             0,
-			CompletionTokens:         100,
-			ReasoningTokens:          500,
+			PromptTokens:              0,
+			CompletionTokens:          100,
+			ReasoningTokens:           500,
 			ReasoningIncludedInOutput: true,
 		}
 		got := CalculateCost(tokens, p)
@@ -246,8 +258,8 @@ func TestCalculateCost_ReasoningSubsetIsChargedOnce(t *testing.T) {
 
 	t.Run("no reasoning reported leaves the output untouched", func(t *testing.T) {
 		tokens := TokenCounts{
-			PromptTokens:             0,
-			CompletionTokens:         1000,
+			PromptTokens:              0,
+			CompletionTokens:          1000,
 			ReasoningIncludedInOutput: true,
 		}
 		got := CalculateCost(tokens, p)

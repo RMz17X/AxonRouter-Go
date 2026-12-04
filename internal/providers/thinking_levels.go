@@ -176,20 +176,29 @@ var patternThinking = []thinkingPattern{
 	{Provider: "workbuddy", Pattern: "glm-5.3*", Levels: []string{"low", "high", "max"}},
 	{Provider: "workbuddy", Pattern: "glm-5.2", Levels: []string{"high", "xhigh"}},
 	{Provider: "workbuddy", Pattern: "hy3*", Levels: []string{"low", "high"}},
-	// MiniMax Code (mcode) — adaptive effort via output_config.effort. M3.1
-	// always thinks (no none) and offers the five efforts; M3 is switchable
+	// MiniMax Code (mcode) — adaptive effort via output_config.effort. M4 and
+	// M3.1 always think (no none) and offer the five efforts; M3 is switchable
 	// with none/high only. The M2.7 pair takes no pattern and falls through to
 	// the claude-adaptive set minus none, because canDisable is false.
 	// Provider-qualified and case-insensitive glob matching, so both the
 	// canonical id and the published alias resolve to the same set.
+	{Provider: "minimax-code", Pattern: "MiniMax-M4*", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
 	{Provider: "minimax-code", Pattern: "MiniMax-M3.1*", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
 	{Provider: "minimax-code", Pattern: "MiniMax-M3", Levels: []string{"none", "high"}},
+	{Provider: "minimax-code-global", Pattern: "MiniMax-M4*", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
 	{Provider: "minimax-code-global", Pattern: "MiniMax-M3.1*", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
 	{Provider: "minimax-code-global", Pattern: "MiniMax-M3", Levels: []string{"none", "high"}},
+	{Provider: "mmc", Pattern: "MiniMax-M4*", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
 	{Provider: "mmc", Pattern: "MiniMax-M3.1*", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
 	{Provider: "mmc", Pattern: "MiniMax-M3", Levels: []string{"none", "high"}},
+	{Provider: "mmg", Pattern: "MiniMax-M4*", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
 	{Provider: "mmg", Pattern: "MiniMax-M3.1*", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
 	{Provider: "mmg", Pattern: "MiniMax-M3", Levels: []string{"none", "high"}},
+	// API-key lanes (minimax / minimax-cn) expose M4 over the
+	// OpenAI-compatible chat completions endpoint with the same five efforts
+	// and no disable switch.
+	{Provider: "minimax", Pattern: "MiniMax-M4*", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
+	{Provider: "minimax-cn", Pattern: "MiniMax-M4*", Levels: []string{"low", "medium", "high", "xhigh", "max"}},
 }
 
 // codexModelThinkingLevels mirrors the per-model `thinkingLevels` field of the

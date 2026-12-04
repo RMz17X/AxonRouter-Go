@@ -79,6 +79,7 @@ flowchart LR
 
 | Wire model | Provider / alias | Kind | Upstream | Limits |
 |---|---|---|---|---|
+| `MiniMax-M4` | `minimax` / `mm`, `minimax-cn`, `minimax-code` / `mmc`, `minimax-code-global` / `mmg` | llm | Anthropic Messages on `mmc`/`mmg` (`https://agent.minimax.cn` / `https://agent.minimax.io` mavis gateway) or OpenAI Chat Completions on `mm`/`minimax-cn` (`https://api.minimax.io` / `https://api.minimaxi.com`) | 2.74T MoE; mcode lanes declare the mavis catalogue default 400,000 context / 128,000 output (1M is an opt-in higher-usage window), the platform API lanes 1,000,000 / 262,144; reasoning always on (`low`/`medium`/`high`/`xhigh`/`max`, default `max`, `none` → HTTP 400) via `output_config.effort` (`claude-adaptive`) or `reasoning_effort` (`openai`); text/image/video input; tools + built-in web search. |
 | `MiniMax-H3-Image` | `minimax-code-global` / `mmg` | image | `POST https://api.minimax.io/v1/images/generations` | prompt ≤ 32,000 chars; `n` 1–10; `size` = `WIDTHxHEIGHT` (area 655,360–20,000,000 px, ratio 1:3–3:1) or `auto` with `aspect_ratio` (1:3–3:1) / `area` (`1K`,`2K`,`4K`); `output_format` `png`/`jpeg`/`jpg`/`webp`; `response_format` `url`/`b64_json`. |
 | `MiniMax-H3-Image-Highspeed` | `mmg` | image | same as H3-Image | Same parameters and limits as `MiniMax-H3-Image`. |
 | `minimax-image-01` | `minimax` / `mm` | image (legacy) | `POST https://api.minimaxi.com/v1/images/generations` | Upstream parity: OpenAI-shaped `{model,prompt,n,size,response_format}` body, response passed through unchanged. |
