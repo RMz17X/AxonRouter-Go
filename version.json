@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.115",
-  "releaseNotes": "v1.10.115: croli live catalog fetch fails closed on a nil client and is bounded at 1s (#55, medium); dashboard OAuth ingest preserves flat OAuth fields and MiniMax Code 401 invalid access token deactivates the connection (#56, medium)."
+  "latestVersion": "1.10.116",
+  "releaseNotes": "v1.10.116: MiniMax-M4 on every MiniMax lane with vendor-verified pricing and limits (#57, medium); M3.1 Flash pricing corrected from the wildcard rate."
 }
