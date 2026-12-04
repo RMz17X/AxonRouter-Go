@@ -335,16 +335,22 @@
       globalMatches = []
       return
     }
+    // Guard against stale responses: a search typed while the previous
+    // request is still in flight must not overwrite the newer results.
+    const query = appliedConnSearch
     globalMatchesLoading = true
     api
-      .getConnectionsPage(undefined, 1, 12, appliedConnSearch)
+      .getConnectionsPage(undefined, 1, 12, query)
       .then((data) => {
+        if (appliedConnSearch !== query) return
         globalMatches = (data.connections || []).filter((c) => c.provider !== providerId)
       })
       .catch(() => {
+        if (appliedConnSearch !== query) return
         globalMatches = []
       })
       .finally(() => {
+        if (appliedConnSearch !== query) return
         globalMatchesLoading = false
       })
   })
@@ -1695,7 +1701,7 @@
           <span class="text-xs text-text-muted">{totalConnectionsCount} akun cocok</span>
         {/if}
       </form>
-      {#if appliedConnSearch && globalMatches.length > 0}
+      {#if appliedConnSearch && (globalMatches.length > 0 || globalMatchesLoading)}
         <div class="mx-1 mb-2 rounded-lg border border-border-subtle bg-surface-2 p-2">
           <p class="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-text-muted">
             <span class="material-symbols-outlined text-[14px]">travel_explore</span>
