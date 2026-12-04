@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.119",
-  "releaseNotes": "v1.10.119: MiniMax balance ranks cached for 10 minutes instead of 60 seconds (#60, low)."
+  "latestVersion": "1.10.120",
+  "releaseNotes": "v1.10.120: provider detail search spans the whole database with decluttered rows (#61, medium); tiered MiniMax credit colours and richest-first quota order (#62, medium)."
 }
