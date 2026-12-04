@@ -360,7 +360,7 @@ func startMiniMaxAutoClaimScheduler(ctx context.Context, repo *db.Repo) {
 		log.Println("[minimax-claim] auto-claim scheduler disabled by MINIMAX_AUTO_CLAIM_INTERVAL")
 		return
 	}
-	interval := 6 * time.Hour
+	interval := 12 * time.Hour
 	if d, err := time.ParseDuration(intervalStr); err == nil && d > 0 {
 		interval = d
 	}

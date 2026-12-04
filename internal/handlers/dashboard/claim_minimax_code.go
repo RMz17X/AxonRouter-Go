@@ -235,6 +235,23 @@ func ClaimMiniMaxForConnection(ctx context.Context, repo *db.Repo, conn *models.
 		_ = repo.RecordMiniMaxClaimed(conn.ID, claimedDay, claimedPts)
 	}
 
+	// A successful claim just changed the account's balance, so any
+	// credit-exhaustion lock written against the OLD balance is stale by
+	// definition: without this, the 48h park outlived the very refill that
+	// invalidates its premise, and the operator saw an account holding
+	// credits sitting in cooldown with the claim button refusing it. Clear
+	// the transient locks and the account rate-limit park; the durable
+	// modelGone_* verdicts stay — a model the upstream disowned is not
+	// resurrected by a top-up.
+	if repo != nil {
+		if err := repo.ClearConnectionModelLocks(ctx, conn.ID); err != nil {
+			log.Printf("[minimax-claim] Account %s (%s): lock release after claim failed: %v", connName, conn.ID, err)
+		} else {
+			_ = repo.ClearConnectionRateLimit(conn.ID)
+			log.Printf("[minimax-claim] Account %s (%s): released credit locks after claim (+%d pts)", connName, conn.ID, claimedPts)
+		}
+	}
+
 	// Invalidate quota usage cache so the tracker shows fresh points immediately
 	InvalidateUsageCache(conn.ID)
 
