@@ -29,11 +29,12 @@ func minimaxBalanceOrderedProviders() map[string]bool {
 }
 
 // miniMaxBalanceRankCache keeps the solvent-account ranks one provider's
-// snapshot produced, so the chat hot path pays for the balance query once a
-// minute instead of once a request: the snapshot table joins two thousand
-// rows per provider, and the fallback loop would otherwise run that join on
-// every completion. The claim sweep refreshes the underlying table every six
-// hours, so a sixty-second cache trails it by nothing an operator can act on.
+// snapshot produced, so the chat hot path pays for the balance query once
+// every ten minutes instead of once a request: the snapshot table joins two
+// thousand rows per provider, and the fallback loop would otherwise run that
+// join on every completion. The claim sweep refreshes the underlying table
+// every six hours, so a ten-minute cache trails it by nothing an operator can
+// act on.
 type miniMaxBalanceRankCache struct {
 	mu           sync.Mutex
 	ranks        map[string]map[string]int64
@@ -41,7 +42,7 @@ type miniMaxBalanceRankCache struct {
 	refreshingAt map[string]time.Time
 }
 
-const miniMaxBalanceRankTTL = 60 * time.Second
+const miniMaxBalanceRankTTL = 10 * time.Minute
 
 // miniMaxBalanceRankRefreshThrottle bounds how often a cold or expired entry
 // may trigger the balance query: concurrent callers inside this window serve
