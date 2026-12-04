@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.116",
-  "releaseNotes": "v1.10.116: MiniMax-M4 on every MiniMax lane with vendor-verified pricing and limits (#57, medium); M3.1 Flash pricing corrected from the wildcard rate."
+  "latestVersion": "1.10.117",
+  "releaseNotes": "v1.10.117: model-lock resets clear the speed-layer overlay too, so the selector stops skipping a connection the dashboard shows as unlocked (#58, hard)."
 }
