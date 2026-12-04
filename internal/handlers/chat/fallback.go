@@ -277,6 +277,17 @@ func (h *ChatHandler) handleAccountFallback(
 		}
 	}
 
+	// MiniMax Code bills per account, and the credits snapshot the claim
+	// sweep maintains already orders the video lane's candidates. Chat rides
+	// the same evidence: solvent accounts lead, richest first, everything
+	// else keeps its order behind them. Placed after the strategy sweep so
+	// a rotation cannot scatter the balance order again.
+	if minimaxBalanceOrderedProviders()[provider] {
+		if ranks := miniMaxBalanceRanks.ranksFor(h.Repo, provider); len(ranks) > 0 {
+			allConns = orderMiniMaxCandidatesByBalance(allConns, ranks)
+		}
+	}
+
 	var seatBudgetMs int
 	if h.Repo != nil {
 		if settings, err := h.Repo.GetSettings(); err == nil && settings != nil {
