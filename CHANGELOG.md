@@ -1,5 +1,24 @@
 # Changelog
 
+## [v1.10.121] - 2026-12-04
+
+### Fixed
+
+- **Account search reads PostgreSQL directly, so a just-synced account is found immediately.** Search used to filter the stale-while-revalidate snapshot, so an account the syncer inserted seconds ago was invisible to the very search looking for it. An explicit search now runs against the database (same identity fields, paginated, with an honest total); plain listings still ride the snapshot.
+- **Locked accounts stay visible in the quota tracker.** The "active" bucket used to exclude any row carrying a live per-model lock, which hid thousands of enabled accounts whose only state was one parked model. "Active" now means the row is enabled (`isActive = 1`); the lock still shows on the row as its own countdown badge.
+
+### Fixed
+
+- **A successful MiniMax claim releases the account's credit locks.** A claim tops the balance up, so any credit-exhaustion lock written against the old balance is stale by definition — yet the 48h lock outlived the refill and the claim button kept answering "already claimed". The transient model locks and the account rate-limit park are now cleared in the same breath as the claim; durable `modelGone_*` verdicts stay. The auto-claim sweep interval moves from 6h to 12h.
+
+### Fixed
+
+- **MiniMax spent M Plan windows no longer flag the account exhausted.** M Plan windows are 0–100 rate windows whose `remaining` hits exactly 0 when spent, so a spent window put a "Quota Exhausted (0%)" badge on accounts whose credits balance was healthy. On MiniMax Code providers only the credit row (`isCreditBalance`) may flag exhaustion now; windows keep their own reset countdown. The quota tracker's empty state also stops accusing unread accounts: it says the quota hasn't been read yet, or shows the read error.
+
+### Fixed
+
+- **MiniMax credit sort reads the amount from `total`, not `remaining`.** The backend balance row carries the amount in `total` (no `remaining` key), so the richest-first sort read `undefined` for every account and fell back to label order. The card sort and the quota-table sort now use the same `remaining ?? total` hedge the credit display uses; accounts without a credit row stay behind the known ones.
+
 ## [v1.10.120] - 2026-12-04
 
 ### Added

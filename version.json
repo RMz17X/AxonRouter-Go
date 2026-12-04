@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.120",
-  "releaseNotes": "v1.10.120: provider detail search spans the whole database with decluttered rows (#61, medium); tiered MiniMax credit colours and richest-first quota order (#62, medium)."
+  "latestVersion": "1.10.121",
+  "releaseNotes": "v1.10.121: account search reads PostgreSQL directly and locked accounts stay visible (#66, medium); a successful MiniMax claim releases the account's credit locks, sweep 6h to 12h (#65, medium); MiniMax spent M Plan windows no longer flag the account exhausted (#64, medium); MiniMax credit sort reads the amount from total, not remaining (#63, medium)."
 }
