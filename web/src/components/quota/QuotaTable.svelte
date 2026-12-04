@@ -53,6 +53,13 @@
   // An unknown row sorts as -1, below every real reading (upstream parity), so
   // it never displaces a row whose percentage is actually known.
   let sortedQuotas = $derived.by<RowQuota[]>(() => {
+    // MiniMax credit rows are amounts, not percentages: richest first is the
+    // order the operator reads them in (who can still pay for the model).
+    if (isMiniMaxCreditProvider(provider)) {
+      return [...normalizedQuotas].sort(
+        (a, b) => (b.remaining ?? 0) - (a.remaining ?? 0) || a.name.localeCompare(b.name),
+      )
+    }
     if (sortMode === 'remaining-asc') {
       return [...normalizedQuotas].sort(
         (a, b) => (a.remainingPct ?? -1) - (b.remainingPct ?? -1) || a.name.localeCompare(b.name),
@@ -78,6 +85,56 @@
   $effect(() => {
     if (page > totalPages) page = totalPages
   })
+
+  // The MiniMax Code lanes report credits as an amount (check-in points),
+  // not a percentage — the tier scale reads the amount directly. Operator
+  // spec (2026-12-04): a different bar colour above 1K, 3K, 5K and 10K, so
+  // the solvent accounts are visible at a glance instead of every bar
+  // painting the same blue.
+  function isMiniMaxCreditProvider(p: string): boolean {
+    return p === 'minimax-code' || p === 'minimax-code-global'
+  }
+
+  function minimaxCreditColorClasses(amount: number) {
+    if (amount > 10000) {
+      return {
+        text: 'text-purple-600 dark:text-purple-400',
+        bg: 'bg-purple-500',
+        bgLight: 'bg-purple-500/10',
+        emoji: '💎',
+      }
+    }
+    if (amount > 5000) {
+      return {
+        text: 'text-green-600 dark:text-green-400',
+        bg: 'bg-green-500',
+        bgLight: 'bg-green-500/10',
+        emoji: '🟢',
+      }
+    }
+    if (amount > 3000) {
+      return {
+        text: 'text-teal-600 dark:text-teal-400',
+        bg: 'bg-teal-500',
+        bgLight: 'bg-teal-500/10',
+        emoji: '🟩',
+      }
+    }
+    if (amount > 1000) {
+      return {
+        text: 'text-blue-600 dark:text-blue-400',
+        bg: 'bg-blue-500',
+        bgLight: 'bg-blue-500/10',
+        emoji: '💰',
+      }
+    }
+    return {
+      text: 'text-amber-600 dark:text-amber-400',
+      bg: 'bg-amber-500',
+      bgLight: 'bg-amber-500/10',
+      emoji: '🟡',
+    }
+  }
 
   function colorClassesFor(remaining: number | null) {
     // Unknown reads gray, not red: a quota with no reading is not a drained
@@ -187,14 +244,16 @@
           isCreditBalance && (provider === 'minimax-code' || provider === 'minimax-code-global')}
         {@const creditAmount = quota.remaining ?? quota.total ?? 0}
         {@const isUnknown = quota.remainingPct === null}
-        {@const colors = isCreditBalance
-          ? {
-              text: 'text-blue-600 dark:text-blue-400',
-              bg: 'bg-blue-500',
-              bgLight: 'bg-blue-500/10',
-              emoji: '💰',
-            }
-          : colorClassesFor((quota.colorPercentage as number | undefined) ?? quota.remainingPct)}
+        {@const colors = isMiniMaxCredit
+          ? minimaxCreditColorClasses(creditAmount)
+          : isCreditBalance
+            ? {
+                text: 'text-blue-600 dark:text-blue-400',
+                bg: 'bg-blue-500',
+                bgLight: 'bg-blue-500/10',
+                emoji: '💰',
+              }
+            : colorClassesFor((quota.colorPercentage as number | undefined) ?? quota.remainingPct)}
         {@const countdown = formatResetTime(quota.resetAt)}
         {@const resetDisplay = (quota.emptyMessage as string | undefined) || formatResetTimeDisplay(quota.resetAt)}
         {@const recurring = quota.recurring !== false}
