@@ -53,11 +53,13 @@
   // An unknown row sorts as -1, below every real reading (upstream parity), so
   // it never displaces a row whose percentage is actually known.
   let sortedQuotas = $derived.by<RowQuota[]>(() => {
-    // MiniMax credit rows are amounts, not percentages: richest first is the
-    // order the operator reads them in (who can still pay for the model).
+    // MiniMax credit rows are amounts, not percentages, and the amount may
+    // live in `total` (creditsQuota writes used=0/total=balance with no
+    // remaining) — read the same hedge the credit display uses, richest
+    // first.
     if (isMiniMaxCreditProvider(provider)) {
       return [...normalizedQuotas].sort(
-        (a, b) => (b.remaining ?? 0) - (a.remaining ?? 0) || a.name.localeCompare(b.name),
+        (a, b) => (b.remaining ?? b.total ?? 0) - (a.remaining ?? a.total ?? 0) || a.name.localeCompare(b.name),
       )
     }
     if (sortMode === 'remaining-asc') {
