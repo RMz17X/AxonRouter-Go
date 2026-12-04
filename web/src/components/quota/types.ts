@@ -155,6 +155,25 @@ export function sortVisibleConnections<T extends ProviderConnectionLike>(
     })
   }
 
+  // MiniMax Code credits are amounts, not percentages, and the operator
+  // reads the page richest-first: the accounts that can still pay lead.
+  // The card's own credit row carries the amount, so the same first-quota
+  // read the codex sort uses answers here too.
+  if (providerFilter === 'minimax-code' || providerFilter === 'minimax-code-global') {
+    return [...connections].sort((a, b) => {
+      const creditA = getConnectionQuotaRemaining(a, quotaData)
+      const creditB = getConnectionQuotaRemaining(b, quotaData)
+      const creditDiff = creditB - creditA
+      if (creditDiff !== 0 && Number.isFinite(creditA) && Number.isFinite(creditB)) {
+        return creditDiff
+      }
+      if (Number.isFinite(creditA) !== Number.isFinite(creditB)) {
+        return Number.isFinite(creditA) ? -1 : 1
+      }
+      return (getConnectionLabel(a) || '').localeCompare(getConnectionLabel(b) || '')
+    })
+  }
+
   if (!expiringFirst) return groupByProviderStable(connections)
 
   const getEarliestResetTime = (connection: ProviderConnectionLike): number => {
