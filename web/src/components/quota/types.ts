@@ -173,7 +173,15 @@ export function sortVisibleConnections<T extends ProviderConnectionLike>(
       const creditA = creditAmount(a)
       const creditB = creditAmount(b)
       const creditDiff = creditB - creditA
-      if (creditDiff !== 0) return creditDiff
+      // Unknown (Infinity) must sort behind known amounts: a bare
+      // creditB - creditA puts Infinity first and yields NaN for two
+      // unknowns, skipping the label tiebreak.
+      if (creditDiff !== 0 && Number.isFinite(creditA) && Number.isFinite(creditB)) {
+        return creditDiff
+      }
+      if (Number.isFinite(creditA) !== Number.isFinite(creditB)) {
+        return Number.isFinite(creditA) ? -1 : 1
+      }
       return (getConnectionLabel(a) || '').localeCompare(getConnectionLabel(b) || '')
     })
   }
