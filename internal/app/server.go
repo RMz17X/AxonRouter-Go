@@ -35,6 +35,7 @@ import (
 // ServerModule provides *http.Server and manages its lifecycle and background tasks.
 var ServerModule = fx.Module("server",
 	fx.Provide(
+		dashboard.NewMiniMaxClaimLease,
 		ProvideServer,
 	),
 	fx.Invoke(
@@ -62,6 +63,12 @@ type ServerParams struct {
 	// its own in-memory LRU, so the dashboard would report zero entries while
 	// the engine served hits.
 	ChatHandler *chat.ChatHandler `optional:"true"`
+
+	// ClaimLease serialises the daily MiniMax auto-claim sweep across
+	// replicas that share this database, so a two-replica stack does not
+	// read upstream for every account twice and race the same claim call.
+	// Provided by this module (dashboard.NewMiniMaxClaimLease).
+	ClaimLease *dashboard.MiniMaxClaimLease
 }
 
 // Server timeouts are fixed rather than configurable on purpose: the values
@@ -200,7 +207,7 @@ func ProvideServer(p ServerParams) *http.Server {
 			startIdleProbe(shutdown.Context(), p.Repo, p.ChatHandler)
 			startModelHealthScheduler(shutdown.Context(), p.Repo, p.ChatHandler)
 			startUptimeHeartbeat(shutdown.Context(), p.Repo)
-			startMiniMaxAutoClaimScheduler(shutdown.Context(), p.Repo)
+			startMiniMaxAutoClaimScheduler(shutdown.Context(), p.Repo, p.ClaimLease)
 			if p.Repo != nil {
 				smart.NewCanaryWorker(p.Repo, nil).Start(shutdown.Context())
 			}
@@ -351,7 +358,12 @@ func startUptimeHeartbeat(ctx context.Context, repo *db.Repo) {
 
 // startMiniMaxAutoClaimScheduler periodically claims daily check-in rewards
 // for all active MiniMax Code Global / China accounts.
-func startMiniMaxAutoClaimScheduler(ctx context.Context, repo *db.Repo) {
+//
+// It runs per process, so in a multi-replica stack every replica would run the
+// same sweep. lease is the cross-replica guard that keeps exactly one of them
+// doing the upstream work; a nil lease (a caller without the fx provider)
+// sweeps unguarded rather than not at all.
+func startMiniMaxAutoClaimScheduler(ctx context.Context, repo *db.Repo, lease *dashboard.MiniMaxClaimLease) {
 	if repo == nil {
 		return
 	}
@@ -364,9 +376,10 @@ func startMiniMaxAutoClaimScheduler(ctx context.Context, repo *db.Repo) {
 	if d, err := time.ParseDuration(intervalStr); err == nil && d > 0 {
 		interval = d
 	}
+	leaseTTL := dashboard.MiniMaxClaimLeaseTTL(interval)
 
 	go func() {
-		log.Printf("[minimax-claim] scheduler started (interval: %v, initial delay: 1m)", interval)
+		log.Printf("[minimax-claim] scheduler started (interval: %v, lease ttl: %v, initial delay: 1m)", interval, leaseTTL)
 		select {
 		case <-ctx.Done():
 			return
@@ -374,7 +387,7 @@ func startMiniMaxAutoClaimScheduler(ctx context.Context, repo *db.Repo) {
 		}
 
 		log.Println("[minimax-claim] running initial scheduled claim sweep...")
-		sweepMiniMaxClaim(ctx, repo)
+		sweepMiniMaxClaim(ctx, repo, lease, leaseTTL)
 
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
@@ -385,7 +398,7 @@ func startMiniMaxAutoClaimScheduler(ctx context.Context, repo *db.Repo) {
 				return
 			case <-ticker.C:
 				log.Println("[minimax-claim] running periodic scheduled claim sweep...")
-				sweepMiniMaxClaim(ctx, repo)
+				sweepMiniMaxClaim(ctx, repo, lease, leaseTTL)
 			}
 		}
 	}()
@@ -395,14 +408,32 @@ func startMiniMaxAutoClaimScheduler(ctx context.Context, repo *db.Repo) {
 // the summary. Swallowing the error here made a dead scheduler invisible:
 // the log showed "running sweep" and nothing else, so the only way to tell
 // whether the nightly check-in actually happened was to grep DB rows.
-func sweepMiniMaxClaim(ctx context.Context, repo *db.Repo) {
+//
+// Whether the lease survives the call depends on the outcome, and each branch
+// is deliberate:
+//
+//   - not acquired: another instance is sweeping, so this call does nothing.
+//   - acquired, then a claim run was already in flight in this process: keep
+//     the lease. That run is doing the day's work, and letting a second replica
+//     sweep alongside it is the duplicate upstream traffic this guard exists to
+//     remove.
+//   - acquired, then the sweep finished: keep it. The day is claimed, and a
+//     replica restarting inside the TTL then skips a fleet-wide re-read.
+//   - acquired, then the sweep failed or its context ended: release it, so the
+//     instance that takes over can reach the accounts this one did not.
+func sweepMiniMaxClaim(ctx context.Context, repo *db.Repo, lease *dashboard.MiniMaxClaimLease, leaseTTL time.Duration) {
+	if !lease.TryAcquire(time.Now(), leaseTTL) {
+		return
+	}
 	summary, _, err := dashboard.ClaimAllMiniMaxConnections(ctx, repo)
 	if err != nil {
-		if strings.Contains(err.Error(), "already running") {
-			log.Println("[minimax-claim] sweep skipped: another claim run is still in progress")
+		if errors.Is(err, dashboard.ErrMiniMaxClaimRunning) {
+			log.Println("[minimax-claim] sweep skipped: a claim run in this process is still in progress, and it covers the lease")
 			return
 		}
-		if errors.Is(err, context.Canceled) {
+		lease.Release(time.Now())
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			log.Println("[minimax-claim] sweep ended early with the context; lease released for the next instance")
 			return
 		}
 		log.Printf("[minimax-claim] scheduled sweep failed: %v", err)

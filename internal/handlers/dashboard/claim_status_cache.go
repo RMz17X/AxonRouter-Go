@@ -12,6 +12,13 @@ import (
 // so the TTL only ever covers the read-only path.
 const claimStatusTTL = 5 * time.Minute
 
+// claimStatusCacheMax bounds the cache. The key is a connection id, so the
+// live set is small, but an entry is only removed when it is read again or
+// explicitly invalidated: a connection that is deleted or renamed leaves its
+// entry behind for the life of the process. The cap turns that slow drift into
+// a bounded footprint, which is what this box has room for.
+const claimStatusCacheMax = 512
+
 type claimStatusCacheEntry struct {
 	status  MiniMaxSignInStatus
 	expires time.Time
@@ -37,11 +44,41 @@ func cachedClaimStatus(connID string) (MiniMaxSignInStatus, bool) {
 }
 
 func storeClaimStatus(connID string, status MiniMaxSignInStatus) {
+	now := time.Now()
 	claimStatusCacheMu.Lock()
 	defer claimStatusCacheMu.Unlock()
+	if len(claimStatusCache) >= claimStatusCacheMax {
+		if _, exists := claimStatusCache[connID]; !exists {
+			pruneClaimStatusLocked(now)
+		}
+	}
 	claimStatusCache[connID] = claimStatusCacheEntry{
 		status:  status,
-		expires: time.Now().Add(claimStatusTTL),
+		expires: now.Add(claimStatusTTL),
+	}
+}
+
+// pruneClaimStatusLocked drops expired entries, and if the cache is still at
+// the cap evicts the entry closest to expiry so a new key always fits. Callers
+// must hold claimStatusCacheMu.
+func pruneClaimStatusLocked(now time.Time) {
+	for key, entry := range claimStatusCache {
+		if now.After(entry.expires) {
+			delete(claimStatusCache, key)
+		}
+	}
+	for len(claimStatusCache) >= claimStatusCacheMax {
+		var oldestKey string
+		var oldestExpiry time.Time
+		for key, entry := range claimStatusCache {
+			if oldestKey == "" || entry.expires.Before(oldestExpiry) {
+				oldestKey, oldestExpiry = key, entry.expires
+			}
+		}
+		if oldestKey == "" {
+			return
+		}
+		delete(claimStatusCache, oldestKey)
 	}
 }
 

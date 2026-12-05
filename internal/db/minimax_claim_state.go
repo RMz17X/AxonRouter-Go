@@ -35,7 +35,16 @@ var minimaxWIBLoc = time.FixedZone("WIB", 7*3600)
 
 // MinimaxClaimDateToday returns today's check-in date string in WIB.
 func MinimaxClaimDateToday() string {
-	return time.Now().In(minimaxWIBLoc).Format(minimaxClaimDateLayout)
+	return MinimaxClaimDateAt(time.Now())
+}
+
+// MinimaxClaimDateAt formats t as the WIB check-in day (YYYY-MM-DD). The day
+// rolls over at Jakarta midnight, which is the boundary the upstream sign-in
+// protocol itself uses, so callers that key coordination on "the day being
+// claimed" (the claim ledger, the cross-replica sweep lease) must derive it
+// here rather than from the host's local zone or UTC.
+func MinimaxClaimDateAt(t time.Time) string {
+	return t.In(minimaxWIBLoc).Format(minimaxClaimDateLayout)
 }
 
 // EnsureMinimaxClaimStateTable creates the ledger when absent. Safe to
