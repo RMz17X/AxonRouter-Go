@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.122",
+  "latestVersion": "1.10.123",
   "releaseNotes": "v1.10.122: the MiniMax Code daily claim sweep stops doing duplicate and unpaced work (#67, medium). A shared lease keeps exactly one replica sweeping, the 350 ms pacing now covers every account instead of only the claiming ones, and the claim-status cache is bounded."
 }
