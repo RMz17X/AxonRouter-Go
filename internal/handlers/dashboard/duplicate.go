@@ -38,7 +38,11 @@ type ConnectionIdentity struct {
 
 // IdentityOf extracts the stable identity of a connection from its stored
 // credential. Returns an empty identity for providers that have none.
-func IdentityOf(provider string, data map[string]any) ConnectionIdentity {
+//
+// displayName is the connection's label. It is only consulted for providers
+// whose credential carries no machine-readable identity of its own (see the
+// minimax-code case below); for every other provider it is ignored.
+func IdentityOf(provider string, data map[string]any, displayName ...string) ConnectionIdentity {
 	if data == nil {
 		return ConnectionIdentity{}
 	}
@@ -79,6 +83,26 @@ func IdentityOf(provider string, data map[string]any) ConnectionIdentity {
 		if email, ok := data["email"].(string); ok && strings.TrimSpace(email) != "" {
 			return ConnectionIdentity{Kind: "email", Value: strings.TrimSpace(email)}
 		}
+
+	case "minimax-code-global", "minimax-code", "mmg", "mmc":
+		// MiniMax Code hands out an opaque `mmoat_…` device token, not a JWT,
+		// so there is no `sub` claim to key off. The account it belongs to is
+		// the mailbox it was registered with, and the collector stores that
+		// mailbox in the connection's email field (and as the label).
+		//
+		// Without this rule the OAuth create path had NO identity at all, so
+		// re-pushing the same account always inserted a second row instead of
+		// returning the typed 409 the apikey path already returns. A farm that
+		// re-pushed a few accounts per minute grew hundreds of duplicate
+		// rows, which made the router burn the same account's quota twice.
+		if email := emailIdentityOf(data); email != "" {
+			return ConnectionIdentity{Kind: "email", Value: email}
+		}
+		if len(displayName) > 0 {
+			if email := strings.ToLower(strings.TrimSpace(displayName[0])); isEmailLike(email) {
+				return ConnectionIdentity{Kind: "email", Value: email}
+			}
+		}
 	}
 
 	// A JWT access token with a `sub` claim is a usable identity for any
@@ -103,6 +127,37 @@ func accessTokenOf(data map[string]any) string {
 		return t
 	}
 	return ""
+}
+
+// emailIdentityOf returns the lower-cased account email stored in a
+// connection's credential blob, looking in the places the different OAuth
+// flows put it.
+func emailIdentityOf(data map[string]any) string {
+	for _, key := range []string{"email", "accountEmail", "account_email"} {
+		if v, ok := data[key].(string); ok && strings.TrimSpace(v) != "" {
+			return strings.ToLower(strings.TrimSpace(v))
+		}
+	}
+	if psd, ok := data["providerSpecificData"].(map[string]any); ok {
+		for _, key := range []string{"email", "accountEmail", "account_email"} {
+			if v, ok := psd[key].(string); ok && strings.TrimSpace(v) != "" {
+				return strings.ToLower(strings.TrimSpace(v))
+			}
+		}
+	}
+	return ""
+}
+
+// isEmailLike reports whether a label looks like a mailbox address. It keeps
+// the label fallback from turning an arbitrary connection name into an
+// identity, which would collapse unrelated rows into one.
+func isEmailLike(s string) bool {
+	at := strings.Index(s, "@")
+	if at <= 0 || at == len(s)-1 {
+		return false
+	}
+	domain := s[at+1:]
+	return strings.Contains(domain, ".") && !strings.ContainsAny(s, " \t\n")
 }
 
 // jwtSubject decodes the `sub` claim of a JWT without verifying the signature.
@@ -146,8 +201,12 @@ func SameIdentity(a, b ConnectionIdentity) bool {
 // account identity as the one being created, or nil when there is none.
 // The second return value is that connection's parsed data blob, so the caller
 // can report which identity matched without re-reading the row.
-func (h *DashboardHandler) findDuplicateConnection(provider string, dataMap map[string]any) (*models.ProviderConnection, map[string]any) {
-	incoming := IdentityOf(provider, dataMap)
+//
+// displayName is the incoming connection's label. It is only used for
+// providers whose credential has no machine-readable identity of its own
+// (minimax-code), where the label is the account mailbox.
+func (h *DashboardHandler) findDuplicateConnection(provider string, dataMap map[string]any, displayName ...string) (*models.ProviderConnection, map[string]any) {
+	incoming := IdentityOf(provider, dataMap, displayName...)
 	if incoming.Kind == "" {
 		return nil, nil
 	}
@@ -172,7 +231,7 @@ func (h *DashboardHandler) findDuplicateConnection(provider string, dataMap map[
 		if err := json.Unmarshal([]byte(c.Data), &existing); err != nil {
 			continue
 		}
-		if SameIdentity(incoming, IdentityOf(c.Provider, existing)) {
+		if SameIdentity(incoming, IdentityOf(c.Provider, existing, connectionDisplayName(c))) {
 			return c, existing
 		}
 	}

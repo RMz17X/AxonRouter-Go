@@ -853,7 +853,7 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 	// place, keeping its id and priority and clearing the model locks that
 	// described the old token.
 	if !explicitID {
-		if dup, dupData := h.findDuplicateConnection(req.Provider, dataMap); dup != nil {
+		if dup, dupData := h.findDuplicateConnection(req.Provider, dataMap, name); dup != nil {
 			if !req.Replace {
 				handlerutil.WriteJSON(w, http.StatusConflict, map[string]any{
 					"error": "This account is already connected.",
@@ -861,7 +861,7 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 					"duplicate": map[string]any{
 						"existingId":   dup.ID,
 						"existingName": connectionDisplayName(dup),
-						"identityKind": IdentityOf(req.Provider, dupData).Kind,
+						"identityKind": IdentityOf(req.Provider, dupData, connectionDisplayName(dup)).Kind,
 					},
 				})
 				return
