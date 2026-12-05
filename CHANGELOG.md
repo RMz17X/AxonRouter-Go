@@ -1,5 +1,10 @@
 # Changelog
 
+## [v1.10.123] - 2026-12-06
+
+### Fixed
+- **Re-pushing a MiniMax Code account no longer creates a second connection row.** The MiniMax device flow hands out an opaque `mmoat_…` token, not a JWT, so the OAuth create path had no identity to deduplicate on: every re-push of the same account inserted another row and answered HTTP 200. The account fallback logic walks connections in order and locks the failing one per model, so a duplicate makes the router fall back to the same account's quota and lock it twice. A farm that re-pushes a few accounts per minute grew hundreds of duplicate connections. The identity rule for `minimax-code-global` / `minimax-code` / `mmg` / `mmc` is now the account mailbox (from the credential's `email`, falling back to the connection label), so a re-push answers the typed `409 duplicate` that the API-key path already answers. `replace: true` still refreshes the existing row in place.
+
 ## [v1.10.122] - 2026-12-05
 
 ### Perf: the MiniMax daily auto-claim sweep stops doing duplicate and unpaced work
