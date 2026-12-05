@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.121",
-  "releaseNotes": "v1.10.121: account search reads PostgreSQL directly and locked accounts stay visible (#66, medium); a successful MiniMax claim releases the account's credit locks, sweep 6h to 12h (#65, medium); MiniMax spent M Plan windows no longer flag the account exhausted (#64, medium); MiniMax credit sort reads the amount from total, not remaining (#63, medium)."
+  "latestVersion": "1.10.122",
+  "releaseNotes": "v1.10.122: the MiniMax Code daily claim sweep stops doing duplicate and unpaced work (#67, medium). A shared lease keeps exactly one replica sweeping, the 350 ms pacing now covers every account instead of only the claiming ones, and the claim-status cache is bounded."
 }
