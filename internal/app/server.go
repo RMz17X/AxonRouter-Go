@@ -409,10 +409,18 @@ func startMiniMaxAutoClaimScheduler(ctx context.Context, repo *db.Repo, lease *d
 // the log showed "running sweep" and nothing else, so the only way to tell
 // whether the nightly check-in actually happened was to grep DB rows.
 //
-// The lease is taken before the sweep starts and only released when the sweep
-// did not run to completion, so a live holder always covers the work in flight
-// and a failed sweep does not hold the guard for a window in which nothing
-// happened.
+// Whether the lease survives the call depends on the outcome, and each branch
+// is deliberate:
+//
+//   - not acquired: another instance is sweeping, so this call does nothing.
+//   - acquired, then a claim run was already in flight in this process: keep
+//     the lease. That run is doing the day's work, and letting a second replica
+//     sweep alongside it is the duplicate upstream traffic this guard exists to
+//     remove.
+//   - acquired, then the sweep finished: keep it. The day is claimed, and a
+//     replica restarting inside the TTL then skips a fleet-wide re-read.
+//   - acquired, then the sweep failed or its context ended: release it, so the
+//     instance that takes over can reach the accounts this one did not.
 func sweepMiniMaxClaim(ctx context.Context, repo *db.Repo, lease *dashboard.MiniMaxClaimLease, leaseTTL time.Duration) {
 	if !lease.TryAcquire(time.Now(), leaseTTL) {
 		return
@@ -420,15 +428,15 @@ func sweepMiniMaxClaim(ctx context.Context, repo *db.Repo, lease *dashboard.Mini
 	summary, _, err := dashboard.ClaimAllMiniMaxConnections(ctx, repo)
 	if err != nil {
 		if errors.Is(err, dashboard.ErrMiniMaxClaimRunning) {
-			log.Println("[minimax-claim] sweep skipped: another claim run is still in progress")
-			lease.Release(time.Now())
+			log.Println("[minimax-claim] sweep skipped: a claim run in this process is still in progress, and it covers the lease")
 			return
 		}
-		if errors.Is(err, context.Canceled) {
+		lease.Release(time.Now())
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			log.Println("[minimax-claim] sweep ended early with the context; lease released for the next instance")
 			return
 		}
 		log.Printf("[minimax-claim] scheduled sweep failed: %v", err)
-		lease.Release(time.Now())
 		return
 	}
 	log.Printf("[minimax-claim] scheduled sweep done: %d total, %d newly claimed (%d pts), %d already claimed, %d errors, %d skipped",

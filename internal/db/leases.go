@@ -18,6 +18,14 @@ const (
 	// stored instanceId instead of re-claiming (which upstream reads as
 	// session hijacking: 409 session_superseded).
 	LeaseScopeFreebuffSession = "freebuff-session"
+
+	// LeaseScopeMiniMaxClaim coordinates the daily MiniMax Code check-in
+	// sweep across replicas sharing one database: key = the WIB check-in day
+	// (YYYY-MM-DD), value = instanceId. Exactly one replica does the sweep's
+	// upstream work, and the key is the day label rather than a timestamp so
+	// the guard resets at the instant the upstream reward does, not at UTC
+	// midnight.
+	LeaseScopeMiniMaxClaim = "minimax-claim"
 )
 
 // EnsureUpstreamLeases creates the upstream_leases table if absent. Safe to

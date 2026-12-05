@@ -4,6 +4,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"axonrouter/proxy/internal/db"
 )
 
 // fakeLeaseStore records the coordination calls a lease makes and answers with
@@ -30,6 +32,14 @@ func (f *fakeLeaseStore) ReleaseLease(scope, key, value string) error {
 	f.releases++
 	f.scope, f.key, f.value = scope, key, value
 	return f.relErr
+}
+
+// TestMiniMaxClaimLeaseScope pins the key space to the db package's registry
+// constant: a local literal here would let the guard and the registry drift.
+func TestMiniMaxClaimLeaseScope(t *testing.T) {
+	if leaseScope != db.LeaseScopeMiniMaxClaim {
+		t.Fatalf("leaseScope = %q, want the registry constant %q", leaseScope, db.LeaseScopeMiniMaxClaim)
+	}
 }
 
 func TestMiniMaxClaimLease_TryAcquire(t *testing.T) {
@@ -84,8 +94,8 @@ func TestMiniMaxClaimLease_TryAcquire(t *testing.T) {
 			if store.acquires != 1 {
 				t.Fatalf("AcquireLease calls = %d, want 1", store.acquires)
 			}
-			if store.scope != LeaseScopeMiniMaxClaim {
-				t.Errorf("scope = %q, want %q", store.scope, LeaseScopeMiniMaxClaim)
+			if store.scope != leaseScope {
+				t.Errorf("scope = %q, want %q", store.scope, leaseScope)
 			}
 			if store.key != "2026-12-05" {
 				t.Errorf("key = %q, want the WIB day 2026-12-05", store.key)
@@ -117,8 +127,8 @@ func TestMiniMaxClaimLease_Release(t *testing.T) {
 		if store.value != "b-2" {
 			t.Errorf("value = %q, want this instance id b-2", store.value)
 		}
-		if store.scope != LeaseScopeMiniMaxClaim {
-			t.Errorf("scope = %q, want %q", store.scope, LeaseScopeMiniMaxClaim)
+		if store.scope != leaseScope {
+			t.Errorf("scope = %q, want %q", store.scope, leaseScope)
 		}
 	})
 
@@ -134,8 +144,12 @@ func TestMiniMaxClaimLease_Release(t *testing.T) {
 }
 
 // TestMiniMaxClaimLeaseTTL pins the bounds: the lease must outlast one sweep so
-// a second replica cannot take over mid-run, and stay well under the tick
-// interval so a lease taken on one tick never blocks the next.
+// a second replica cannot take over mid-run, and stay under the tick interval
+// so a lease taken on one tick never blocks the next.
+//
+// The second property only holds above the floor. At or below it (interval
+// <= 20m) the floor wins by design, and a tick may be skipped — a cadence
+// nobody reaches in production, and the case the sub-floor entry records.
 func TestMiniMaxClaimLeaseTTL(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -145,6 +159,7 @@ func TestMiniMaxClaimLeaseTTL(t *testing.T) {
 		{name: "12h interval gives 3h", interval: 12 * time.Hour, want: 3 * time.Hour},
 		{name: "1h interval gives 15m", interval: time.Hour, want: 15 * time.Minute},
 		{name: "20m interval floors at 5m", interval: 20 * time.Minute, want: 5 * time.Minute},
+		{name: "5m interval floors at 5m, which reaches the next tick", interval: 5 * time.Minute, want: 5 * time.Minute},
 		{name: "24h interval caps at 3h", interval: 24 * time.Hour, want: 3 * time.Hour},
 		{name: "zero interval floors at 5m", interval: 0, want: 5 * time.Minute},
 	}
@@ -158,7 +173,9 @@ func TestMiniMaxClaimLeaseTTL(t *testing.T) {
 			if got < miniMaxClaimLeaseFloor || got > miniMaxClaimLeaseCeiling {
 				t.Errorf("ttl %v outside [%v, %v]", got, miniMaxClaimLeaseFloor, miniMaxClaimLeaseCeiling)
 			}
-			if tt.interval > 0 && got >= tt.interval {
+			// Above the floor, interval/4 is always smaller than the interval,
+			// so a lease can never outlive the tick that follows it.
+			if tt.interval > miniMaxClaimLeaseFloor && got >= tt.interval {
 				t.Errorf("ttl %v must stay below the %v interval", got, tt.interval)
 			}
 		})

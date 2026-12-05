@@ -9,14 +9,12 @@ import (
 	"axonrouter/proxy/internal/db"
 )
 
-// LeaseScopeMiniMaxClaim namespaces the auto-claim coordination key space. One
-// key per WIB check-in day, so the guard resets at the same instant the
-// upstream reward does and a sweep that ran late yesterday never blocks the
-// first sweep of the new day.
-const LeaseScopeMiniMaxClaim = "minimax-claim"
-
-// The lease lifetime is derived from the scheduler interval; these bound it.
 const (
+	// leaseScope uses the canonical scope constant from the lease registry so
+	// this guard and the db package cannot drift on the key space.
+	leaseScope = db.LeaseScopeMiniMaxClaim
+
+	// The lease lifetime is derived from the scheduler interval; these bound it.
 	miniMaxClaimLeaseFloor   = 5 * time.Minute
 	miniMaxClaimLeaseCeiling = 3 * time.Hour
 )
@@ -71,33 +69,46 @@ func (l *MiniMaxClaimLease) TryAcquire(now time.Time, ttl time.Duration) bool {
 		return true
 	}
 	key := db.MinimaxClaimDateAt(now)
-	ok, err := l.store.AcquireLease(LeaseScopeMiniMaxClaim, key, l.instanceID, ttl)
+	ok, err := l.store.AcquireLease(leaseScope, key, l.instanceID, ttl)
 	if err != nil {
 		log.Printf("[minimax-claim] lease acquire failed (%v); running the sweep anyway", err)
 		return true
 	}
 	if !ok {
-		log.Printf("[minimax-claim] another replica holds today's (%s) sweep lease; skipping", key)
+		log.Printf("[minimax-claim] another instance holds the %s sweep lease (key %s); skipping", leaseScope, key)
 	}
 	return ok
 }
 
-// Release drops the day's lease when this process still holds it. Callers use
-// it after a sweep that did not run to completion, so a failed sweep does not
-// hold the guard for a window in which nothing useful happened.
+// Release drops the day's lease when this process still holds it. The sweep
+// calls it on the two paths where the day's work did not get done: the sweep
+// failed, or its context ended partway. A sweep that found a claim run already
+// in flight does not release, because that run is doing the work.
+//
+// The key is recomputed here rather than remembered from the acquire, so a sweep
+// that straddles WIB midnight releases nothing and the previous day's lease
+// simply expires with its TTL. That is harmless in both directions: the day it
+// guarded is over, and the new day's key is free for the next sweep. The delete
+// is a compare-and-delete on this process's id, so it can never drop a lease a
+// different instance holds.
 func (l *MiniMaxClaimLease) Release(now time.Time) {
 	if l == nil || l.store == nil {
 		return
 	}
-	if err := l.store.ReleaseLease(LeaseScopeMiniMaxClaim, db.MinimaxClaimDateAt(now), l.instanceID); err != nil {
+	if err := l.store.ReleaseLease(leaseScope, db.MinimaxClaimDateAt(now), l.instanceID); err != nil {
 		log.Printf("[minimax-claim] lease release failed: %v", err)
 	}
 }
 
 // MiniMaxClaimLeaseTTL derives the lease lifetime from the scheduler interval.
 // It must outlast one sweep (a slow upstream must not let a second replica take
-// over mid-run) and sit well below the tick interval (a lease taken on one tick
-// must never block the next).
+// over mid-run) and sit below the tick interval (a lease taken on one tick must
+// never block the next).
+//
+// The floor wins for intervals at or under four times it (20m): an operator
+// running that fast is testing, and a slow sweep leaking into the next tick is
+// the lesser evil there. At any interval above the floor, interval/4 is smaller
+// than the interval, so the two rules cannot conflict.
 func MiniMaxClaimLeaseTTL(interval time.Duration) time.Duration {
 	ttl := interval / 4
 	if ttl < miniMaxClaimLeaseFloor {
