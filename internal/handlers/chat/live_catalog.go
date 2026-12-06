@@ -21,6 +21,7 @@ import (
 	"axonrouter/proxy/internal/log"
 	"axonrouter/proxy/internal/models"
 	"axonrouter/proxy/internal/providers"
+	internalproxy "axonrouter/proxy/internal/proxy"
 )
 
 // Live model discovery for /v1/models, ported from the upstream
@@ -155,6 +156,34 @@ func (h *ChatHandler) resolveLiveCatalog(ctx context.Context, conn *models.Provi
 	case providerID == "zed":
 		fetch = func(ctx context.Context, token string) []LiveModel {
 			return h.fetchZedLiveCatalog(ctx, conn, connData, token)
+		}
+	case providerID == providers.CroliID:
+		// The bridge publishes whatever the Croli pool serves right now, on its
+		// own /v1/models. The stored base URL is the bridge root; the shared
+		// fetcher trims any route a operator pasted and pins the discovery path.
+		fetch = func(ctx context.Context, token string) []LiveModel {
+			origin := connData.BaseURL
+			if origin == "" {
+				return nil
+			}
+			// B1: the flight context is detached (WithoutCancel), so the fetch
+			// needs its own bound — 1s, like the other fast fetchers — or a
+			// hung bridge parks the singleflight flight for this credential
+			// with no end. The bridge is local-by-design, so loopback stays
+			// allowed; the handler client still guards private/metadata
+			// targets, and a nil client fails closed inside the fetcher.
+			fetchCtx, cancel := context.WithTimeout(internalproxy.WithAllowLoopback(ctx), liveCatalogFastHTTP)
+			defer cancel()
+			ids, err := providers.FetchCroliModels(fetchCtx, origin, token, h.Client)
+			if err != nil {
+				log.Warn("models", "croli live catalog failed", "conn", conn.ID, "error", err)
+				return nil
+			}
+			out := make([]LiveModel, 0, len(ids))
+			for _, id := range ids {
+				out = append(out, LiveModel{ID: id, Name: id})
+			}
+			return out
 		}
 	case isCompatibleProviderID(providerID):
 		// Upstream fetchCompatibleModelIds: custom nodes publish whatever their

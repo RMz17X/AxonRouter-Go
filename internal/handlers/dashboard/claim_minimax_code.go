@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"axonrouter/proxy/internal/db"
+	"axonrouter/proxy/internal/fetchgate"
 	"axonrouter/proxy/internal/handlerutil"
 	"axonrouter/proxy/internal/models"
 )
@@ -20,6 +21,24 @@ var (
 	miniMaxClaimMu      sync.Mutex
 	miniMaxClaimRunning bool
 )
+
+// ErrMiniMaxClaimRunning reports that a claim sweep is already in flight.
+// Returned rather than a bare errors.New so callers can test it with
+// errors.Is instead of matching the message text.
+var ErrMiniMaxClaimRunning = errors.New("claim process is already running")
+
+// miniMaxClaimGate paces the sweep's upstream work: one slot per account,
+// whatever that account needs — the credit read for one already claimed today,
+// or the sign-in read plus the claim call for one that is due.
+//
+// A gate rather than a fixed sleep, and acquired before an account's work
+// rather than after it: the previous shape paused only on the claim path, so
+// on every sweep after the first (when every account is already claimed) the
+// balance read fired back to back with no spacing at all — exactly the burst
+// the pause existed to prevent. The first account of an idle sweep still pays
+// nothing, because an idle gate opens immediately. The jitter keeps the pace
+// from looking machine-exact; same shape as quotaFetchGate in usage.go.
+var miniMaxClaimGate = fetchgate.New(350*time.Millisecond, 120*time.Millisecond)
 
 // MiniMaxClaimResult holds the outcome of a claim attempt for one account.
 type MiniMaxClaimResult struct {
@@ -235,6 +254,23 @@ func ClaimMiniMaxForConnection(ctx context.Context, repo *db.Repo, conn *models.
 		_ = repo.RecordMiniMaxClaimed(conn.ID, claimedDay, claimedPts)
 	}
 
+	// A successful claim just changed the account's balance, so any
+	// credit-exhaustion lock written against the OLD balance is stale by
+	// definition: without this, the 48h park outlived the very refill that
+	// invalidates its premise, and the operator saw an account holding
+	// credits sitting in cooldown with the claim button refusing it. Clear
+	// the transient locks and the account rate-limit park; the durable
+	// modelGone_* verdicts stay — a model the upstream disowned is not
+	// resurrected by a top-up.
+	if repo != nil {
+		if err := repo.ClearConnectionModelLocks(ctx, conn.ID); err != nil {
+			log.Printf("[minimax-claim] Account %s (%s): lock release after claim failed: %v", connName, conn.ID, err)
+		} else {
+			_ = repo.ClearConnectionRateLimit(conn.ID)
+			log.Printf("[minimax-claim] Account %s (%s): released credit locks after claim (+%d pts)", connName, conn.ID, claimedPts)
+		}
+	}
+
 	// Invalidate quota usage cache so the tracker shows fresh points immediately
 	InvalidateUsageCache(conn.ID)
 
@@ -273,7 +309,7 @@ func ClaimAllMiniMaxConnections(ctx context.Context, repo *db.Repo) (MiniMaxClai
 	miniMaxClaimMu.Lock()
 	if miniMaxClaimRunning {
 		miniMaxClaimMu.Unlock()
-		return MiniMaxClaimSummary{}, nil, errors.New("claim process is already running")
+		return MiniMaxClaimSummary{}, nil, ErrMiniMaxClaimRunning
 	}
 	miniMaxClaimRunning = true
 	miniMaxClaimMu.Unlock()
@@ -306,7 +342,10 @@ func ClaimAllMiniMaxConnections(ctx context.Context, repo *db.Repo) (MiniMaxClai
 	results := make([]MiniMaxClaimResult, 0, len(allConns))
 
 	// Fast pre-filter: read today's ledger in one batch query to skip
-	// already-claimed accounts in memory with zero claim calls and zero delay.
+	// already-claimed accounts in memory, so they cost no claim call at all.
+	// They still take a pacing slot, because their balance read is upstream
+	// work and the burst this guards against spans every account, not only the
+	// ones that claim.
 	claimedMap := make(map[string]int)
 	if repo != nil {
 		claimedMap = repo.MinimaxClaimedTodayMap()
@@ -316,11 +355,12 @@ func ClaimAllMiniMaxConnections(ctx context.Context, repo *db.Repo) (MiniMaxClai
 		len(allConns), len(claimedMap))
 
 	for i, conn := range allConns {
-		select {
-		case <-ctx.Done():
+		// Pacing slot first, before any upstream work for this account. The
+		// gate's context error covers both the cancellation the old select
+		// handled and the case where the caller gave up while queued.
+		if err := miniMaxClaimGate.Acquire(ctx); err != nil {
 			log.Printf("[minimax-claim] Aborted by context after %d accounts", i)
-			return summary, results, ctx.Err()
-		default:
+			return summary, results, err
 		}
 
 		connName := conn.ID
@@ -363,16 +403,6 @@ func ClaimAllMiniMaxConnections(ctx context.Context, repo *db.Repo) (MiniMaxClai
 			summary.Skipped++
 		default:
 			summary.Errors++
-		}
-
-		// Gentle throttling between upstream requests to avoid rate limits.
-		// Only pause when an actual network call was performed.
-		if i+1 < len(allConns) {
-			select {
-			case <-ctx.Done():
-				return summary, results, ctx.Err()
-			case <-time.After(350 * time.Millisecond):
-			}
 		}
 	}
 
@@ -494,7 +524,7 @@ func (h *DashboardHandler) HandleGetMiniMaxClaimStatus(w http.ResponseWriter, r 
 func (h *DashboardHandler) HandleClaimAllMiniMaxRewards(w http.ResponseWriter, r *http.Request) {
 	summary, results, err := ClaimAllMiniMaxConnections(r.Context(), h.Repo)
 	if err != nil {
-		if strings.Contains(err.Error(), "already running") {
+		if errors.Is(err, ErrMiniMaxClaimRunning) {
 			handlerutil.WriteJSONError(w, http.StatusConflict, err.Error())
 			return
 		}

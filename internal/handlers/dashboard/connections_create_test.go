@@ -140,6 +140,45 @@ func TestHandleCreateConnection_RequiresProvider(t *testing.T) {
 	}
 }
 
+func TestHandleCreateConnection_FoldsTopLevelOAuthFields(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	router := setupTestRouter(repo)
+
+	body := `{
+		"provider": "minimax-code-global",
+		"authType": "oauth",
+		"name": "user@example.com",
+		"apiKey": "mmoat_acc",
+		"accessToken": "mmoat_acc",
+		"refreshToken": "mmoat_ref",
+		"expiresAt": "2026-12-03T16:00:00Z"
+	}`
+	rec := postConnection(t, router, body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	var created map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	conn, err := repo.GetProviderConnectionByID(created["id"].(string))
+	if err != nil || conn == nil {
+		t.Fatalf("reload connection: %v", err)
+	}
+	var data map[string]any
+	if err := json.Unmarshal([]byte(conn.Data), &data); err != nil {
+		t.Fatalf("decode connection data: %v", err)
+	}
+	if data["refreshToken"] != "mmoat_ref" {
+		t.Errorf("data.refreshToken = %v, want mmoat_ref", data["refreshToken"])
+	}
+	if data["accessToken"] != "mmoat_acc" {
+		t.Errorf("data.accessToken = %v, want mmoat_acc", data["accessToken"])
+	}
+	if data["expiresAt"] != "2026-12-03T16:00:00Z" {
+		t.Errorf("data.expiresAt = %v, want 2026-12-03T16:00:00Z", data["expiresAt"])
+	}
+}
+
 func TestHandleCreateConnection_HydratesCompatibleNodeData(t *testing.T) {
 	tests := []struct {
 		name        string

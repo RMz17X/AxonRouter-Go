@@ -2137,7 +2137,13 @@
               />
               {#if visibleQuotas.length === 0 && rawQuotas.length === 0}
                 <div class="py-3 text-center text-xs text-text-muted">
-                  Account active. No quota limits tracked.
+                  {#if quota === undefined && !error}
+                    Belum dibaca — klik Refresh kuota untuk memuat.
+                  {:else if error}
+                    Gagal membaca kuota: {error}
+                  {:else}
+                    Account active. No quota limits tracked.
+                  {/if}
                 </div>
               {/if}
             {/if}

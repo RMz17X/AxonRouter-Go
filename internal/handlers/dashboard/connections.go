@@ -46,19 +46,40 @@ func (h *DashboardHandler) HandleGetConnections(w http.ResponseWriter, r *http.R
 	// every list call pay a full re-read and re-hydrate of the provider's
 	// whole table. The strict fresh-or-reload contract stays on
 	// GetProviderConnections for selection and locking.
+	//
+	// An explicit SEARCH does not ride the snapshot at all: it goes straight
+	// to PostgreSQL, so a connection the syncer inserted a second ago is
+	// found immediately — a stale snapshot generation hid brand-new accounts
+	// from the very search that was looking for them. The SQL path also
+	// paginates and counts in the statement, so the total is the search's
+	// own and X-Total-Count keeps its meaning for the pager.
+	if search := strings.TrimSpace(r.URL.Query().Get("search")); search != "" {
+		pageQ := parsePositiveIntQuery(r.URL.Query().Get("page"), 1)
+		pageSizeQ := parsePositiveIntQuery(r.URL.Query().Get("pageSize"), 25)
+		rows, total, err := h.Repo.SearchProviderConnectionsPage(providerFilter, search, pageSizeQ, (pageQ-1)*pageSizeQ)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		w.Header().Set("X-Total-Count", strconv.Itoa(total))
+		w.Header().Set("Access-Control-Expose-Headers", "X-Total-Count")
+		sanitized := make([]map[string]any, 0, len(rows))
+		for _, c := range rows {
+			if c == nil {
+				continue
+			}
+			sanitized = append(sanitized, sanitizeProviderConnection(c))
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, sanitized)
+		return
+	}
+
 	conns, err := h.Repo.GetProviderConnectionsStaleWhileRevalidate(providerFilter, false)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	h.autoDisableFatalConnections(conns)
-
-	// The Provider Detail account search rides on this endpoint: the
-	// filter runs over the provider's whole list before pagination, so
-	// X-Total-Count reports the filtered total the pager must show.
-	if search := strings.TrimSpace(r.URL.Query().Get("search")); search != "" {
-		conns = filterConnectionsBySearch(conns, search)
-	}
 
 	total := len(conns)
 	page := parsePositiveIntQuery(r.URL.Query().Get("page"), 0)
@@ -88,51 +109,6 @@ func (h *DashboardHandler) HandleGetConnections(w http.ResponseWriter, r *http.R
 		sanitized = append(sanitized, sanitizeProviderConnection(c))
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, sanitized)
-}
-
-// filterConnectionsBySearch narrows a connection list to the rows whose
-// identity matches the search text as a case-insensitive literal
-// substring — the same field set the Quota Tracker's SQL search covers
-// (clientUsageSearchClause): name, email, connection id, provider, and
-// the display identity stored in data (displayName, username,
-// githubLogin). This endpoint filters its in-memory snapshot, so the
-// match is a plain substring test rather than a LIKE pattern.
-func filterConnectionsBySearch(conns []*models.ProviderConnection, search string) []*models.ProviderConnection {
-	needle := strings.ToLower(search)
-	out := make([]*models.ProviderConnection, 0, len(conns))
-	for _, c := range conns {
-		if c != nil && connectionMatchesSearch(c, needle) {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
-func connectionMatchesSearch(c *models.ProviderConnection, needle string) bool {
-	for _, field := range []*string{c.Name, c.Email} {
-		if field != nil && strings.Contains(strings.ToLower(*field), needle) {
-			return true
-		}
-	}
-	if strings.Contains(strings.ToLower(c.ID), needle) ||
-		strings.Contains(strings.ToLower(c.Provider), needle) {
-		return true
-	}
-	if c.Data != "" {
-		var identity struct {
-			DisplayName string `json:"displayName"`
-			Username    string `json:"username"`
-			GithubLogin string `json:"githubLogin"`
-		}
-		if json.Unmarshal([]byte(c.Data), &identity) == nil {
-			for _, value := range []string{identity.DisplayName, identity.Username, identity.GithubLogin} {
-				if value != "" && strings.Contains(strings.ToLower(value), needle) {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 // HandleGetProvidersClient handles GET /api/providers and GET /api/providers/client.
@@ -632,7 +608,13 @@ type createConnectionRequest struct {
 	AuthType             string         `json:"authType"`
 	Name                 string         `json:"name"`
 	DisplayName          string         `json:"displayName"`
+	Email                string         `json:"email"`
 	APIKey               string         `json:"apiKey"`
+	AccessToken          string         `json:"accessToken"`
+	RefreshToken         string         `json:"refreshToken"`
+	TokenType            string         `json:"tokenType"`
+	ExpiresAt            string         `json:"expiresAt"`
+	ExpiresIn            int            `json:"expiresIn"`
 	TestStatus           string         `json:"testStatus"`
 	ProxyPoolID          string         `json:"proxyPoolId"`
 	Priority             *int           `json:"priority"`
@@ -656,6 +638,36 @@ func isCompatibleNodeProviderID(providerID string) bool {
 	return strings.HasPrefix(providerID, "openai-compatible-") ||
 		strings.HasPrefix(providerID, "anthropic-compatible-") ||
 		strings.HasPrefix(providerID, "custom-embedding-")
+}
+
+// foldTopLevelOAuthFields copies top-level OAuth token fields into dataMap
+// when they were not already nested under data, preserving backward
+// compatibility with collectors that post flat connection payloads.
+func foldTopLevelOAuthFields(dataMap map[string]any, req *createConnectionRequest) {
+	if dataMap == nil || req == nil {
+		return
+	}
+	setIfAbsent := func(key, val string) {
+		if val == "" {
+			return
+		}
+		if existing, ok := dataMap[key]; !ok || existing == nil || existing == "" {
+			dataMap[key] = val
+		}
+	}
+	setIfAbsent("accessToken", req.AccessToken)
+	if req.AccessToken != "" {
+		setIfAbsent("apiKey", req.AccessToken)
+	}
+	setIfAbsent("refreshToken", req.RefreshToken)
+	setIfAbsent("tokenType", req.TokenType)
+	setIfAbsent("email", req.Email)
+	if req.ExpiresIn > 0 {
+		if existing, ok := dataMap["expiresIn"]; !ok || existing == nil || existing == 0 {
+			dataMap["expiresIn"] = req.ExpiresIn
+		}
+	}
+	setIfAbsent("expiresAt", req.ExpiresAt)
 }
 
 // HandleCreateConnection handles POST /api/connections.
@@ -723,6 +735,7 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 	if apiKey != "" {
 		dataMap["apiKey"] = apiKey
 	}
+	foldTopLevelOAuthFields(dataMap, &req)
 	if len(req.ProviderSpecificData) > 0 {
 		dataMap["providerSpecificData"] = req.ProviderSpecificData
 	}
@@ -840,7 +853,7 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 	// place, keeping its id and priority and clearing the model locks that
 	// described the old token.
 	if !explicitID {
-		if dup, dupData := h.findDuplicateConnection(req.Provider, dataMap); dup != nil {
+		if dup, dupData := h.findDuplicateConnection(req.Provider, dataMap, name); dup != nil {
 			if !req.Replace {
 				handlerutil.WriteJSON(w, http.StatusConflict, map[string]any{
 					"error": "This account is already connected.",
@@ -848,7 +861,7 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 					"duplicate": map[string]any{
 						"existingId":   dup.ID,
 						"existingName": connectionDisplayName(dup),
-						"identityKind": IdentityOf(req.Provider, dupData).Kind,
+						"identityKind": IdentityOf(req.Provider, dupData, connectionDisplayName(dup)).Kind,
 					},
 				})
 				return
@@ -876,6 +889,12 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 	if err := h.Repo.CreateProviderConnectionFull(req.ID, req.Provider, req.AuthType, name, req.Priority, dataStr); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+
+	// A new croli connection brings a new bridge origin; the aggregate must not
+	// keep serving a stale union.
+	if req.Provider == providers.CroliID {
+		pruneCroliDiscoveryCache()
 	}
 
 	InvalidateProviderStatsCache()
@@ -1124,6 +1143,14 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 		return
 	}
 
+	// A croli connection carries the bridge URL its catalogue was discovered
+	// from; an edit must not leave the old bridge's models on the page for the
+	// cache TTL. Prune per origin — the old URL and the new one — instead of
+	// wiping every bridge's catalogue for a rename.
+	if existing.Provider == providers.CroliID {
+		pruneCroliDiscoveryCacheForConnection(existing, dataStr)
+	}
+
 	if existing.Provider == "gemini-web" && hasAPIKey {
 		var oldRaw map[string]any
 		if existing.Data != "" && json.Unmarshal([]byte(existing.Data), &oldRaw) == nil {
@@ -1281,9 +1308,27 @@ func (h *DashboardHandler) HandleDeleteConnection(w http.ResponseWriter, r *http
 		return
 	}
 
+	// Read the row before deleting it: a croli connection's bridge URL is
+	// the cache key its catalogue was discovered under. A failed read
+	// changes nothing — the delete below still runs as before.
+	var deleted *models.ProviderConnection
+	if conn, err := h.Repo.GetProviderConnectionByID(id); err == nil {
+		deleted = conn
+	}
+
 	if err := h.Repo.DeleteProviderConnection(id); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+
+	// A deleted bridge must stop offering its models at once, not for the
+	// rest of the cache TTL.
+	if deleted != nil && deleted.Provider == providers.CroliID {
+		if c, ok := croliConnCredsFrom(deleted); ok {
+			pruneCroliDiscoveryCacheForOrigin(c.origin)
+		} else {
+			pruneCroliDiscoveryCache()
+		}
 	}
 
 	InvalidateProviderStatsCache()

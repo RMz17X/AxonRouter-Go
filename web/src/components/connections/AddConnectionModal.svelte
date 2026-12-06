@@ -72,6 +72,11 @@
   // provider take the wrong probe path. Both submit paths read this one value.
   let connectionAuthType = $derived(isCompatible ? 'compatible' : isCookie ? 'cookie' : 'apikey')
   let isOllamaLocal = $derived(providerId === 'ollama-local')
+  // The croli bridge lives wherever the operator runs it: the connection needs
+  // the bridge's host:port beside its --api-key, exactly like Ollama Local's
+  // host field — the same providerSpecificData.baseUrl shape the resolver reads.
+  let isCroli = $derived(providerId === 'croli')
+  let formCroliBridgeUrl = $state('')
   let isXaiApiKey = $derived(providerId === 'xai' && !isCookie)
   let isAzure = $derived(providerId === 'azure')
   let isCloudflareAi = $derived(providerId === 'cloudflare-ai')
@@ -230,6 +235,7 @@
     formProxyGroups = []
     formProxyMultiGroup = false
     formOllamaHostUrl = ''
+    formCroliBridgeUrl = ''
     azureData = { azureEndpoint: '', apiVersion: '2024-10-01-preview', deployment: '', organization: '' }
     cloudflareAccountId = ''
     region = catalogItem?.defaultRegion || catalogItem?.regions?.[0]?.id || ''
@@ -246,6 +252,9 @@
   function buildProviderSpecificData(): Record<string, unknown> | undefined {
     if (isOllamaLocal && formOllamaHostUrl.trim()) {
       return { baseUrl: formOllamaHostUrl.trim() }
+    }
+    if (isCroli && formCroliBridgeUrl.trim()) {
+      return { baseUrl: formCroliBridgeUrl.trim() }
     }
     if (isAzure) {
       return {
@@ -630,6 +639,21 @@
               />
             </div>
 
+            {#if isCroli}
+              <div class="flex gap-2">
+                <div class="flex-1">
+                  <label for="croliBridge" class={labelCls}>Bridge URL</label>
+                  <input
+                    id="croliBridge"
+                    type="text"
+                    required
+                    bind:value={formCroliBridgeUrl}
+                    placeholder="http://127.0.0.1:8088"
+                    class="{inputCls} font-mono"
+                  />
+                </div>
+              </div>
+            {/if}
             {#if isOllamaLocal}
               <div class="flex gap-2">
                 <div class="flex-1">

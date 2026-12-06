@@ -1146,6 +1146,14 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme: "bearer",
 		FetchURL:   "https://api.firecrawl.dev/v1/scrape",
 	},
+	// The croli2api bridge is run by the operator — loopback, LAN or a tunnel —
+	// so its dial is loopback-allowed like ollama-local's. The bridge URL comes
+	// from the connection; there is no registry default to dial.
+	"croli": {
+		AuthHeader:    "Authorization",
+		AuthScheme:    "bearer",
+		LocalByDesign: true,
+	},
 	"freebuff": {
 		BaseURL:    "https://www.codebuff.com/api/v1/chat/completions",
 		AuthHeader: "Authorization",

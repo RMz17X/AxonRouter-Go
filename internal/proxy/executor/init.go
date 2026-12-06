@@ -7,6 +7,9 @@ func RegisterAll() {
 	Register("anthropic", func() Executor { return ForwardOpenAI })
 	Register("tokenharbor", func() Executor { return ForwardTokenHarbor })
 	Register("dahl", func() Executor { return ForwardOpenAI })
+	// The croli2api bridge speaks plain OpenAI; the Croli-specific parts live in
+	// the classifier and the per-connection base URL, not in a custom executor.
+	Register("croli", func() Executor { return ForwardOpenAI })
 	Register("gonka24", func() Executor { return ForwardOpenAI })
 	Register("bai", func() Executor { return ForwardOpenAI })
 	Register("atria", func() Executor { return ForwardOpenAI })

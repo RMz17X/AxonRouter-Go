@@ -1,5 +1,176 @@
 # Changelog
 
+## [v1.10.123] - 2026-12-06
+
+### Fixed
+- **Re-pushing a MiniMax Code account no longer creates a second connection row.** The MiniMax device flow hands out an opaque `mmoat_…` token, not a JWT, so the OAuth create path had no identity to deduplicate on: every re-push of the same account inserted another row and answered HTTP 200. The account fallback logic walks connections in order and locks the failing one per model, so a duplicate makes the router fall back to the same account's quota and lock it twice. A farm that re-pushes a few accounts per minute grew hundreds of duplicate connections. The identity rule for `minimax-code-global` / `minimax-code` / `mmg` / `mmc` is now the account mailbox (from the credential's `email`, falling back to the connection label), so a re-push answers the typed `409 duplicate` that the API-key path already answers. `replace: true` still refreshes the existing row in place.
+
+## [v1.10.122] - 2026-12-05
+
+### Perf: the MiniMax daily auto-claim sweep stops doing duplicate and unpaced work
+
+The scheduler that claims MiniMax Code check-in rewards runs in the background on
+every replica and had three efficiency gaps. All three are fixed without moving
+the claim cadence, which is the owner's decision.
+
+- **One replica sweeps, not all of them.** The in-process mutex only serialised
+  a sweep against itself: in a multi-replica stack (the cluster compose file
+  runs two) every replica ran the whole sweep, so each account's credit read was
+  issued once per replica and they raced the same claim call. The sweep now takes
+  a lease in the shared `upstream_leases` table before it starts, keyed on the
+  WIB check-in day, so exactly one replica does the upstream work and the guard
+  resets the instant the reward does. It fails open: an unreachable lease table
+  means the sweep runs anyway, because a duplicated sweep costs upstream calls
+  while a skipped one costs the day's reward. A sweep that fails or is cut short
+  releases the lease immediately so the instance that takes over reaches the
+  accounts this one did not. A sweep that finished, or that found a claim run
+  already in flight in the same process, keeps it: the day's work is either done
+  or being done, and a second replica sweeping alongside is the duplicate
+  traffic the lease exists to remove.
+- **The pacing covers the whole sweep.** The 350 ms pause between accounts was
+  applied only after a claim call, so on any sweep where every account had
+  already claimed today — the common case after the first tick of the day — the
+  per-account balance refresh fired back to back with no spacing at all. Pacing
+  now happens before each account's work, through the same `fetchgate` the usage
+  path uses, so the burst the pause existed to prevent no longer occurs.
+- **The claim-status cache is bounded.** Entries were only dropped when read
+  again or explicitly invalidated, so a connection that was deleted or renamed
+  left its entry behind for the life of the process. The cache now has a cap and
+  reaps expired entries first, which keeps the footprint bounded on the small box.
+
+The sweep is idempotent and was already correct; these are efficiency changes, so
+a lease failure, an unswept replica, or a missing cache entry changes nothing
+about the rewards an account receives.
+
+One duplicate upstream read is deliberately left in place: the per-account
+credit snapshot falls back to the check-in status endpoint when the balance
+reads zero, and the claim path then reads that same endpoint again. It is one
+GET per zero-balance account per sweep, behind the pacing gate; removing it
+means threading the status result through the shared usage path that the
+dashboard's own quota reads call, which is a wider change than this one and
+would couple two independent readers.
+
+## [v1.10.121] - 2026-12-04
+
+### Fixed
+
+- **Account search reads PostgreSQL directly, so a just-synced account is found immediately.** Search used to filter the stale-while-revalidate snapshot, so an account the syncer inserted seconds ago was invisible to the very search looking for it. An explicit search now runs against the database (same identity fields, paginated, with an honest total); plain listings still ride the snapshot.
+- **Locked accounts stay visible in the quota tracker.** The "active" bucket used to exclude any row carrying a live per-model lock, which hid thousands of enabled accounts whose only state was one parked model. "Active" now means the row is enabled (`isActive = 1`); the lock still shows on the row as its own countdown badge.
+
+### Fixed
+
+- **A successful MiniMax claim releases the account's credit locks.** A claim tops the balance up, so any credit-exhaustion lock written against the old balance is stale by definition — yet the 48h lock outlived the refill and the claim button kept answering "already claimed". The transient model locks and the account rate-limit park are now cleared in the same breath as the claim; durable `modelGone_*` verdicts stay. The auto-claim sweep interval moves from 6h to 12h.
+
+### Fixed
+
+- **MiniMax spent M Plan windows no longer flag the account exhausted.** M Plan windows are 0–100 rate windows whose `remaining` hits exactly 0 when spent, so a spent window put a "Quota Exhausted (0%)" badge on accounts whose credits balance was healthy. On MiniMax Code providers only the credit row (`isCreditBalance`) may flag exhaustion now; windows keep their own reset countdown. The quota tracker's empty state also stops accusing unread accounts: it says the quota hasn't been read yet, or shows the read error.
+
+### Fixed
+
+- **MiniMax credit sort reads the amount from `total`, not `remaining`.** The backend balance row carries the amount in `total` (no `remaining` key), so the richest-first sort read `undefined` for every account and fell back to label order. The card sort and the quota-table sort now use the same `remaining ?? total` hedge the credit display uses; accounts without a credit row stay behind the known ones.
+
+## [v1.10.120] - 2026-12-04
+
+### Added
+
+- **Provider detail search spans the whole database.** While a search is applied, matches from other providers appear in a panel below the search bar — each with its provider badge and active indicator, one click away from that provider's page. The roster still shows this provider's own matches.
+- **Decluttered connection rows.** The per-row lock icon, priority chevron swaps, double scroll, and synthetic `#0` priority tag are gone — priority is set in the edit modal, and pagination owns the list length. Search bar widened to 256px with an in-field icon and a placeholder that states its scope.
+- **Tiered MiniMax credit colours.** MiniMax Code credit bars now change colour by amount: purple above 10K, green above 5K, teal above 3K, blue above 1K, amber at or below 1K — solvent accounts are visible at a glance instead of every bar painting the same blue.
+- **Richest-first quota order for MiniMax Code.** Credit rows in the quota table and account cards under the `minimax-code` / `minimax-code-global` filters now lead with the largest balance; accounts without a reading keep their relative order behind the known ones. Other providers are untouched.
+
+### Fixed
+
+- **Stale global-search responses no longer overwrite newer results**, and the "searching other providers" indicator shows on the first search too.
+- **Removed the now-dead `api.reorderConnection` client method** (its only caller was the removed chevron swap).
+
+## [v1.10.119] - 2026-12-04
+
+### Changed
+
+- **Balance ranks are cached for 10 minutes** instead of 60 seconds, so the chat hot path runs the snapshot join at most once per provider per 10 minutes. The claim sweep refreshes the underlying table every six hours, so the longer cache trails it by nothing an operator can act on.
+
+## [v1.10.118] - 2026-12-04
+
+### Added
+
+- **MiniMax Code chat candidates are ordered by the credits snapshot.** After the strategy sweep, `minimax-code` / `minimax-code-global` candidates with a fresh (≤24h) solvent snapshot lead richest-first; unknown or zero-balance accounts keep their incoming order behind them. The video lane already ordered by the same snapshot; chat now rides the same evidence.
+- **Balance ranks are cached for 60 seconds** so the chat hot path does not run the snapshot join on every request.
+
+## [v1.10.117] - 2026-12-04
+
+### Fixed
+
+- **Model-lock resets now clear the speed-layer overlay too.** `reset-status` calls `ClearConnectionModelLocks` (blob + overlay) after writing the reset, and `unlock-model` with `?model=` calls `UnlockConnectionModel` (blob lock, gone stamp, overlay). Previously only the blob half was cleared, so the selector — which consults the overlay first — kept skipping the connection while the dashboard showed the lock as gone.
+
+## [v1.10.116] - 2026-12-04
+
+### Added
+
+- **MiniMax-M4 on every MiniMax lane.** `minimax` / `mm`, `minimax-cn`, `minimax-code` / `mmc` and `minimax-code-global` / `mmg` now publish `MiniMax-M4`, the 2.74T natively multimodal flagship released 2026-12-03. Declared capabilities: vision + video input, reasoning always on (`low`/`medium`/`high`/`xhigh`/`max`, default `max`, no disable switch — `none` answers HTTP 400), tools. The mcode lanes declare the mavis catalogue default 400,000 context / 128,000 output (1M is an opt-in higher-usage window); the platform API lanes declare 1,000,000 / 262,144. The Anthropic lanes keep `claude-adaptive` (`output_config.effort`); the API-key lanes use `openai` (`reasoning_effort`). Web search rides the provider's existing `webSearch` service kind, so no new route was needed.
+
+### Fixed
+
+- **MiniMax-M3.1-Flash and M4 cost accounting.** Neither id had a pricing row, so both fell through to the `MiniMax-*` wildcard at $0.50 in / $2.00 out. Added the published rates: M3.1 Flash $0.15 / $0.60 with $0.015 cache reads, M4 $0.80 / $3.10 with $0.05 cache reads. M3.1 Flash was previously over-charged ~3.3×.
+
+## [v1.10.115] - 2026-12-04
+
+### Fixed
+
+- **Croli live catalog: `FetchCroliModels` now fails closed on a nil HTTP client** instead of falling back to an un-guarded `http.DefaultClient`, and the `/v1/models` fetch for a croli bridge is bounded at 1s like the other fast fetchers, so a hung bridge can no longer stall the catalog.
+- **Dashboard OAuth ingest: `POST /api/connections` now folds top-level `accessToken`, `refreshToken`, `tokenType`, `email`, `expiresIn`, and `expiresAt` into `data` when absent**, keeping refresh tokens and expiry intact for collector-synced accounts.
+- **MiniMax Code error policy: added `"invalid access token"` to `minimaxCodeAuthFailureMarkers`** so connections that cannot be refreshed on 401 are deactivated cleanly instead of staying active and retrying 401.
+
+## [v1.10.114] - 2026-12-03
+
+### Fixed
+
+- **`/v1/models` now serves the croli bridge's catalogue to clients, not only
+  to the dashboard.** The client-facing model list runs through the live-catalog
+  path (`resolveLiveCatalog`), which croli was not registered on — the dashboard
+  saw the bridge's models while a CLI's `/v1/models` did not. The fetch has a
+  3-second timeout and inherits the existing singleflight and negative cache.
+- **One fetcher.** `providers.FetchCroliModels` is the single parser (OpenAI
+  `data[]` and plain `models[]`, route trimmed from a pasted URL, empty origin
+  refused); the dashboard aggregate and the live catalog both call it, each
+  with its own SSRF-guarded client and the loopback allowance croli carries by
+  design.
+- **The discovery cache prunes on create**, not only on edit and delete — a
+  new bridge's origin joins the union at once instead of waiting out the TTL.
+
+## [v1.10.113] - 2026-12-03
+
+### Added
+
+- **Croli joins the provider catalogue as a first-class provider** (`croli`, alias `cr`), for the
+  community `croli2api` bridge: one bridge process per Croli account, OpenAI-compatible on `/v1`,
+  authenticated with the bridge's own `--api-key`.
+- **The bridge URL is a per-connection field** (`Bridge URL` in the add-connection modal, stored as
+  `providerSpecificData.baseUrl`) — one bridge per account is the bridge's documented rotation model,
+  so no registry constant could ever be right. A connection without one fails with a sentence that
+  says so, not a dial to an empty host. Dials to the bridge are loopback-allowed (`LocalByDesign`),
+  like ollama-local: the bridge runs on loopback, LAN or a tunnel by design.
+- **The model catalogue is discovered from the bridge, not listed.** The Croli pool changes, so the
+  provider page reads `{bridge}/v1/models` from each active connection and serves the union
+  (deduplicated, cached per origin for five minutes, bounded cache, one dead bridge skipped while
+  another answers). Editing a connection prunes the cache.
+- **The bridge's failure vocabulary is classified, provider-scoped**: `503 no available channel` and
+  `model_not_found` park the *model* for a minute — a dead channel is the pool being down, not the
+  account; a bridge refusing our key (`401 unauthorized` / `device key unusable`) retires the
+  connection; `access_denied "update Croli"` (a signature bypass) is a request fault with nothing to
+  lock. Sibling providers never see these markers.
+
+### Fixed
+
+- **fix(croli): discovery now uses the SSRF-guarded transport** — the bridge catalogue fetch rides a shared pooled client on `proxy.NewSafeTransport()` with the loopback allowance, exactly like the chat lane; a bridge URL can no longer dial metadata/LAN targets with the bridge key attached.
+- **perf(croli): discovery is cached, collapsed and parallel** — failed fetches are negative-cached for 60s, concurrent misses for one origin collapse into a single fetch, per-origin fetches run in parallel (bounded), and `GET /api/provider-models` skips croli discovery when `?provider=` asks for another provider.
+- **fix(croli): an expired catalogue is served stale while the bridge is down** instead of blanking the model picker mid-outage.
+- **fix(croli): cache prune is per origin on edit (old + new URL) and on delete**, instead of wiping every bridge's catalogue.
+- **feat(croli): the bridge URL is editable** — the Edit Connection modal gains a Bridge URL field for croli, seeded from the stored URL and sent back through `providerSpecificData`.
+
+### Fixed
+
+- **Freebuff initial session admission no longer sends instance-only continuity headers.** `setFreebuffAdmissionHeaders` now omits `x-freebuff-multi-session` and `x-freebuff-purchase-continuity` on initial `POST /api/v1/freebuff/session/admission` requests where no `x-freebuff-instance-id` exists yet (matching the Freebuff CLI `0.2.38` client). Previously, sending `x-freebuff-purchase-continuity: 1` without an instance ID caused upstream to reject chat completions with `400 {"error":"invalid_request","message":"Desktop purchase admission requires an instance id."}`.
+
 ## [v1.10.112] - 2026-12-02
 
 ### Fixed

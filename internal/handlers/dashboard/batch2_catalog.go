@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	json "encoding/json/v2"
 	"net/http"
 	"sort"
@@ -296,7 +297,7 @@ func canonicalProviderIDForAlias(alias string) string {
 	return alias
 }
 
-func (h *DashboardHandler) aggregateProviderModels() map[string][]map[string]any {
+func (h *DashboardHandler) aggregateProviderModels(ctx context.Context, onlyProvider string) map[string][]map[string]any {
 	syncedAll := h.loadAllSyncedModels()
 
 	customByProvider := map[string][]map[string]any{}
@@ -333,6 +334,16 @@ func (h *DashboardHandler) aggregateProviderModels() map[string][]map[string]any
 	aggregate := map[string][]map[string]any{}
 	for providerID := range providerIDs {
 		systemModels := make([]map[string]any, 0)
+		// Croli's catalogue lives on the operator's bridge, not in the registry:
+		// discover it from the active connections (cached), so the page and the
+		// model picker reflect what the pool actually serves right now.
+		// Skipped when the caller only asked for another provider — a
+		// ?provider=openai view must not pay for croli discovery.
+		if providerID == providers.CroliID && shouldDiscoverCroli(onlyProvider) {
+			for _, modelID := range h.discoverCroliModels(ctx) {
+				systemModels = append(systemModels, map[string]any{"id": modelID, "name": modelID, "source": "system"})
+			}
+		}
 		for _, modelID := range providers.GetProviderModels(providerID) {
 			entry := map[string]any{"id": modelID, "name": modelID, "source": "system"}
 			if kind := providers.GetProviderModelKind(providerID, modelID); kind != "" {
@@ -391,10 +402,18 @@ func (h *DashboardHandler) aggregateProviderModels() map[string][]map[string]any
 	return aggregate
 }
 
+// shouldDiscoverCroli reports whether croli discovery belongs in an
+// aggregate built for onlyProvider: always when the aggregate covers every
+// provider, only when croli itself was asked for otherwise.
+func shouldDiscoverCroli(onlyProvider string) bool {
+	return onlyProvider == "" || onlyProvider == providers.CroliID
+}
+
 // GET /api/provider-models
 func (h *DashboardHandler) HandleProviderModels(w http.ResponseWriter, r *http.Request) {
-	aggregate := h.aggregateProviderModels()
-	if provider := r.URL.Query().Get("provider"); provider != "" {
+	provider := r.URL.Query().Get("provider")
+	aggregate := h.aggregateProviderModels(r.Context(), canonicalProviderIDForAlias(provider))
+	if provider != "" {
 		models := aggregate[provider]
 		if models == nil {
 			models = []map[string]any{}
