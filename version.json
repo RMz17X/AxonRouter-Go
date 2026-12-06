@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.124",
+  "latestVersion": "1.10.125",
   "releaseNotes": "v1.10.124: MiniMax Code tool calls arrive as tool calls instead of chat-template prose on the mmc/mmg lanes, and a classified provider refusal is no longer replaced by the generic retryable mask (#71, hard)."
 }
