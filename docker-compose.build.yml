@@ -68,9 +68,25 @@ services:
       - "${PORT:-3177}:3177"
     volumes:
       - appdata:/data
+    # The database this stack talks to is `global-postgres` on the shared
+    # `global-net` bridge, which carries the `postgres` alias the DATABASE_URL
+    # above resolves. Compose only attaches the services of THIS file, so a
+    # plain `docker compose up -d app` used to recreate the container on the
+    # project bridge alone and drop that attachment: the app then crash-looped
+    # with `lookup postgres on 127.0.0.11:53: no such host` until someone
+    # re-ran `docker network connect` by hand. Declaring the external network
+    # makes the attachment part of the container's definition, so every
+    # recreate keeps it.
+    networks:
+      - default
+      - global-net
     stop_grace_period: 30s
     restart: unless-stopped
 
 volumes:
   pgdata:
   appdata:
+
+networks:
+  global-net:
+    external: true
