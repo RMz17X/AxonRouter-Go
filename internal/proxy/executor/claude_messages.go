@@ -36,6 +36,7 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 		// the turn is logged with its real cache figures instead of an
 		// estimate (#1102).
 		var streamUsage *translator.OpenAIUsage
+		mmFilter := miniMaxClaudeFilter(req)
 		writeFrame := func(eventType string, payload []byte) {
 			if req.TTFT != nil && *req.TTFT == 0 {
 				*req.TTFT = time.Since(startTime).Milliseconds()
@@ -74,6 +75,20 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 				translator.SetUsage(req.Ctx, streamUsage)
 			}
 		}
+		// One upstream event can expand into several client frames: a recovered
+		// MiniMax call is re-emitted as a three-frame tool_use block. The filter
+		// runs after the decloaker rather than before it, so the decloaker sees
+		// the stop_reason the model actually sent (end_turn) instead of the
+		// tool_use this rewrites it to.
+		emitFrame := func(eventType string, payload []byte) {
+			if mmFilter == nil {
+				writeFrame(eventType, payload)
+				return
+			}
+			for _, frame := range mmFilter.Process(eventType, payload) {
+				writeFrame(frame.Event, frame.Data)
+			}
+		}
 		return proxy.ScanStreamEvents(upstream, func(ev proxy.SSEEvent) bool {
 			if len(ev.Data) == 0 {
 				return true
@@ -88,11 +103,11 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 					if t == "" {
 						t = evType
 					}
-					writeFrame(t, dev.Payload)
+					emitFrame(t, dev.Payload)
 				}
 				return true
 			}
-			writeFrame(evType, ev.Data)
+			emitFrame(evType, ev.Data)
 			return true
 		})
 	}
@@ -129,6 +144,7 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 	doneSeen := false
 	sawTerminal := false // saw message_delta (with stop_reason) or message_stop
 	var writeErr error
+	mmOpenAIFilter := miniMaxOpenAIFilter(req)
 	emit := func(payload []byte) {
 		if doneSeen || writeErr != nil {
 			return
@@ -150,6 +166,11 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 		if terr != nil {
 			log.Error("executor", "translate claude chunk to openai", "error", terr)
 			return
+		}
+		// A Claude-format MiniMax upstream reached by an OpenAI client leaks the
+		// same markup, here inside the frames this translation just produced.
+		if mmOpenAIFilter != nil {
+			out = filterMiniMaxSSEBuffer(mmOpenAIFilter, out)
 		}
 
 		if bridge != nil {
