@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.125",
-  "releaseNotes": "v1.10.124: MiniMax Code tool calls arrive as tool calls instead of chat-template prose on the mmc/mmg lanes, and a classified provider refusal is no longer replaced by the generic retryable mask (#71, hard)."
+  "latestVersion": "1.10.126",
+  "releaseNotes": "v1.10.126: A plain compose recreate dropped the app from global-net, so it crash-looped unable to resolve the database host; the external network is now declared on the app service so every recreate keeps the attachment (#75, critical)."
 }

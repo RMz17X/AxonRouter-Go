@@ -1,5 +1,11 @@
 # Changelog
 
+## [v1.10.126] - 2026-12-06
+
+### Fixed
+
+- **A compose recreate dropped the app from `global-net` and the gateway crash-looped.** The database this stack talks to is `global-postgres` on the shared `global-net` bridge, which carries the `postgres` alias the `DATABASE_URL` resolves. Compose only attaches the services of its own file, so a plain `docker compose up -d app` recreated the container on the project bridge alone and dropped that attachment: the app then crash-looped with `lookup postgres on 127.0.0.11:53: no such host` until someone re-ran `docker network connect` by hand. The compose file now declares the external `global-net` network on the app service, so the attachment is part of the container's definition and every recreate keeps it.
+
 ## [v1.10.125] - 2026-12-06
 
 ### Fixed
