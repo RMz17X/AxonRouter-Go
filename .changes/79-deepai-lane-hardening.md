@@ -30,7 +30,7 @@
   `theos_insufficient` are model-scoped and parked. The rule is scoped to
   `deepai` / `deepai-free` and their aliases - another provider keeps the generic
   verdict, pinned by a test.
-- `internal/proxy/executor/deepai.go` drops from 325 to 203 LoC: the island-key
+- `internal/proxy/executor/deepai.go` drops from 325 to 206 lines: the island-key
   algorithm moves to `deepai_hash.go`, the SSE relay to `deepai_stream.go`, and the
   multipart envelope becomes `deepaiFormBody` so its exact field set is pinned by a
   test.
