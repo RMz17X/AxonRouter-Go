@@ -381,6 +381,9 @@ var permanentFailurePatterns = []string{
 	"auth failed",
 	"auth_required",
 	"auth required",
+	// DeepAI Code refuses a revoked sign-in as check_in_refused: the session
+	// behind the key is gone and only a new sign-in fixes it.
+	"check_in_refused",
 	"permission denied",
 	"access denied",
 	"not authorized",
@@ -786,6 +789,11 @@ func ClassifyErrorForProvider(statusCode int, errorText string, backoffLevel int
 		return cls
 	}
 	if cls, ok := classifyDeepAIAuth(statusCode, lowerError, provider); ok {
+		return cls
+	}
+	// The lane's other refusals: a version guard that blames the build rather
+	// than the account, a revoked check-in, a host binding, a model gate.
+	if cls, ok := classifyDeepAILane(statusCode, lowerError, provider); ok {
 		return cls
 	}
 	// Freebuff's own verdicts: a ban retires the account, a waiting room or a
