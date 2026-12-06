@@ -255,6 +255,13 @@
   let appliedConnSearch = $state('')
   let pagedTotal = $state<number | null>(null)
 
+  // Status filter for the roster. "active"/"inactive" mean the account's
+  // enabled flag (isActive), the same bucket the quota tracker uses: a
+  // per-model lock or a cooldown parks one model, not the account. The
+  // server applies it over the provider's WHOLE list before paginating, so
+  // a disabled account sitting on page 40 is reachable from page 1.
+  let connStatusFilter = $state<'all' | 'active' | 'inactive'>('all')
+
   // A search is answered from the whole database, not just this provider:
   // the same handle often exists under several providers, and the roster
   // above only shows this one's matches. While a search is applied this
@@ -263,9 +270,9 @@
   let globalMatches = $state<ProviderConnection[]>([])
   let globalMatchesLoading = $state(false)
 
-  // While an account search is applied, the count is the filtered
-  // total the server reports for the search (X-Total-Count), not the
-  // provider's whole roster.
+  // While an account search or a status filter is applied, the count is the
+  // filtered total the server reports (X-Total-Count), not the provider's
+  // whole roster.
   //
   // Declared after the state it reads: a $derived that names a binding
   // declared further down hits the temporal dead zone when it is
@@ -273,7 +280,7 @@
   // complaint. `?? 0` keeps the count a plain number, so the page
   // arithmetic below does not have to narrow it at every use.
   let totalConnectionsCount = $derived(
-    appliedConnSearch && pagedTotal !== null
+    (appliedConnSearch || connStatusFilter !== 'all') && pagedTotal !== null
       ? pagedTotal
       : (cachedStats.total ?? 0) > 0
         ? (cachedStats.total ?? 0)
@@ -303,7 +310,13 @@
     if (!pId) return
     isLoadingConnections = true
     try {
-      const data = await api.getConnectionsPage(pId, page, size, appliedConnSearch || undefined)
+      const data = await api.getConnectionsPage(
+        pId,
+        page,
+        size,
+        appliedConnSearch || undefined,
+        connStatusFilter === 'all' ? undefined : connStatusFilter
+      )
       pagedConnections = data.connections
       pagedTotal = data.total
     } catch (err) {
@@ -320,10 +333,12 @@
     connPage = 1
     connSearchQuery = ''
     appliedConnSearch = ''
+    connStatusFilter = 'all'
   })
 
   $effect(() => {
     void appliedConnSearch
+    void connStatusFilter
     if (providerId) {
       loadPagedConnections(providerId, connPage, connPageSize)
     }
@@ -356,7 +371,7 @@
   })
 
   let paginatedConnections = $derived(
-    pagedConnections.length > 0 || appliedConnSearch
+    pagedConnections.length > 0 || appliedConnSearch || connStatusFilter !== 'all'
       ? pagedConnections
       : providerConnections.slice((connPage - 1) * connPageSize, connPage * connPageSize)
   )
@@ -1695,6 +1710,25 @@
         >
           Search
         </button>
+        <!-- Status filter: server-side over the provider's whole roster, so a
+             disabled account on page 40 is reachable from page 1. Applies on
+             change (no submit), unlike the identity search. -->
+        <select
+          value={connStatusFilter}
+          onchange={(e) => {
+            const next = (e.target as HTMLSelectElement).value as 'all' | 'active' | 'inactive'
+            if (next === connStatusFilter) return
+            connStatusFilter = next
+            connPage = 1
+          }}
+          aria-label="Filter accounts by status"
+          title="Filter accounts by status"
+          class="h-9 cursor-pointer rounded-lg border border-border-subtle bg-surface-2 px-2 text-xs text-text-main outline-none transition-colors focus:border-primary"
+        >
+          <option value="all">Semua status</option>
+          <option value="active">Aktif</option>
+          <option value="inactive">Nonaktif</option>
+        </select>
         {#if appliedConnSearch}
           <button
             type="button"
@@ -1705,7 +1739,9 @@
           >
             <span class="material-symbols-outlined text-[18px]">close</span>
           </button>
-          <span class="text-xs text-text-muted">{totalConnectionsCount} akun cocok</span>
+        {/if}
+        {#if appliedConnSearch || connStatusFilter !== 'all'}
+          <span class="text-xs text-text-muted">{totalConnectionsCount} akun{appliedConnSearch ? ' cocok' : ''}</span>
         {/if}
       </form>
       {#if appliedConnSearch && (globalMatches.length > 0 || globalMatchesLoading)}
@@ -1739,6 +1775,12 @@
       {#if appliedConnSearch && paginatedConnections.length === 0 && !isLoadingConnections}
         <p class="px-1 pb-2 text-xs text-text-muted">
           No accounts match "{appliedConnSearch}".
+        </p>
+      {:else if connStatusFilter !== 'all' && paginatedConnections.length === 0 && !isLoadingConnections}
+        <p class="px-1 pb-2 text-xs text-text-muted">
+          {connStatusFilter === 'active'
+            ? 'Tidak ada akun aktif di provider ini.'
+            : 'Tidak ada akun nonaktif di provider ini.'}
         </p>
       {/if}
       <!-- Rows flow naturally: pagination owns the length, so there is no

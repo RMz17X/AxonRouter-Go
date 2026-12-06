@@ -53,24 +53,26 @@ func (h *DashboardHandler) HandleGetConnections(w http.ResponseWriter, r *http.R
 	// from the very search that was looking for them. The SQL path also
 	// paginates and counts in the statement, so the total is the search's
 	// own and X-Total-Count keeps its meaning for the pager.
-	if search := strings.TrimSpace(r.URL.Query().Get("search")); search != "" {
+	// A STATUS filter rides the same SQL path as a search: it is a
+	// whole-table predicate (an account the operator wants to re-enable
+	// may sit on page 40), so the snapshot's page slice cannot answer it
+	// and the pager's total has to be the filtered count, not the
+	// provider's roster size.
+	if search := strings.TrimSpace(r.URL.Query().Get("search")); search != "" || connectionStatusFilterParam(r) != "" {
 		pageQ := parsePositiveIntQuery(r.URL.Query().Get("page"), 1)
 		pageSizeQ := parsePositiveIntQuery(r.URL.Query().Get("pageSize"), 25)
-		rows, total, err := h.Repo.SearchProviderConnectionsPage(providerFilter, search, pageSizeQ, (pageQ-1)*pageSizeQ)
+		rows, total, err := h.Repo.GetProviderConnectionsPage(db.ProviderConnectionsPageFilter{
+			Provider: providerFilter,
+			Search:   search,
+			Status:   connectionStatusFilterParam(r),
+			Limit:    pageSizeQ,
+			Offset:   (pageQ - 1) * pageSizeQ,
+		})
 		if err != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		w.Header().Set("X-Total-Count", strconv.Itoa(total))
-		w.Header().Set("Access-Control-Expose-Headers", "X-Total-Count")
-		sanitized := make([]map[string]any, 0, len(rows))
-		for _, c := range rows {
-			if c == nil {
-				continue
-			}
-			sanitized = append(sanitized, sanitizeProviderConnection(c))
-		}
-		handlerutil.WriteJSON(w, http.StatusOK, sanitized)
+		writeSanitizedConnections(w, rows, total)
 		return
 	}
 
@@ -87,8 +89,6 @@ func (h *DashboardHandler) HandleGetConnections(w http.ResponseWriter, r *http.R
 
 	var paged []*models.ProviderConnection
 	if page > 0 && pageSize > 0 {
-		w.Header().Set("X-Total-Count", strconv.Itoa(total))
-		w.Header().Set("Access-Control-Expose-Headers", "X-Total-Count")
 		offset := (page - 1) * pageSize
 		if offset < total {
 			end := offset + pageSize
@@ -101,8 +101,33 @@ func (h *DashboardHandler) HandleGetConnections(w http.ResponseWriter, r *http.R
 		paged = conns
 	}
 
-	sanitized := make([]map[string]any, 0, len(paged))
-	for _, c := range paged {
+	writeSanitizedConnections(w, paged, total)
+}
+
+// connectionStatusFilterParam normalizes the `status` query parameter of the
+// connections list to the vocabulary ProviderConnectionsPageFilter
+// understands, returning "" for "no status filter". The dashboard's quota
+// tracker already speaks active/inactive, so the roster accepts those names
+// and the ready/disabled spelling a caller may reach for.
+func connectionStatusFilterParam(r *http.Request) string {
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("status"))) {
+	case "active", "enabled", "ready":
+		return "active"
+	case "inactive", "disabled":
+		return "inactive"
+	}
+	return ""
+}
+
+// writeSanitizedConnections emits one connection page with the total the
+// pager needs. Both the SQL path (filtered) and the snapshot path (whole
+// roster or a slice of it) go through here so the header set and the secret
+// stripping cannot drift apart.
+func writeSanitizedConnections(w http.ResponseWriter, rows []*models.ProviderConnection, total int) {
+	w.Header().Set("X-Total-Count", strconv.Itoa(total))
+	w.Header().Set("Access-Control-Expose-Headers", "X-Total-Count")
+	sanitized := make([]map[string]any, 0, len(rows))
+	for _, c := range rows {
 		if c == nil {
 			continue
 		}
