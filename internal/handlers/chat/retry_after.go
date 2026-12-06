@@ -257,7 +257,7 @@ func (p *passRetry) writeError(cw *committedResponseWriter, lastErr *upstreamErr
 	// a terminal one. See handlerutil.ClientRetryAfterCapSeconds.
 	rawRetryAfter = handlerutil.ClampedRetryAfter(rawRetryAfter)
 
-	masked := MaskClientFacingError(lastErr.StatusCode, lastErr.Body, rawRetryAfter, true)
+	masked := relayOrMask(lastErr, rawRetryAfter, true)
 
 	// A client that asked for a stream must be answered with one. The body is
 	// the same JSON either way; what changes is the envelope. Writing the bare
