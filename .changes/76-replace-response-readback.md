@@ -1,0 +1,1 @@
+- **Dashboard**: `POST /api/connections` with `replace: true` now returns the connection as it is after the refresh, not the pre-write snapshot. Re-auths no longer answer 200 with `isActive: 0` / `status: "disabled"` / the previous token's `lastError`, which made the Collector's MiniMax push treat a refreshed account as still dead.
