@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.126",
+  "latestVersion": "1.10.127",
   "releaseNotes": "v1.10.126: A plain compose recreate dropped the app from global-net, so it crash-looped unable to resolve the database host; the external network is now declared on the app service so every recreate keeps the attachment (#75, critical)."
 }
