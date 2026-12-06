@@ -58,7 +58,7 @@ func mmClaudeStream(t *testing.T) string {
 		}),
 		mmEvent(t, "content_block_stop", map[string]any{"type": "content_block_stop", "index": 0}),
 		mmEvent(t, "message_delta", map[string]any{
-			"type": "message_delta",
+			"type":  "message_delta",
 			"delta": map[string]any{"stop_reason": "end_turn"},
 			"usage": map[string]any{"output_tokens": 42},
 		}),

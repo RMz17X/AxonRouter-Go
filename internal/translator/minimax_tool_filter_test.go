@@ -15,8 +15,8 @@ func TestExtractMiniMaxToolCalls(t *testing.T) {
 		wantArgs  map[string]any
 	}{
 		{
-			name: "minimax delimiter with direct arg tags",
-			input: `Now I understand the picture. Let me read the full runner to make precise changes.]<]minimax[>[<tool_call>]<]minimax[>[<invoke name="read">]<]minimax[>[<file_path>/workspaces/petanian/workers/runner.py]<]minimax[>[</file_path>]<]minimax[>[<intent>Read runner head]<]minimax[>[</intent>]<]minimax[>[<limit>50</limit>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>`,
+			name:      "minimax delimiter with direct arg tags",
+			input:     `Now I understand the picture. Let me read the full runner to make precise changes.]<]minimax[>[<tool_call>]<]minimax[>[<invoke name="read">]<]minimax[>[<file_path>/workspaces/petanian/workers/runner.py]<]minimax[>[</file_path>]<]minimax[>[<intent>Read runner head]<]minimax[>[</intent>]<]minimax[>[<limit>50</limit>]<]minimax[>[</invoke>]<]minimax[>[</tool_call>`,
 			wantProse: "Now I understand the picture. Let me read the full runner to make precise changes.",
 			wantName:  "read",
 			wantArgs: map[string]any{
