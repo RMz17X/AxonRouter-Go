@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"axonrouter/proxy/internal/db"
 	"axonrouter/proxy/internal/models"
 	"axonrouter/proxy/internal/providers"
 )
@@ -250,4 +251,22 @@ func connectionDisplayName(c *models.ProviderConnection) string {
 		return *c.Email
 	}
 	return c.Provider
+}
+
+// replacedConnection reads back the row a replace just wrote.
+//
+// The `dup` the caller matched on was read before the write, so handing it
+// back describes the credential that was just discarded: `replace: true` clears
+// the failure state and re-enables the row, and a caller that inspected the
+// response still saw "disabled" with the old lastError. A read failure falls
+// back to that snapshot rather than failing the request — the write already
+// succeeded, and a 200 should not turn into a 500 because the readback hiccuped.
+func replacedConnection(repo *db.Repo, dup *models.ProviderConnection) *models.ProviderConnection {
+	if repo == nil || dup == nil {
+		return dup
+	}
+	if fresh, err := repo.GetProviderConnectionByID(dup.ID); err == nil && fresh != nil {
+		return fresh
+	}
+	return dup
 }

@@ -877,10 +877,14 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 				return
 			}
 			handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
-				"status":     "ok",
-				"id":         dup.ID,
-				"replaced":   true,
-				"connection": sanitizeProviderConnection(dup),
+				"status":   "ok",
+				"id":       dup.ID,
+				"replaced": true,
+				// The row as it is NOW. `dup` was read before the write, so echoing
+				// it described the credential that was just replaced: a caller that
+				// checked the response saw "disabled", lastError and all, for an
+				// account the replace had made active one line earlier.
+				"connection": sanitizeProviderConnection(replacedConnection(h.Repo, dup)),
 			})
 			return
 		}
