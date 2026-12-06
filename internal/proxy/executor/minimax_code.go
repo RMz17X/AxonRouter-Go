@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	json "encoding/json/v2"
@@ -44,18 +45,34 @@ func NormalizeQuotaResponse(status int, body []byte) (int, []byte) {
 	if status != http.StatusPaymentRequired && status != http.StatusForbidden && status != http.StatusBadRequest {
 		return status, body
 	}
-	if !quotaWordRE.Match(body) {
+	if !quotaRefusalBody(body) || !quotaWordRE.Match(body) {
 		return status, body
 	}
 	return http.StatusTooManyRequests, quotaRateLimitBody(body)
 }
 
+// quotaRefusalBody reports whether body can be the account's own refusal wording.
+//
+// The word list is matched against raw text as well as JSON, because MiniMax
+// answers in the account's own language and a CJK message may arrive bare. An
+// error *page* is the one shape that must not be read this way: a WAF or gateway
+// block page carries prose the word list matches by accident ("rate limit
+// exceeded"), and treating it as a credits refusal locks a healthy account for
+// the whole quota cooldown.
+func quotaRefusalBody(body []byte) bool {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return false
+	}
+	return trimmed[0] != '<'
+}
+
 // quotaRateLimitBody renders the normalized 429 body: the upstream message
 // preserved inside the rate_limit_error envelope the account loop reads.
 func quotaRateLimitBody(body []byte) []byte {
-	msg := strings.TrimSpace(string(body))
+	msg := boundQuotaMessage(strings.TrimSpace(string(body)))
 	if parsed := quotaMessage(body); parsed != "" {
-		msg = parsed
+		msg = boundQuotaMessage(parsed)
 	}
 	out, err := json.Marshal(map[string]any{
 		"type":  "error",
@@ -65,6 +82,24 @@ func quotaRateLimitBody(body []byte) []byte {
 		return []byte(`{"type":"error","error":{"type":"rate_limit_error","message":"usage limit reached"}}`)
 	}
 	return out
+}
+
+// maxQuotaRefusalMessageRunes bounds the provider wording carried into a
+// classified refusal. The message is written to the client and to the fallback
+// log line, and a refusal that arrives with a body attached to it must not turn
+// into a response nobody can read. A rune cut is safe for the CJK wording this
+// lane actually receives; json.Marshal would replace a split rune rather than
+// emit invalid JSON, but a truncated word reads better than a replacement mark.
+const maxQuotaRefusalMessageRunes = 300
+
+// boundQuotaMessage truncates the provider's own wording to the bounded window,
+// marking the cut so a reader knows the sentence was longer.
+func boundQuotaMessage(msg string) string {
+	runes := []rune(msg)
+	if len(runes) <= maxQuotaRefusalMessageRunes {
+		return msg
+	}
+	return strings.TrimSpace(string(runes[:maxQuotaRefusalMessageRunes])) + "…"
 }
 
 // quotaMessage digs the human-readable message out of the envelope shapes
@@ -147,21 +182,56 @@ func ForwardMinimaxCode(w http.ResponseWriter, req *Request) error {
 }
 
 // normalizedQuotaError rewrites a credits refusal carried by an upstream
-// error into the 429 the account loop understands. Any other failure — a real
-// auth refusal, a 5xx — is passed through with its own status, so the on-401
-// refresh path still sees what actually happened.
+// error into the 429 the account loop understands, and keeps the provider's own
+// status on a 403 that is not one. Any other failure — a 5xx, a 401 — is passed
+// through with its own status, so the on-401 refresh path still sees what
+// actually happened.
 func normalizedQuotaError(err error) error {
 	var ue *proxy.UpstreamError
 	if !errors.As(err, &ue) {
 		return err
 	}
 	status, body := NormalizeQuotaResponse(ue.StatusCode, ue.Body)
-	if status == ue.StatusCode {
-		return err
+	if status != ue.StatusCode {
+		// A credits refusal must leave as an error, not as a body: writing it to
+		// the client would report a served turn and end combo fallback.
+		return &proxy.UpstreamError{StatusCode: status, Body: body, Header: ue.Header, Classified: true}
 	}
-	// A credits refusal must leave as an error, not as a body: writing it to
-	// the client would report a served turn and end combo fallback.
-	return &proxy.UpstreamError{StatusCode: status, Body: body, Header: ue.Header}
+	return classifiedAuthRefusal(ue)
+}
+
+// classifiedAuthRefusal hands the client a 403 auth refusal as a 403.
+//
+// The generic mask turns every 402/403 into a retryable 429, which is right for a
+// body that names the balance: that refusal is a spent account, and a retry on
+// the next one can succeed. A 403 naming no balance is the credential itself
+// being refused, and reporting it as a rate limit hides the one fact the
+// operator needs while telling the caller to retry a request that cannot succeed
+// until the account is refreshed. This lane is the only layer that can tell the
+// two apart — it holds the provider's own wording (quotaWordRE) — so it hands
+// the mask a verdict instead of a wire body. See proxy.UpstreamError.Classified.
+//
+// A 401 keeps the mask's own verdict, which exists so a CLI does not read "your
+// API key is invalid" and ask its user to re-authenticate against a key that was
+// never the problem.
+func classifiedAuthRefusal(ue *proxy.UpstreamError) error {
+	if ue.StatusCode != http.StatusForbidden || !quotaRefusalBody(ue.Body) {
+		return ue
+	}
+	return &proxy.UpstreamError{
+		StatusCode: http.StatusForbidden,
+		Body:       authRefusalBody(),
+		Header:     ue.Header,
+		ReadErr:    ue.ReadErr,
+		Classified: true,
+	}
+}
+
+// authRefusalBody names the situation without blaming the caller's own key, and
+// without repeating the provider's wording: a credential that MiniMax rejected
+// is the account's problem, not the caller's.
+func authRefusalBody() []byte {
+	return []byte(`{"type":"error","error":{"type":"authentication_error","message":"upstream provider rejected its account credential, please retry"}}`)
 }
 
 // minimaxCodeMessagesURL resolves the endpoint from the provider config.

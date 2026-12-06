@@ -448,6 +448,26 @@ func (f *MiniMaxToolStreamFilter) flush() (string, []MiniMaxParsedToolCall) {
 	return tail, calls
 }
 
+// FeedText runs one assistant-text fragment through the filter, returning the
+// clean text to forward and any tool calls recovered from it.
+//
+// It is the text-level entry point for a caller that already holds the assistant
+// text in its own protocol: a Claude Messages stream carries it in
+// `content_block_delta.text` rather than in an OpenAI `delta.content`, so
+// FilterSSEPayload's envelope does not fit. The parser state is shared, so a
+// caller picks one of the two entry points for a whole turn and never mixes
+// them.
+func (f *MiniMaxToolStreamFilter) FeedText(chunk string) (string, []MiniMaxParsedToolCall) {
+	return f.feed(chunk)
+}
+
+// FlushText releases whatever FeedText is still holding at the end of a turn: a
+// held-back partial marker, or an unclosed tool block whose closing tag never
+// arrived.
+func (f *MiniMaxToolStreamFilter) FlushText() (string, []MiniMaxParsedToolCall) {
+	return f.flush()
+}
+
 func (f *MiniMaxToolStreamFilter) toOpenAIDeltaToolCalls(calls []MiniMaxParsedToolCall) []map[string]any {
 	out := make([]map[string]any, 0, len(calls))
 	for _, call := range calls {

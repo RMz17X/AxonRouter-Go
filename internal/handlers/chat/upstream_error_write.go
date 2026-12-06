@@ -47,11 +47,51 @@ func WriteUpstreamFailure(w http.ResponseWriter, ctx context.Context, ue *upstre
 		return
 	}
 
-	masked := MaskClientFacingError(ue.StatusCode, ue.Body, rawRetryAfter, isCombo)
+	masked := relayOrMask(ue, rawRetryAfter, isCombo)
 	if masked.RetryAfter != "" {
 		w.Header().Set("Retry-After", masked.RetryAfter)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(masked.StatusCode)
 	_, _ = w.Write(masked.Body)
+}
+
+// relayOrMask decides what the client is told about a failure: a classified
+// verdict goes out exactly as the provider lane wrote it, everything else takes
+// the mask.
+//
+// The mask exists so an upstream's own words never reach a client that would read
+// them as its own fault, and it answers every refusal with the same generic,
+// retryable sentence. A lane that classified the refusal has already written for
+// that audience, so masking it again erases the one detail the client and the
+// operator both need. See proxy.UpstreamError.Classified.
+func relayOrMask(ue *upstreamError, rawRetryAfter string, isCombo bool) MaskedClientError {
+	if ue == nil {
+		return MaskedClientError{
+			StatusCode: http.StatusBadGateway,
+			Body:       []byte(`{"error":{"message":"upstream failed without a status"}}`),
+		}
+	}
+	if !ue.Classified {
+		return MaskClientFacingError(ue.StatusCode, ue.Body, rawRetryAfter, isCombo)
+	}
+	return MaskedClientError{
+		StatusCode: ue.StatusCode,
+		Body:       ue.Body,
+		RetryAfter: classifiedRetryAfter(ue.StatusCode, rawRetryAfter),
+	}
+}
+
+// classifiedRetryAfter is the wait published beside a classified verdict. A
+// rate-limit verdict is retryable, so it carries the upstream's own wait clamped
+// to what clients accept, or one second. Any other status carries none: a
+// Retry-After on a credential refusal only invites a retry that cannot succeed.
+func classifiedRetryAfter(status int, rawRetryAfter string) string {
+	if status != http.StatusTooManyRequests {
+		return ""
+	}
+	if secs := handlerutil.ClampedRetryAfter(rawRetryAfter); secs != "" {
+		return secs
+	}
+	return "1"
 }

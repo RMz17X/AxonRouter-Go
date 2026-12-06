@@ -174,3 +174,180 @@ func TestEnsureMinimaxCodeStreamFlag(t *testing.T) {
 		t.Errorf("expected stream: true, got %v", parsed["stream"])
 	}
 }
+
+// A refusal this lane rewrote is a verdict, not a wire body: it has to reach the
+// client with the status and body the lane chose, because the generic mask would
+// answer both a spent account and a rejected credential with the same sentence
+// (see proxy.UpstreamError.Classified). A 403 that only the provider's own
+// wording can classify is where the two differ.
+func TestNormalizedQuotaError_ClassifiesWhatTheMaskCannot(t *testing.T) {
+	tests := []struct {
+		name           string
+		status         int
+		body           string
+		wantStatus     int
+		wantClassified bool
+		wantBody       string
+	}{
+		{
+			name:           "402 naming the balance is a classified 429",
+			status:         http.StatusPaymentRequired,
+			body:           `{"base_resp":{"status_code":1004,"status_msg":"积分不足，请充值"}}`,
+			wantStatus:     http.StatusTooManyRequests,
+			wantClassified: true,
+			wantBody:       "usage limit reached",
+		},
+		{
+			name:           "403 naming the balance is a classified 429",
+			status:         http.StatusForbidden,
+			body:           `{"error":{"message":"insufficient balance"}}`,
+			wantStatus:     http.StatusTooManyRequests,
+			wantClassified: true,
+			wantBody:       "usage limit reached",
+		},
+		{
+			name:           "403 naming no balance keeps its own status",
+			status:         http.StatusForbidden,
+			body:           `{"error":{"message":"invalid token"}}`,
+			wantStatus:     http.StatusForbidden,
+			wantClassified: true,
+			wantBody:       "authentication_error",
+		},
+		{
+			name:           "401 is left to the mask's own verdict",
+			status:         http.StatusUnauthorized,
+			body:           `{"error":{"message":"token expired"}}`,
+			wantStatus:     http.StatusUnauthorized,
+			wantClassified: false,
+		},
+		{
+			name:           "a WAF page is not the account running out",
+			status:         http.StatusForbidden,
+			body:           `<html><body>You have exceeded the rate limit</body></html>`,
+			wantStatus:     http.StatusForbidden,
+			wantClassified: false,
+		},
+		{
+			name:           "a 5xx is nobody's verdict",
+			status:         http.StatusBadGateway,
+			body:           `{"error":{"message":"insufficient balance"}}`,
+			wantStatus:     http.StatusBadGateway,
+			wantClassified: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := normalizedQuotaError(&proxy.UpstreamError{StatusCode: tt.status, Body: []byte(tt.body)})
+
+			var ue *proxy.UpstreamError
+			if !errors.As(err, &ue) {
+				t.Fatalf("error is not a *proxy.UpstreamError: %v", err)
+			}
+			if ue.StatusCode != tt.wantStatus {
+				t.Errorf("StatusCode = %d, want %d", ue.StatusCode, tt.wantStatus)
+			}
+			if ue.Classified != tt.wantClassified {
+				t.Errorf("Classified = %v, want %v", ue.Classified, tt.wantClassified)
+			}
+			if tt.wantBody == "" {
+				return
+			}
+			if !strings.Contains(string(ue.Body), tt.wantBody) {
+				t.Errorf("body = %s, want it to carry %q", ue.Body, tt.wantBody)
+			}
+		})
+	}
+}
+
+// The classified auth refusal must not hand the caller its own credential
+// problem in the provider's words, and it must not read as a rate limit either.
+func TestClassifiedAuthRefusalKeepsStatusWithoutTheUpstreamWording(t *testing.T) {
+	err := normalizedQuotaError(&proxy.UpstreamError{
+		StatusCode: http.StatusForbidden,
+		Body:       []byte(`{"error":{"message":"invalid token sk-live-secret"}}`),
+	})
+
+	var ue *proxy.UpstreamError
+	if !errors.As(err, &ue) {
+		t.Fatalf("error is not a *proxy.UpstreamError: %v", err)
+	}
+	if ue.StatusCode != http.StatusForbidden {
+		t.Errorf("StatusCode = %d, want 403", ue.StatusCode)
+	}
+	if strings.Contains(string(ue.Body), "sk-live-secret") {
+		t.Errorf("the upstream sentence reached the client body: %s", ue.Body)
+	}
+	assertAuthRefusalEnvelope(t, ue.Body)
+}
+
+// assertAuthRefusalEnvelope checks the classified auth verdict keeps the
+// envelope shape the lane's other verdicts use, so a client parses it with the
+// same reader.
+func assertAuthRefusalEnvelope(t *testing.T, body []byte) {
+	t.Helper()
+	var env struct {
+		Type  string `json:"type"`
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil {
+		t.Fatalf("classified body is not JSON: %v (%s)", err, body)
+	}
+	if env.Error.Type != "authentication_error" {
+		t.Errorf("error.type = %q, want authentication_error", env.Error.Type)
+	}
+	if !strings.Contains(env.Error.Message, "account credential") {
+		t.Errorf("error.message = %q, want it to name the account credential", env.Error.Message)
+	}
+}
+
+// An error page must not be read as a credits refusal: that would lock a healthy
+// account for the whole quota cooldown.
+func TestNormalizeQuotaResponse_IgnoresErrorPages(t *testing.T) {
+	page := []byte(`<!DOCTYPE html><html><title>Attention Required!</title><body>rate limit exceeded</body></html>`)
+	status, body := NormalizeQuotaResponse(http.StatusForbidden, page)
+	if status != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403 (a block page is not a spent account)", status)
+	}
+	if string(body) != string(page) {
+		t.Errorf("body = %s, want the page unchanged", body)
+	}
+}
+
+// The wording a classified refusal carries is written to the client and to the
+// fallback log line, so it is bounded: a provider that answers with a body
+// instead of a sentence must not turn a refusal into an unreadable response.
+func TestQuotaRateLimitBodyBoundsTheProviderWording(t *testing.T) {
+	long := strings.Repeat("积分不足，请充值。", 200)
+	body := quotaRateLimitBody([]byte(`{"base_resp":{"status_msg":"` + long + `"}}`))
+
+	var env struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil {
+		t.Fatalf("body is not JSON: %v (%s)", err, body)
+	}
+	if !strings.HasPrefix(env.Error.Message, "usage limit reached: ") {
+		t.Errorf("message = %q, want the racked wording preserved", env.Error.Message)
+	}
+	if got := len([]rune(env.Error.Message)); got > len("usage limit reached: ")+maxQuotaRefusalMessageRunes+1 {
+		t.Errorf("message is %d runes, want it bounded", got)
+	}
+	if !strings.Contains(env.Error.Message, "…") {
+		t.Errorf("message = %q, want the cut marked", env.Error.Message)
+	}
+}
+
+// A refusal that arrives as bare text still matches, which is the case the JSON
+// path cannot cover: MiniMax answers in the account's own language.
+func TestQuotaRateLimitBodyKeepsABareMessage(t *testing.T) {
+	body := quotaRateLimitBody([]byte("额度已用完"))
+	if !strings.Contains(string(body), "额度已用完") {
+		t.Errorf("body = %s, want the bare message preserved", body)
+	}
+}

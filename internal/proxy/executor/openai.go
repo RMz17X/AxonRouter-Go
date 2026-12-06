@@ -243,13 +243,49 @@ func shouldFilterMiniMaxTools(req *Request) bool {
 	return bytes.Contains(req.Body, []byte(`"tools"`))
 }
 
-func filterMiniMaxSSEFrame(f *translator.MiniMaxToolStreamFilter, frame []byte) []byte {
+// miniMaxClaudeFilter builds the Claude-envelope markup filter for a request, or
+// nil when the upstream is not a MiniMax lane or the caller declared no tools.
+//
+// The gate is the one the Chat Completions lane uses (shouldFilterMiniMaxTools),
+// so minimax, minimax-code and minimax-code-global filter identically instead of
+// each lane deciding for itself. That matters because the mcode lanes reach the
+// client through the Claude Messages handlers, which the Chat Completions lane
+// never touches.
+func miniMaxClaudeFilter(req *Request) *translator.MiniMaxClaudeStreamFilter {
+	if !shouldFilterMiniMaxTools(req) {
+		return nil
+	}
+	return translator.NewMiniMaxClaudeStreamFilter()
+}
+
+// miniMaxOpenAIFilter builds the Chat Completions markup filter for a request,
+// or nil under the same gate. The Claude Messages handlers translate to OpenAI
+// chunks before writing them, so the client-side shape decides which of the two
+// filters applies.
+func miniMaxOpenAIFilter(req *Request) *translator.MiniMaxToolStreamFilter {
+	if !shouldFilterMiniMaxTools(req) {
+		return nil
+	}
+	return translator.NewMiniMaxToolStreamFilter()
+}
+
+// minimaxSSEPayload strips the `data:` prefix from one SSE event and returns
+// its JSON payload, or ok=false when the frame carries no data to filter.
+func minimaxSSEPayload(frame []byte) ([]byte, bool) {
 	trimmed := bytes.TrimSpace(frame)
 	if !bytes.HasPrefix(trimmed, []byte("data:")) {
-		return frame
+		return nil, false
 	}
 	payload := bytes.TrimSpace(bytes.TrimPrefix(trimmed, []byte("data:")))
 	if len(payload) == 0 || bytes.Equal(payload, []byte("[DONE]")) {
+		return nil, false
+	}
+	return payload, true
+}
+
+func filterMiniMaxSSEFrame(f *translator.MiniMaxToolStreamFilter, frame []byte) []byte {
+	payload, ok := minimaxSSEPayload(frame)
+	if !ok {
 		return frame
 	}
 	patched, changed := f.FilterSSEPayload(payload)
@@ -257,6 +293,42 @@ func filterMiniMaxSSEFrame(f *translator.MiniMaxToolStreamFilter, frame []byte) 
 		return frame
 	}
 	return append(append([]byte("data: "), patched...), '\n', '\n')
+}
+
+// filterMiniMaxSSEBuffer filters every frame of an SSE buffer that may hold
+// several events separated by a blank line — the shape the Claude→OpenAI
+// translator returns, where one upstream event can yield more than one client
+// chunk. Each frame keeps its own separator, and a buffer nothing was rewritten
+// in is returned as-is.
+func filterMiniMaxSSEBuffer(f *translator.MiniMaxToolStreamFilter, buf []byte) []byte {
+	if f == nil || !bytes.Contains(buf, []byte(`"choices"`)) {
+		return buf
+	}
+	frames := bytes.Split(buf, []byte("\n\n"))
+	out := make([]byte, 0, len(buf))
+	changedAny := false
+	for i, frame := range frames {
+		if i > 0 {
+			out = append(out, '\n', '\n')
+		}
+		payload, ok := minimaxSSEPayload(frame)
+		if !ok {
+			out = append(out, frame...)
+			continue
+		}
+		patched, changed := f.FilterSSEPayload(payload)
+		if !changed {
+			out = append(out, frame...)
+			continue
+		}
+		changedAny = true
+		out = append(out, "data: "...)
+		out = append(out, patched...)
+	}
+	if !changedAny {
+		return buf
+	}
+	return out
 }
 
 // isEventStreamResponse reports whether an upstream response is an event
@@ -536,6 +608,12 @@ func jsonResponse(ctx context.Context, w http.ResponseWriter, upstream io.Reader
 
 	body = translator.UnwrapClineEnvelope(body)
 	if filtered, changed := translator.FilterMiniMaxOpenAIJSON(body); changed {
+		body = filtered
+	}
+	// The Claude-shaped sibling: a /v1/messages client on a MiniMax upstream
+	// gets the same leaked markup, and a JSON body has only one of the two
+	// shapes, so each filter no-ops on the other's input.
+	if filtered, changed := translator.FilterMiniMaxClaudeJSON(body); changed {
 		body = filtered
 	}
 

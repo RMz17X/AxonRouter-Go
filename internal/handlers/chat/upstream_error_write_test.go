@@ -89,3 +89,93 @@ func TestWriteUpstreamFailureKeepsTheRealStatusForAProbe401(t *testing.T) {
 		t.Errorf("probe body = %s, want verbatim", probe.Body.String())
 	}
 }
+
+// A classified verdict is the provider lane's own answer for the client, so the
+// mask must not answer it a second time: the whole point of classifying was to
+// keep a detail the generic sentence erases. Everything unclassified still takes
+// the mask, which is what keeps an upstream's own words off the wire.
+func TestRelayOrMask(t *testing.T) {
+	quotaVerdict := []byte(`{"type":"error","error":{"type":"rate_limit_error","message":"usage limit reached: 积分不足"}}`)
+	authVerdict := []byte(`{"type":"error","error":{"type":"authentication_error","message":"upstream provider rejected its account credential, please retry"}}`)
+
+	tests := []struct {
+		name           string
+		ue             *upstreamError
+		rawRetryAfter  string
+		wantStatus     int
+		wantBody       string
+		wantRetryAfter string
+	}{
+		{
+			name:           "unclassified wire body still takes the mask",
+			ue:             &upstreamError{StatusCode: http.StatusForbidden, Body: []byte(`{"error":{"message":"quota exceeded for account x"}}`)},
+			wantStatus:     http.StatusTooManyRequests,
+			wantRetryAfter: "1",
+		},
+		{
+			name:           "classified rate-limit verdict is relayed verbatim",
+			ue:             &upstreamError{StatusCode: http.StatusTooManyRequests, Body: quotaVerdict, Classified: true},
+			wantStatus:     http.StatusTooManyRequests,
+			wantBody:       string(quotaVerdict),
+			wantRetryAfter: "1",
+		},
+		{
+			name:           "a classified verdict keeps the upstream's own wait",
+			ue:             &upstreamError{StatusCode: http.StatusTooManyRequests, Body: quotaVerdict, Classified: true},
+			rawRetryAfter:  "30",
+			wantStatus:     http.StatusTooManyRequests,
+			wantBody:       string(quotaVerdict),
+			wantRetryAfter: handlerutil.ClampedRetryAfter("30"),
+		},
+		{
+			name:       "a classified credential refusal keeps its status and invites no retry",
+			ue:         &upstreamError{StatusCode: http.StatusForbidden, Body: authVerdict, Classified: true},
+			wantStatus: http.StatusForbidden,
+			wantBody:   string(authVerdict),
+		},
+		{
+			name:       "a nil error is a gateway fault, not a success",
+			ue:         nil,
+			wantStatus: http.StatusBadGateway,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := relayOrMask(tt.ue, tt.rawRetryAfter, false)
+			if got.StatusCode != tt.wantStatus {
+				t.Errorf("status = %d, want %d", got.StatusCode, tt.wantStatus)
+			}
+			if tt.wantBody != "" && string(got.Body) != tt.wantBody {
+				t.Errorf("body = %s, want it relayed verbatim: %s", got.Body, tt.wantBody)
+			}
+			if got.RetryAfter != tt.wantRetryAfter {
+				t.Errorf("Retry-After = %q, want %q", got.RetryAfter, tt.wantRetryAfter)
+			}
+		})
+	}
+}
+
+// The writer has to carry a classified verdict through to the client with its
+// status, its body and its wait, while still publishing the upstream status for
+// the dashboard probe.
+func TestWriteUpstreamFailureRelaysAClassifiedVerdict(t *testing.T) {
+	body := `{"type":"error","error":{"type":"rate_limit_error","message":"usage limit reached: insufficient balance"}}`
+	ue := &upstreamError{StatusCode: http.StatusTooManyRequests, Body: []byte(body), Classified: true}
+	rec := httptest.NewRecorder()
+
+	WriteUpstreamFailure(rec, context.Background(), ue, false, "")
+
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429", rec.Code)
+	}
+	if got := rec.Body.String(); got != body {
+		t.Errorf("body = %s, want the verdict relayed verbatim", got)
+	}
+	if got := rec.Header().Get("Retry-After"); got != "1" {
+		t.Errorf("Retry-After = %q, want 1", got)
+	}
+	if got := rec.Header().Get(UpstreamStatusHeader); got != "429" {
+		t.Errorf("upstream status header = %q, want 429", got)
+	}
+}

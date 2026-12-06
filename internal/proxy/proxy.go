@@ -32,6 +32,18 @@ type UpstreamError struct {
 	// valid and callers branch on the status, so a read failure must not erase
 	// it — See doRequestOnce.
 	ReadErr error
+	// Classified marks a failure whose status and body a provider lane chose for
+	// the client instead of relaying the wire response.
+	//
+	// The mask's job is to keep an upstream's own words from reaching a client
+	// that would read them as its own fault, so it replaces the body with a
+	// generic, retryable sentence. A lane that classified the refusal has already
+	// written for that audience — "usage limit reached: <the provider's own
+	// reason>", the real auth refusal — and masking it a second time erases the
+	// one detail both the client and the operator need. Only a lane that holds
+	// the provider's own wording can classify, so this stays off for everything
+	// else. See executor.normalizedQuotaError and chat.relayOrMask.
+	Classified bool
 }
 
 func (e *UpstreamError) Error() string {
