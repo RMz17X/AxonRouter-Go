@@ -53,11 +53,14 @@ func (h *DashboardHandler) HandleGetConnections(w http.ResponseWriter, r *http.R
 	}
 	h.autoDisableFatalConnections(conns)
 
-	// The Provider Detail account search rides on this endpoint: the
-	// filter runs over the provider's whole list before pagination, so
-	// X-Total-Count reports the filtered total the pager must show.
+	// The Provider Detail account search and status filter ride on this
+	// endpoint: both run over the provider's whole list before pagination,
+	// so X-Total-Count reports the filtered total the pager must show.
 	if search := strings.TrimSpace(r.URL.Query().Get("search")); search != "" {
 		conns = filterConnectionsBySearch(conns, search)
+	}
+	if statusFilter := parseConnectionStatusFilter(r.URL.Query().Get("status")); statusFilter != connectionStatusAll {
+		conns = filterConnectionsByStatus(conns, statusFilter, time.Now())
 	}
 
 	total := len(conns)
@@ -106,6 +109,60 @@ func filterConnectionsBySearch(conns []*models.ProviderConnection, search string
 		}
 	}
 	return out
+}
+
+type connectionStatusFilter string
+
+const (
+	connectionStatusAll      connectionStatusFilter = ""
+	connectionStatusReady    connectionStatusFilter = "ready"
+	connectionStatusDisabled connectionStatusFilter = "disabled"
+)
+
+func parseConnectionStatusFilter(raw string) connectionStatusFilter {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case string(connectionStatusReady):
+		return connectionStatusReady
+	case string(connectionStatusDisabled):
+		return connectionStatusDisabled
+	default:
+		return connectionStatusAll
+	}
+}
+
+// filterConnectionsByStatus narrows a connection list to accounts matching
+// the requested operational status ("ready" or "disabled") before pagination.
+func filterConnectionsByStatus(conns []*models.ProviderConnection, filter connectionStatusFilter, now time.Time) []*models.ProviderConnection {
+	out := make([]*models.ProviderConnection, 0, len(conns))
+	for _, c := range conns {
+		if connectionMatchesStatus(c, filter, now) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func connectionMatchesStatus(c *models.ProviderConnection, filter connectionStatusFilter, now time.Time) bool {
+	if c == nil {
+		return false
+	}
+	// Fast-path: a toggled-off connection can never be ready; skip JSON unmarshal.
+	if filter == connectionStatusReady && c.IsActive != 1 {
+		return false
+	}
+	data := connDataMap(c)
+	if isFatalAccountDisableError(lastErrorText(data)) {
+		return filter == connectionStatusDisabled
+	}
+	state := healthStateForConnection(c, data, now)
+	switch filter {
+	case connectionStatusReady:
+		return state == "active"
+	case connectionStatusDisabled:
+		return state == "disabled"
+	default:
+		return true
+	}
 }
 
 func connectionMatchesSearch(c *models.ProviderConnection, needle string) bool {

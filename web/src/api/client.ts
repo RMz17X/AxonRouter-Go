@@ -1428,19 +1428,21 @@ export const api = {
   },
   // getConnectionsPage is getConnections with the pagination total the
   // pager needs (the X-Total-Count header, which the plain request
-  // helper cannot surface) and an optional identity search the server
+  // helper cannot surface) and optional search/status filters the server
   // applies over the provider's whole list before paginating.
   getConnectionsPage: async (
     provider?: string,
     page?: number,
     pageSize?: number,
-    search?: string
+    search?: string,
+    status?: string
   ): Promise<{ connections: ProviderConnection[]; total: number | null }> => {
     const params = new URLSearchParams()
     if (provider) params.set('provider', provider)
     if (page && page > 0) params.set('page', String(page))
     if (pageSize && pageSize > 0) params.set('pageSize', String(pageSize))
     if (search) params.set('search', search)
+    if (status && status !== 'all') params.set('status', status)
     const qs = params.toString()
     const res = await fetch(qs ? `/api/connections?${qs}` : '/api/connections', {
       headers: { ...getAuthHeaders() },

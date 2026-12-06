@@ -17,11 +17,14 @@
   import { emailPrivacy, formatEmailLabel } from '../../lib/privacy'
   import { proxyBadgeInfo } from './proxyBadge'
   import {
+    CONNECTION_STATUS_FILTER_OPTIONS,
     formatRemaining,
     groupAvailabilityByConnection,
     healthByConnection as buildHealthByConnection,
+    matchesConnectionStatusFilter,
     statusLabel,
-    type ConnectionHealth
+    type ConnectionHealth,
+    type ConnectionStatusFilter
   } from './connectionHealth'
   import {
     badgeFor,
@@ -188,8 +191,7 @@
     onSelectFreebuffAccount?.(connId)
   }
 
-  // Quota & Cooldown tracking state
-  let connectionQuotas = $state<Record<string, ConnectionUsageResponse>>({})
+  // Cooldown tracking state
   let currentTime = $state(Date.now())
 
   // Account health: the locks census (GET /api/models/availability) joined
@@ -242,31 +244,43 @@
   let connPageSize = $state<number>(10)
   let connPage = $state<number>(1)
 
-  // Account search, mirroring the Quota Tracker's: submit on Enter or
-  // the search button (not per keystroke), a clear button while a
-  // search is applied, and the server filters the provider's whole
-  // list so a match on any page is findable.
+  // Account search & status filter, mirroring the Quota Tracker's: submit
+  // on Enter or the search button (not per keystroke), a clear button while
+  // a search is applied, and the server filters the provider's whole list
+  // so a match on any page is findable.
   let connSearchQuery = $state('')
   let appliedConnSearch = $state('')
+  let connStatusFilter = $state<ConnectionStatusFilter>('all')
   let pagedTotal = $state<number | null>(null)
+  let pagedRequestSeq = 0
 
-  // While an account search is applied, the count is the filtered
-  // total the server reports for the search (X-Total-Count), not the
-  // provider's whole roster.
-  //
-  // Declared after the state it reads: a $derived that names a binding
-  // declared further down hits the temporal dead zone when it is
-  // evaluated, which is a runtime ReferenceError rather than a type
-  // complaint. `?? 0` keeps the count a plain number, so the page
-  // arithmetic below does not have to narrow it at every use.
+  let hasActiveListFilter = $derived(
+    Boolean(appliedConnSearch || connStatusFilter !== 'all')
+  )
+
+  // `totalConnectionsCount` stays the provider's overall count (bound out to
+  // the hero & section header), while `filteredConnectionsCount` drives
+  // pagination and matching counts when search or status filtering is active.
   let totalConnectionsCount = $derived(
-    appliedConnSearch && pagedTotal !== null
-      ? pagedTotal
-      : (cachedStats.total ?? 0) > 0
-        ? (cachedStats.total ?? 0)
-        : pagedConnections.length > 0
+    (cachedStats.total ?? 0) > 0
+      ? (cachedStats.total ?? 0)
+      : !hasActiveListFilter && pagedTotal !== null
+        ? pagedTotal
+        : pagedConnections.length > 0 && !hasActiveListFilter
           ? pagedConnections.length
           : providerConnections.length
+  )
+
+  let fallbackFilteredConnections = $derived(
+    connStatusFilter === 'all'
+      ? providerConnections
+      : providerConnections.filter((c) => matchesConnectionStatusFilter(c, connStatusFilter, currentTime))
+  )
+
+  let filteredConnectionsCount = $derived(
+    hasActiveListFilter
+      ? (pagedTotal !== null ? pagedTotal : fallbackFilteredConnections.length)
+      : totalConnectionsCount
   )
 
   function handleConnSearch(): void {
@@ -282,23 +296,50 @@
     }
   }
 
+  function handleConnStatusFilterChange(): void {
+    connPage = 1
+  }
+
   let connTotalPages = $derived(
-    Math.max(1, Math.ceil(totalConnectionsCount / connPageSize))
+    Math.max(1, Math.ceil(filteredConnectionsCount / connPageSize))
   )
 
-  async function loadPagedConnections(pId: string, page: number, size: number) {
+  async function loadPagedConnections(
+    pId: string,
+    page: number,
+    size: number,
+    search: string,
+    status: ConnectionStatusFilter
+  ) {
     if (!pId) return
+    const reqSeq = ++pagedRequestSeq
     isLoadingConnections = true
     try {
-      const data = await api.getConnectionsPage(pId, page, size, appliedConnSearch || undefined)
+      const data = await api.getConnectionsPage(
+        pId,
+        page,
+        size,
+        search || undefined,
+        status !== 'all' ? status : undefined
+      )
+      if (reqSeq !== pagedRequestSeq) return
       pagedConnections = data.connections
       pagedTotal = data.total
     } catch (err) {
+      if (reqSeq !== pagedRequestSeq) return
       console.error('Failed to load paged connections', err)
       pagedConnections = []
       pagedTotal = null
     } finally {
-      isLoadingConnections = false
+      if (reqSeq === pagedRequestSeq) {
+        isLoadingConnections = false
+      }
+    }
+  }
+
+  function refreshPagedConnections(): void {
+    if (providerId) {
+      void loadPagedConnections(providerId, connPage, connPageSize, appliedConnSearch, connStatusFilter)
     }
   }
 
@@ -307,19 +348,19 @@
     connPage = 1
     connSearchQuery = ''
     appliedConnSearch = ''
+    connStatusFilter = 'all'
   })
 
   $effect(() => {
-    void appliedConnSearch
     if (providerId) {
-      loadPagedConnections(providerId, connPage, connPageSize)
+      void loadPagedConnections(providerId, connPage, connPageSize, appliedConnSearch, connStatusFilter)
     }
   })
 
   let paginatedConnections = $derived(
-    pagedConnections.length > 0 || appliedConnSearch
+    pagedTotal !== null || pagedConnections.length > 0
       ? pagedConnections
-      : providerConnections.slice((connPage - 1) * connPageSize, connPage * connPageSize)
+      : fallbackFilteredConnections.slice((connPage - 1) * connPageSize, connPage * connPageSize)
   )
 
   $effect(() => {
@@ -327,27 +368,6 @@
       connPage = connTotalPages
     }
   })
-
-  function loadPageUsage(conns: ProviderConnection[]) {
-    for (const c of conns) {
-      if (!connectionQuotas[c.id]) {
-        api.getConnectionUsage(c.id).then((usage) => {
-          if (usage && !usage.error) {
-            connectionQuotas[c.id] = usage
-          }
-        }).catch(() => {})
-      }
-    }
-  }
-
-  // Quotas are NOT auto-fetched when the page opens (operator report:
-  // opening a provider with many connections burst-fired one live usage
-  // read per connection and made the page crawl). The operator loads
-  // them explicitly with the button above the list; /api/usage responses
-  // are also cached server-side for 55s, so repeat loads stay cheap.
-  let pageQuotasPending = $derived(
-    paginatedConnections.filter((c) => !connectionQuotas[c.id]).length,
-  )
   let proxyLockOpen = $state(false)
   let proxyLockPos = $state({ top: 0, right: 0 })
   // The lock's display label and group selection, derived from the
@@ -576,56 +596,7 @@
       }
     }
 
-    // 2. Check live quota data for exhausted models (remaining <= 0) and resetAt.
-    //    A pool with total <= 0 is not an exhausted pool — it means the account
-    //    has no allocation at all (Qoder credits report total 0, and its
-    //    "expiresAt" is a 9999-12-31 sentinel), so counting it produced
-    //    "Quota Exhausted (0%): Resets in 2912172d 1h" on a perfectly healthy
-    //    connection. Only a pool that was actually granted something can run
-    //    out of it.
-    const usage = connectionQuotas[conn.id]
-    if (usage?.quotas) {
-      const quotaEntries = Object.entries(usage.quotas)
-      const exhausted = quotaEntries.filter(([_, q]) => {
-        const total = Number(q.total)
-        if (!Number.isFinite(total) || total <= 0) return false
-        return (
-          (q.remainingPercentage !== undefined && Number(q.remainingPercentage) <= 0) ||
-          (q.remaining !== undefined && Number(q.remaining) <= 0)
-        )
-      })
-      if (exhausted.length > 0) {
-        let earliestReset = 0
-        let resetModel = ''
-        for (const [m, q] of exhausted) {
-          if (q.resetAt) {
-            const t = new Date(q.resetAt).getTime()
-            if (t > currentTime && (earliestReset === 0 || t < earliestReset)) {
-              earliestReset = t
-              resetModel = q.displayName || m
-            }
-          }
-        }
-        if (earliestReset > currentTime) {
-          const diff = earliestReset - currentTime
-          const hours = Math.floor(diff / (1000 * 60 * 60))
-          const mins = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60))
-          const secs = Math.floor((diff % (1000 * 60)) / 1000)
-          const timeStr =
-            hours >= 24
-              ? `${Math.floor(hours / 24)}d ${hours % 24}h`
-              : hours > 0
-                ? `${hours}h ${mins}m`
-                : `${mins}m ${secs}s`
-          return {
-            label: `Quota Exhausted (0%): Resets in ${timeStr}`,
-            title: `Quota exhausted for ${resetModel}. Reset at ${new Date(earliestReset).toLocaleString()}`,
-            isExhausted: true
-          }
-        }
-      }
-    }
-    // 4. Check errorCode 429 or lastError indicating rate limit / quota
+    // 2. Check errorCode 429 or lastError indicating rate limit / quota
     const errCode = (conn as unknown as { errorCode?: number }).errorCode
     const lastErr = normalizeLastError(conn.lastError) || ''
     if (
@@ -731,6 +702,7 @@
       })
       if (scope === 'selected') selectedConnIds = []
       onRefresh()
+      refreshPagedConnections()
     } catch (e) {
       console.error('Bulk active failed:', e)
       alert(`Failed to ${label.toLowerCase()} connections`)
@@ -753,6 +725,7 @@
     }
     selectedConnIds = []
     onRefresh()
+    refreshPagedConnections()
     if (failed > 0) {
       alert(`Deleted with ${failed} failed request(s).`)
     }
@@ -913,6 +886,7 @@
   // The in-flight flag also stops a second click from firing a swap computed
   // from the same stale list (last-write-wins, so the list appeared frozen).
   async function swapPriority(idx: number, delta: -1 | 1) {
+    if (hasActiveListFilter) return
     const conn = providerConnections[idx]
     if (!conn || reorderingConnId) return
     const target = providerConnections[idx + delta]
@@ -922,6 +896,7 @@
     try {
       await api.reorderConnection(conn.id, delta < 0 ? 'up' : 'down')
       onRefresh()
+      refreshPagedConnections()
     } catch (err) {
       alert(`Reorder failed: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -934,6 +909,7 @@
     try {
       await api.updateConnection(conn.id, { isActive: conn.isActive === 1 ? 0 : 1 })
       onRefresh()
+      refreshPagedConnections()
     } catch (err) {
       alert(`Toggle failed: ${err instanceof Error ? err.message : String(err)}`)
     }
@@ -944,6 +920,7 @@
     try {
       await api.deleteConnection(conn.id)
       onRefresh()
+      refreshPagedConnections()
     } catch (err) {
       alert(`Delete failed: ${err instanceof Error ? err.message : String(err)}`)
     }
@@ -954,6 +931,7 @@
       const res = await api.resetConnectionStatus(conn.id)
       if (res.ok) {
         onRefresh()
+        refreshPagedConnections()
       } else {
         alert('Failed to reset connection status')
       }
@@ -1186,6 +1164,7 @@
     await api.updateConnection(editingConnection.id, payload)
     editingConnection = null
     onRefresh()
+    refreshPagedConnections()
   }
   async function handleAddKeyConnection(payload: CreateConnectionPayload) {
     addConnectionError = ''
@@ -1508,7 +1487,7 @@
     {/if}
 
     <!-- Select All Checkbox & Sensor Email Toggle -->
-    {#if totalConnectionsCount > 0 || providerConnections.length > 0}
+    {#if totalConnectionsCount > 0 || providerConnections.length > 0 || hasActiveListFilter}
       <div class="mb-3 flex items-center justify-between gap-2 border-b border-black/[0.03] pb-2 dark:border-white/[0.03]">
         <label class="flex cursor-pointer items-center gap-1.5 text-xs text-text-muted hover:text-primary">
           <input
@@ -1556,7 +1535,7 @@
           <span class="material-symbols-outlined animate-spin text-[20px]">progress_activity</span>
           <span>Loading connections...</span>
         </div>
-      {:else if totalConnectionsCount === 0 && paginatedConnections.length === 0}
+      {:else if !hasActiveListFilter && totalConnectionsCount === 0 && paginatedConnections.length === 0}
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div class="flex items-center gap-3">
           <div class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-primary/10 text-primary shrink-0">
@@ -1630,58 +1609,66 @@
         </div>
       </div>
     {:else}
-      {#if pageQuotasPending > 0}
-        <div class="flex items-center justify-end px-1 py-2">
-          <button
-            type="button"
-            onclick={() => loadPageUsage(paginatedConnections)}
-            class="inline-flex h-8 cursor-pointer items-center justify-center gap-2 rounded-[8px] border border-border bg-surface-2 px-3 text-xs font-medium text-text-main transition-colors hover:bg-surface-3"
-          >
-            <span class="material-symbols-outlined text-[18px]">cloud_download</span>
-            Load quotas ({pageQuotasPending})
-          </button>
-        </div>
-      {/if}
-      <!-- Account search (Quota Tracker parity): the server filters the
-           provider's whole list, so this finds accounts on any page. -->
-      <form
-        onsubmit={(e) => {
-          e.preventDefault()
-          handleConnSearch()
-        }}
-        class="flex items-center gap-1 px-1 py-2"
-      >
-        <input
-          bind:value={connSearchQuery}
-          type="search"
-          placeholder="Search name or email"
-          aria-label="Search accounts by name or email"
-          class="h-8 w-44 rounded-lg border border-border-subtle bg-surface-2 px-2 text-xs text-text-main outline-none transition-colors placeholder:text-text-muted"
-        />
-        <button
-          type="submit"
-          aria-label="Search"
-          title="Search"
-          class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-border-subtle bg-surface-2 text-text-muted transition-colors hover:bg-surface-3 hover:text-text-main"
+      <!-- Account search & status filter (Quota Tracker parity): the server
+           filters the provider's whole list, so this finds accounts on any page. -->
+      <div class="flex flex-wrap items-center gap-2 px-1 py-2">
+        <form
+          onsubmit={(e) => {
+            e.preventDefault()
+            handleConnSearch()
+          }}
+          class="flex items-center gap-1"
         >
-          <span class="material-symbols-outlined text-[18px]">search</span>
-        </button>
-        {#if appliedConnSearch}
+          <input
+            bind:value={connSearchQuery}
+            type="search"
+            placeholder="Search name or email"
+            aria-label="Search accounts by name or email"
+            class="h-8 w-44 rounded-lg border border-border-subtle bg-surface-2 px-2 text-xs text-text-main outline-none transition-colors placeholder:text-text-muted"
+          />
           <button
-            type="button"
-            onclick={handleClearConnSearch}
-            aria-label="Clear search"
-            title="Clear search"
-            class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-surface-3 hover:text-text-main"
+            type="submit"
+            aria-label="Search"
+            title="Search"
+            class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-border-subtle bg-surface-2 text-text-muted transition-colors hover:bg-surface-3 hover:text-text-main"
           >
-            <span class="material-symbols-outlined text-[18px]">close</span>
+            <span class="material-symbols-outlined text-[18px]">search</span>
           </button>
-          <span class="text-xs text-text-muted">{totalConnectionsCount} matching accounts</span>
+          {#if appliedConnSearch}
+            <button
+              type="button"
+              onclick={handleClearConnSearch}
+              aria-label="Clear search"
+              title="Clear search"
+              class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-surface-3 hover:text-text-main"
+            >
+              <span class="material-symbols-outlined text-[18px]">close</span>
+            </button>
+          {/if}
+        </form>
+        <select
+          bind:value={connStatusFilter}
+          onchange={handleConnStatusFilterChange}
+          class="h-8 rounded-lg border border-border-subtle bg-surface-2 px-2 text-xs text-text-main outline-none transition-colors hover:bg-surface-3 cursor-pointer"
+          aria-label="Filter accounts by status"
+        >
+          {#each CONNECTION_STATUS_FILTER_OPTIONS as option (option.value)}
+            <option value={option.value}>{option.label}</option>
+          {/each}
+        </select>
+        {#if hasActiveListFilter}
+          <span class="text-xs text-text-muted">{filteredConnectionsCount} matching accounts</span>
         {/if}
-      </form>
-      {#if appliedConnSearch && paginatedConnections.length === 0 && !isLoadingConnections}
+      </div>
+      {#if hasActiveListFilter && paginatedConnections.length === 0 && !isLoadingConnections}
         <p class="px-1 pb-2 text-xs text-text-muted">
-          No accounts match "{appliedConnSearch}".
+          {#if appliedConnSearch && connStatusFilter !== 'all'}
+            No {connStatusFilter} accounts match "{appliedConnSearch}".
+          {:else if connStatusFilter !== 'all'}
+            No {connStatusFilter} accounts found.
+          {:else}
+            No accounts match "{appliedConnSearch}".
+          {/if}
         </p>
       {/if}
       <!-- relative z-50: the open row proxy dropdown paints a fixed inset-0
@@ -1691,7 +1678,7 @@
         {#each paginatedConnections as conn, localIdx (conn.id)}
           {@const globalIdx = (connPage - 1) * connPageSize + localIdx}
           {@const isFirst = globalIdx === 0}
-          {@const isLast = globalIdx === totalConnectionsCount - 1}
+          {@const isLast = globalIdx === filteredConnectionsCount - 1}
           {@const isSelected = selectedConnIds.includes(conn.id)}
           {@const status = oneByOneStatuses[conn.id]}
           {@const specificData = conn.providerSpecificData as Record<string, unknown> | undefined}
@@ -1739,19 +1726,19 @@
                   <div class="relative z-[60] flex shrink-0 flex-col">
                     <button
                       type="button"
-                      disabled={isFirst || !!reorderingConnId}
-                      title={isFirst ? 'Already first' : 'Move up'}
+                      disabled={isFirst || !!reorderingConnId || hasActiveListFilter}
+                      title={hasActiveListFilter ? 'Clear search/status filter to reorder' : isFirst ? 'Already first' : 'Move up'}
                       onclick={() => swapPriority(globalIdx, -1)}
-                      class="p-1 rounded disabled:opacity-40 {isFirst || reorderingConnId ? 'text-text-muted/30 cursor-not-allowed' : 'hover:bg-sidebar text-text-muted hover:text-primary cursor-pointer'}"
+                      class="p-1 rounded disabled:opacity-40 {isFirst || reorderingConnId || hasActiveListFilter ? 'text-text-muted/30 cursor-not-allowed' : 'hover:bg-sidebar text-text-muted hover:text-primary cursor-pointer'}"
                     >
                       <span class="material-symbols-outlined text-sm">keyboard_arrow_up</span>
                     </button>
                     <button
                       type="button"
-                      disabled={isLast || !!reorderingConnId}
-                      title={isLast ? 'Already last' : 'Move down'}
+                      disabled={isLast || !!reorderingConnId || hasActiveListFilter}
+                      title={hasActiveListFilter ? 'Clear search/status filter to reorder' : isLast ? 'Already last' : 'Move down'}
                       onclick={() => swapPriority(globalIdx, 1)}
-                      class="p-1 rounded disabled:opacity-40 {isLast || reorderingConnId ? 'text-text-muted/30 cursor-not-allowed' : 'hover:bg-sidebar text-text-muted hover:text-primary cursor-pointer'}"
+                      class="p-1 rounded disabled:opacity-40 {isLast || reorderingConnId || hasActiveListFilter ? 'text-text-muted/30 cursor-not-allowed' : 'hover:bg-sidebar text-text-muted hover:text-primary cursor-pointer'}"
                     >
                       <span class="material-symbols-outlined text-sm">keyboard_arrow_down</span>
                     </button>
@@ -2361,7 +2348,7 @@
       {#if connTotalPages > 1}
         <div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-text-muted">
           <div class="flex items-center gap-2">
-            <span>Showing {(connPage - 1) * connPageSize + 1} to {Math.min(connPage * connPageSize, totalConnectionsCount)} of {totalConnectionsCount} accounts</span>
+            <span>Showing {(connPage - 1) * connPageSize + 1} to {Math.min(connPage * connPageSize, filteredConnectionsCount)} of {filteredConnectionsCount} accounts</span>
             <select
               value={connPageSize}
               onchange={(e) => {

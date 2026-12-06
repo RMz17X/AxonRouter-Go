@@ -19,6 +19,26 @@ import type { ModelAvailabilityEntry, ProviderConnection } from '../../api/clien
 
 export type ConnectionHealthState = 'active' | 'error' | 'cooldown' | 'locked' | 'disabled' | 'validation'
 
+export type ConnectionStatusFilter = 'all' | 'ready' | 'disabled'
+
+export const CONNECTION_STATUS_FILTER_OPTIONS: ReadonlyArray<{ value: ConnectionStatusFilter; label: string }> = [
+  { value: 'all', label: 'All status' },
+  { value: 'ready', label: 'Ready' },
+  { value: 'disabled', label: 'Disabled' },
+]
+
+export function matchesConnectionStatusFilter(
+  conn: ProviderConnection,
+  filter: ConnectionStatusFilter,
+  now: number,
+  health?: ConnectionHealth,
+): boolean {
+  if (filter === 'all') return true
+  const resolved = health ?? deriveConnectionHealth(conn, undefined, now)
+  if (filter === 'ready') return resolved.state === 'active'
+  return resolved.state === 'disabled'
+}
+
 export interface ConnectionLockInfo {
   /** Locked model id, or "__all" for an account-wide park. */
   model: string
