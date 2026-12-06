@@ -150,10 +150,44 @@ func (r *Repo) GetProviderConnectionByID(id string) (*models.ProviderConnection,
 // data in place, keeping its id and position in the rotation. This is what an
 // explicit overwrite does: the caller asked to change the key behind a name
 // they already own, not to add a second row with the same name.
+//
+// A fresh credential also clears the failure state that described the OLD
+// credential. Without that, a token refresh on a row that AxonRouter had
+// disabled (expired refresh token, "invalid access token") wrote the new
+// token into the row but left `isActive = 0` and the old `lastError` in
+// place — so the account looked healthy to the caller that just paid for a
+// re-auth, while the router kept skipping it. The re-auth succeeded and the
+// account stayed dead.
+//
+// The reset mirrors SetConnectionStatus(id, true): isActive back to 1, the
+// status pair back to "active", and the failure bookkeeping (lastError,
+// disabledReason, disabledAt, oauth locks, oauthFailureCount) cleared.
+//
+// The jsonb_set chain starts from the payload the caller bound, not from the
+// stored column: this is an overwrite, so a key the old credential had and the
+// new one does not must not survive (modelLock_<model> especially, since a
+// stale lock describes a token that is gone). Starting the chain from "data"
+// also left dataJSON unbound — three placeholders, four arguments — which
+// PostgreSQL rejected as "mismatched param and argument count", so every
+// replace:true answered 500 instead of refreshing the row.
 func (r *Repo) ReplaceProviderConnectionPayload(id, name, dataJSON string) error {
 	now := nowUTC()
 	res, err := r.Exec(
-		`UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?`,
+		`UPDATE providerConnections
+		 SET name = ?,
+		     isActive = 1,
+		     data = `+jsonSetExpr(string(jsonDocParam()),
+				jsonSetPairAt(jsonStringLiteral("active"), "status"),
+				jsonSetPairAt(jsonStringLiteral("active"), "testStatus"),
+				jsonSetPairAt(jsonNullSQLValue(), "lastError"),
+				jsonSetPairAt(jsonNullSQLValue(), "disabledReason"),
+				jsonSetPairAt(jsonNullSQLValue(), "disabledAt"),
+				jsonSetPairAt(jsonNullSQLValue(), "oauthLockedUntil"),
+				jsonSetPairAt(jsonNullSQLValue(), keyOAuthLockEligibleAt),
+				jsonSetPairAt(jsonIntLiteral(0), "oauthFailureCount"),
+			)+`,
+		     updatedAt = ?
+		 WHERE id = ?`,
 		name, dataJSON, now, id,
 	)
 	if err != nil {
