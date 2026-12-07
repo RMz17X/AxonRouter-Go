@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.128",
-  "releaseNotes": "v1.10.128: Provider Detail bisa memfilter akun berdasarkan status (aktif/nonaktif) langsung di SQL; X-Total-Count kini mengikuti hasil filter (#78)."
+  "latestVersion": "1.10.129",
+  "releaseNotes": "v1.10.129: DeepAI lane hardening — jawaban non-ASCII di streaming tidak lagi rusak, identitas lane per proses, semua kode refusal kini punya verdict (#79, hard); carry UTF-8 di stream boundary dipin oleh tes (#80, #81, low)."
 }
