@@ -1,0 +1,5 @@
+### dashboard
+
+- **Provider account list gains search and status filters.** The provider detail page now filters accounts by name/email and by operational status (Ready / Disabled) over the provider's whole list before pagination, so a match on any page is findable and the pager counts the filtered total. Reordering is disabled while a filter is active.
+- **A re-authenticated account comes back into rotation.** Overwriting a connection's credential (`replace: true`) previously wrote the fresh token but left `isActive = 0` and the old failure state in place, so the re-auth reported success while the router kept skipping the account; it also answered 500 because the replacement payload was never bound to the statement. A fresh credential now clears the failure state (status back to active, failure bookkeeping cleared) and the payload actually lands.
+- **The provider-detail "Load quotas" button is removed.** Live-usage quota exhaustion no longer shows in this list; quota exhaustion is still surfaced via the 429/lastError badge, the per-connection credit fetch for credit-aware providers, and the Quota Tracker view.
