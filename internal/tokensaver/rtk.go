@@ -412,6 +412,25 @@ func CompressTextDetailedWithCommand(text string, command string, cfg RTKConfig)
 			TechniquesUsed:   []string{"none"},
 		}
 	}
+	// The `go test -json` event stream is handled before the structured-output
+	// gate and before the filter matching.
+	//
+	// The gate exists because a line-based filter corrupts a JSON document: it
+	// keeps the lines that name a status, an error or a message and drops the
+	// rest, leaving unparseable JSON behind. The generic json-output filter
+	// claims an event stream exactly that way, so the "run" events are dropped
+	// and the failure output survives only by accident.
+	//
+	// This filter is not line-based. It parses the events and rebuilds a
+	// failure report, so it is safe on the very payload the gate protects. A
+	// single event line IS valid JSON, which is why the check has to come
+	// first: otherwise a one-line stream would pass the gate untouched.
+	if isCatEnabled(cfg, "test") && isGoTestJSON(strings.TrimSpace(text)) {
+		if report := compressGoTestJSON(strings.TrimSpace(text)); report != strings.TrimSpace(text) {
+			return goTestJSONResult(origLen, report)
+		}
+	}
+
 	if isStructuredOutput(text) {
 		tokens := (origLen + 3) / 4
 		return RTKCompressResult{
@@ -436,6 +455,7 @@ func CompressTextDetailedWithCommand(text string, command string, cfg RTKConfig)
 	}
 
 	trimmed := strings.TrimSpace(curr)
+
 	// 2. Filter matching (OmniRoute 55 RTK Filters & category filtering)
 	matchedFilter := matchFilter(trimmed, command, cfg)
 	cat := ""

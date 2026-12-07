@@ -36,16 +36,31 @@ const (
 // "read" and "shell"), while upstream's RTK filters key on "grep". An
 // exact-case map protected only the clients that happened to use the
 // capitalised spelling, which is the opposite of what the list is for.
+//
+// The reader spellings are upstream's own set
+// (open-sse/rtk/index.js:14, `READ_TOOL_NAMES`): "read", "read_file",
+// "readfile", "read_file_v2", "view" and "view_file". Only "read" and "view"
+// were on the list, so a Cursor or Codex agent that spells the tool
+// "read_file" had its file contents rewritten by the git-status filter, and
+// the next Edit's `old_string` no longer matched what the agent had read.
+//
+// Rewriting a reader's output is not a token saving: it is the difference
+// between a copy of the bytes on disk and a paraphrase of them. Upstream
+// exempts every Read result from every transform for that reason.
 var protectedTools = map[string]bool{
-	"read":     true,
-	"grep":     true,
-	"edit":     true,
-	"write":    true,
-	"patch":    true,
-	"anchor":   true,
-	"glob":     true,
-	"view":     true,
-	"list_dir": true,
+	"read":         true,
+	"read_file":    true,
+	"readfile":     true,
+	"read_file_v2": true,
+	"view":         true,
+	"view_file":    true,
+	"grep":         true,
+	"edit":         true,
+	"write":        true,
+	"patch":        true,
+	"anchor":       true,
+	"glob":         true,
+	"list_dir":     true,
 }
 
 func isProtectedTool(name string) bool {
@@ -356,13 +371,13 @@ func compressRequestItems(items []any, cfg RTKConfig) bool {
 				continue
 			}
 			if output, ok := msg["output"].(string); ok && len(output) > MinCompressSize {
-				compressed = compressTextField(msg, "output", output, command, cfg) || compressed
+				compressed = compressTextField(msg, "output", output, command, name, cfg) || compressed
 			} else if outputArr, ok := msg["output"].([]any); ok {
 				for _, part := range outputArr {
 					if partMap, ok := part.(map[string]any); ok {
 						if t, ok := partMap["type"].(string); ok && (t == "input_text" || t == "text") {
 							if text, ok := partMap["text"].(string); ok && len(text) > MinCompressSize {
-								compressed = compressTextField(partMap, "text", text, command, cfg) || compressed
+								compressed = compressTextField(partMap, "text", text, command, name, cfg) || compressed
 							}
 						}
 					}
@@ -390,13 +405,13 @@ func compressRequestItems(items []any, cfg RTKConfig) bool {
 				continue
 			}
 			if content, ok := msg["content"].(string); ok && len(content) > MinCompressSize {
-				compressed = compressTextField(msg, "content", content, command, cfg) || compressed
+				compressed = compressTextField(msg, "content", content, command, name, cfg) || compressed
 			} else if contentArr, ok := msg["content"].([]any); ok {
 				for _, part := range contentArr {
 					if partMap, ok := part.(map[string]any); ok {
 						if t, ok := partMap["type"].(string); ok && t == "text" {
 							if text, ok := partMap["text"].(string); ok && len(text) > MinCompressSize {
-								compressed = compressTextField(partMap, "text", text, command, cfg) || compressed
+								compressed = compressTextField(partMap, "text", text, command, name, cfg) || compressed
 							}
 						}
 					}
@@ -434,16 +449,16 @@ func compressRequestItems(items []any, cfg RTKConfig) bool {
 				}
 
 				if text, ok := block["text"].(string); ok && len(text) > MinCompressSize {
-					compressed = compressTextField(block, "text", text, command, cfg) || compressed
+					compressed = compressTextField(block, "text", text, command, name, cfg) || compressed
 				}
 				if content, ok := block["content"].(string); ok && len(content) > MinCompressSize {
-					compressed = compressTextField(block, "content", content, command, cfg) || compressed
+					compressed = compressTextField(block, "content", content, command, name, cfg) || compressed
 				} else if innerArr, ok := block["content"].([]any); ok {
 					for _, innerPart := range innerArr {
 						if innerBlock, ok := innerPart.(map[string]any); ok {
 							if innerBlock["type"] == "text" {
 								if text, ok := innerBlock["text"].(string); ok && len(text) > MinCompressSize {
-									compressed = compressTextField(innerBlock, "text", text, command, cfg) || compressed
+									compressed = compressTextField(innerBlock, "text", text, command, name, cfg) || compressed
 								}
 							}
 						}
@@ -456,8 +471,29 @@ func compressRequestItems(items []any, cfg RTKConfig) bool {
 	return compressed
 }
 
-func compressTextField(object map[string]any, key, text, command string, cfg RTKConfig) bool {
-	compressed := CompressTextWithCommand(text, command, cfg)
+// compressTextField compresses one text field of a tool result.
+//
+// The name is the tool that produced the result. It decides whether the
+// payload is normalised first: upstream normalises a tool result before it
+// filters it (open-sse/rtk/index.js, `compressText`), because the escapes and
+// the progress redraws a command leaves in its output change what the filter
+// sees. The normalisation runs only for a known tool, and never for a
+// reader - a protected tool never reaches this function at all.
+//
+// The order of the two rules matches upstream: a filter that saves nothing
+// must not discard the normalisation, so the normalised text is kept as the
+// result when the filter does not shrink it further.
+func compressTextField(object map[string]any, key, text, command, toolName string, cfg RTKConfig) bool {
+	base := text
+	if toolName != "" && !isProtectedTool(toolName) {
+		base = normalizeToolResult(text)
+	}
+	compressed := CompressTextWithCommand(base, command, cfg)
+	if compressed == base || compressed == "" {
+		// The filter saved nothing. Keep the normalisation instead of
+		// throwing it away.
+		compressed = base
+	}
 	if compressed == text {
 		return false
 	}
