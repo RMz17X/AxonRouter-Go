@@ -262,6 +262,40 @@
   // a disabled account sitting on page 40 is reachable from page 1.
   let connStatusFilter = $state<'all' | 'active' | 'inactive'>('all')
 
+  // Non-null while a reorder request is in flight. The chevrons disable on it,
+  // so a second click cannot fire a swap computed from a list that is already
+  // stale (last-write-wins, which made the list look frozen).
+  let reorderingConnId = $state<string | null>(null)
+
+  // A search or a status filter narrows the roster, and the index a chevron
+  // would swap no longer means the position in the provider's pool: the
+  // filtered list's first row is not the pool's first row. The reorder is
+  // disabled while a filter is applied rather than silently reordering the
+  // wrong neighbour.
+  let hasActiveListFilter = $derived(appliedConnSearch !== '' || connStatusFilter !== 'all')
+
+  // The provider's pool in the order the server ranks it: priority ascending,
+  // then the most recently updated row, then the id. This is the order
+  // ReorderProviderConnections swaps within, so a row's index here is the
+  // index the server acts on.
+  //
+  // The paged list is NOT that order: pagination cuts the pool into pages,
+  // and a page's last row is not the pool's neighbour of the next page's
+  // first row. The chevrons therefore derive their position from the pool,
+  // not from the page they happen to be rendered on.
+  let poolOrder = $derived.by(() => {
+    const pool = [...providerConnections].sort((a, b) => {
+      const pa = a.priority ?? 999999
+      const pb = b.priority ?? 999999
+      if (pa !== pb) return pa - pb
+      if (a.updatedAt !== b.updatedAt) return a.updatedAt < b.updatedAt ? 1 : -1
+      return a.id < b.id ? -1 : 1
+    })
+    const index = new Map<string, number>()
+    pool.forEach((c, i) => index.set(c.id, i))
+    return { pool, index }
+  })
+
   // A search is answered from the whole database, not just this provider:
   // the same handle often exists under several providers, and the roster
   // above only shows this one's matches. While a search is applied this
@@ -963,10 +997,39 @@
     }
   }
 
-  // Priority reordering lives in the edit modal (priority field): on a
-  // roster of thousands, page-local chevron swaps were noise — they could
-  // only swap two adjacent rows the user was already looking at, while the
-  // real ordering comes from the server's priority/updatedAt sort.
+  // Priority reordering.
+  //
+  // The chevrons used to be a client-side swap of two rows on the page being
+  // viewed, which was why they were removed: that swap did not move the
+  // account in the provider's pool, and a partial failure between two PUTs
+  // left two rows sharing a priority - a stable sort over tied priorities
+  // then made every later click a literal no-op, and the pair became
+  // permanently un-reorderable through the UI.
+  //
+  // The server endpoint (POST /api/connections/{id}/reorder) does the swap
+  // plus the 1..N renumbering in one transaction over the provider's whole
+  // pool, so it moves the account where the operator expects it to go and
+  // cannot leave a tied pair behind.
+  //
+  // The chevrons are disabled while a search or a status filter is applied:
+  // the filtered list's index is not the pool's index, so the neighbour the
+  // operator sees is not the neighbour the server would swap with.
+  async function swapPriority(conn: ProviderConnection, direction: 'up' | 'down') {
+    if (hasActiveListFilter || reorderingConnId) return
+    reorderingConnId = conn.id
+    try {
+      await api.reorderConnection(conn.id, direction)
+      onRefresh()
+      // The pool order changed, so the paged slice is stale too.
+      if (providerId) {
+        await loadPagedConnections(providerId, connPage, connPageSize)
+      }
+    } catch (err) {
+      alert(`Reorder failed: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      reorderingConnId = null
+    }
+  }
 
   // Single connection toggling & deleting
   async function toggleConnectionActive(conn: ProviderConnection) {
@@ -1789,6 +1852,9 @@
         {#each paginatedConnections as conn (conn.id)}
           {@const isSelected = selectedConnIds.includes(conn.id)}
           {@const status = oneByOneStatuses[conn.id]}
+          {@const poolIdx = poolOrder.index.get(conn.id)}
+          {@const isPoolFirst = poolIdx === 0}
+          {@const isPoolLast = poolIdx !== undefined && poolIdx === poolOrder.pool.length - 1}
           {@const specificData = conn.providerSpecificData as Record<string, unknown> | undefined}
           {@const assignedPoolId = (typeof specificData?.proxyPoolId === 'string' ? specificData.proxyPoolId : null)}
           {@const proxyBadge = proxyBadgeFor(conn)}
@@ -1825,8 +1891,37 @@
               <div class="group flex min-w-0 flex-col gap-3 rounded-lg p-2 transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02] sm:flex-row sm:items-center sm:justify-between">
                 <!-- Left info -->
                 <div class="flex min-w-0 flex-1 items-start gap-2 sm:items-center sm:gap-3">
-                  <!-- Priority lives in the edit modal: on a roster of
-                       thousands, page-local chevron swaps are noise. -->
+                  <!-- Reorder chevrons.
+                       z-[60] sits above the row proxy dropdown's fixed
+                       inset-0 click-away backdrop (z-40): a positioned
+                       backdrop paints above unpositioned content, so without
+                       this the first chevron click after opening a dropdown
+                       is always swallowed.
+                       The position comes from the provider's pool, not from
+                       the page: the server swaps within the pool, so a
+                       page-local index would move the wrong neighbour. -->
+                  <div class="relative z-[60] flex shrink-0 flex-col">
+                    <button
+                      type="button"
+                      disabled={isPoolFirst || isPoolLast || !!reorderingConnId || hasActiveListFilter}
+                      title={hasActiveListFilter ? 'Clear search/status filter to reorder' : isPoolFirst ? 'Already first' : 'Move up'}
+                      aria-label="Move up"
+                      onclick={() => swapPriority(conn, 'up')}
+                      class="p-1 rounded disabled:opacity-40 {isPoolFirst || isPoolLast || reorderingConnId || hasActiveListFilter ? 'text-text-muted/30 cursor-not-allowed' : 'hover:bg-sidebar text-text-muted hover:text-primary cursor-pointer'}"
+                    >
+                      <span class="material-symbols-outlined text-sm">keyboard_arrow_up</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isPoolFirst || isPoolLast || !!reorderingConnId || hasActiveListFilter}
+                      title={hasActiveListFilter ? 'Clear search/status filter to reorder' : isPoolLast ? 'Already last' : 'Move down'}
+                      aria-label="Move down"
+                      onclick={() => swapPriority(conn, 'down')}
+                      class="p-1 rounded disabled:opacity-40 {isPoolFirst || isPoolLast || reorderingConnId || hasActiveListFilter ? 'text-text-muted/30 cursor-not-allowed' : 'hover:bg-sidebar text-text-muted hover:text-primary cursor-pointer'}"
+                    >
+                      <span class="material-symbols-outlined text-sm">keyboard_arrow_down</span>
+                    </button>
+                  </div>
 
                   <!-- Title & badges -->
                   <div class="flex-1 min-w-0">
