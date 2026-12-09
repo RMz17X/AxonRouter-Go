@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.130",
-  "releaseNotes": "v1.10.130: tokensaver — a reader's output is no longer rewritten, go test -json is read as a test stream, tool output is normalised (#83, medium)."
+  "latestVersion": "1.10.131",
+  "releaseNotes": "v1.10.131: dashboard — the roster's priority chevrons reorder the provider's pool again, via the server endpoint (#84, medium)."
 }
