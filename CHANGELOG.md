@@ -1,5 +1,11 @@
 # Changelog
 
+## [v1.10.132] - 2026-12-10
+
+### minimax (#85)
+
+- **The MiniMax daily auto-claim sweep renews its token.** The nightly MiniMax Code check-in sweep never claimed anything: every run ended in a refused sign-in (HTTP 401), because the claim lane presented the stored access token as-is and nothing on that path ever renewed it — and MiniMax Code access tokens live about an hour while the sweep runs every twelve. A refused sign-in now triggers one refresh and one retry, the way the quota route already did. The refresh re-reads the row first, because MiniMax Code refresh tokens are single-use and rotate on every exchange, and the rotated access token, refresh token and expiry land on the row in one write, so the background refresher picks the account up from then on. The `apiKey` copy is healed too (MiniMax Code login writes the access token into both fields and the chat path presents `apiKey`). A refresh the provider refuses for good parks the account and asks for a re-login instead of spending a call on it every twelve hours forever. The sweep no longer touches the API-key `minimax` provider — that lane has no sign-in and no daily reward, and resolving it to the Code sign-in API sent its connections to a site they do not belong to; the Quota Tracker stopped offering it a Claim button for the same reason.
+
 ## [v1.10.131] - 2026-12-10
 
 ### dashboard
