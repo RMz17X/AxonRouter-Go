@@ -72,10 +72,13 @@
   // provider take the wrong probe path. Both submit paths read this one value.
   let connectionAuthType = $derived(isCompatible ? 'compatible' : isCookie ? 'cookie' : 'apikey')
   let isOllamaLocal = $derived(providerId === 'ollama-local')
-  // The croli bridge lives wherever the operator runs it: the connection needs
-  // the bridge's host:port beside its --api-key, exactly like Ollama Local's
-  // host field — the same providerSpecificData.baseUrl shape the resolver reads.
+  // The self-hosted bridges (croli, lebrel) live wherever the operator runs
+  // them: the connection needs the bridge's host:port beside its key, exactly
+  // like Ollama Local's host field — the same providerSpecificData.baseUrl
+  // shape the resolver reads.
   let isCroli = $derived(providerId === 'croli')
+  let isLebrel = $derived(providerId === 'lebrel')
+  let isBridgeProvider = $derived(isCroli || isLebrel)
   let formCroliBridgeUrl = $state('')
   let isXaiApiKey = $derived(providerId === 'xai' && !isCookie)
   let isAzure = $derived(providerId === 'azure')
@@ -253,7 +256,7 @@
     if (isOllamaLocal && formOllamaHostUrl.trim()) {
       return { baseUrl: formOllamaHostUrl.trim() }
     }
-    if (isCroli && formCroliBridgeUrl.trim()) {
+    if (isBridgeProvider && formCroliBridgeUrl.trim()) {
       return { baseUrl: formCroliBridgeUrl.trim() }
     }
     if (isAzure) {
@@ -639,7 +642,7 @@
               />
             </div>
 
-            {#if isCroli}
+            {#if isBridgeProvider}
               <div class="flex gap-2">
                 <div class="flex-1">
                   <label for="croliBridge" class={labelCls}>Bridge URL</label>
@@ -648,7 +651,7 @@
                     type="text"
                     required
                     bind:value={formCroliBridgeUrl}
-                    placeholder="http://127.0.0.1:8088"
+                    placeholder={isLebrel ? 'http://127.0.0.1:8897' : 'http://127.0.0.1:8088'}
                     class="{inputCls} font-mono"
                   />
                 </div>

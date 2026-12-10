@@ -115,6 +115,9 @@ func RegisterAll() {
 	Register("bluesminds", func() Executor { return ForwardOpenAI })
 	Register("devin-cli", func() Executor { return ForwardOpenAI })
 	Register("freebuff", func() Executor { return ForwardFreebuff })
+	// The Lebrel bridge is OpenAI-compatible on /v1, so the plain OpenAI
+	// forwarder serves it: the bridge's own protocol ends at its HTTP surface.
+	Register("lebrel", func() Executor { return ForwardOpenAI })
 	Register("kilo-gateway", func() Executor { return ForwardOpenAI })
 	Register("llm7", func() Executor { return ForwardOpenAI })
 	Register("morph", func() Executor { return ForwardOpenAI })

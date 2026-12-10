@@ -51,6 +51,7 @@ var ProviderAliasMap = map[string]string{
 	"el":         "elevenlabs",
 	"fal":        "fal-ai",
 	"cr":         "croli",
+	"lb":         "lebrel",
 	"fb":         "freebuff",
 	"fish":       "fish-audio",
 	"fl":         "featherless",

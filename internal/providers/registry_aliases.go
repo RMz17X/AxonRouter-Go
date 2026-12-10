@@ -63,6 +63,10 @@ var RegistryAliases = map[string]string{
 	"kilocode-free": "kcf",
 	"kimi-web":      "kweb",
 	"kiro":          "kr",
+	// The Lebrel bridge. Its models are published under the lebrel/ prefix
+	// (the bridge serves them with their own upstream ids), so the alias
+	// matches the provider id rather than shortening it.
+	"lebrel": "lebrel",
 	// MiniMax Code sites. "mm" belongs to the API-key `minimax` provider, so
 	// the credits lane is published under "mmc"; the global site keeps
 	// upstream's own "mmg".

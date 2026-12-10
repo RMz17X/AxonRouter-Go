@@ -574,6 +574,26 @@ var ProviderRegistry = map[string]ProviderMeta{
 			Text: "Self-hosted croli2api bridge: one Croli account per bridge process, OpenAI-compatible on /v1. Add the bridge URL (http://host:port) and the bridge's --api-key as the connection key. Credits reset daily at 00:00 UTC; a 503 'no available channel' is the pool being down, not your account.",
 		},
 	},
+	// The Lebrel bridge: a self-hosted, OpenAI-compatible front end for a
+	// pool of lebrel.ai session accounts. lebrel.ai has no free inference
+	// API — an inference key only spends prepaid credit — so the free
+	// allowance (20 chat turns per account per day) is only reachable
+	// through the bridge. The base URL is per connection (the bridge's
+	// host), so the registry entry deliberately carries no BaseURL.
+	"lebrel": {
+		ID:           "lebrel",
+		Name:         "Lebrel (bridge)",
+		Alias:        "lb",
+		Category:     CategoryFreeTier,
+		AuthType:     "apikey",
+		Color:        "#F97316",
+		Icon:         "link",
+		ServiceKinds: []string{"llm"},
+		Website:      "https://lebrel.ai",
+		Notice: &Notice{
+			Text: "Self-hosted Lebrel bridge: OpenAI-compatible on /v1, holding a pool of lebrel.ai session accounts. Add the bridge URL (http://host:port) and the bridge's key as the connection key. The free allowance is 20 chat turns per account per day and resets at 00:00 UTC; a 404 'model_not_allowed' means the upstream does not serve that model on the free endpoint right now, and a 502 'all accounts are exhausted' means the pool is spent until the reset.",
+		},
+	},
 	"gemini-cli": {
 		ID:           "gemini-cli",
 		Name:         "Gemini CLI",

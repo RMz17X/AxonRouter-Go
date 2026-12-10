@@ -729,6 +729,11 @@ func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionDat
 	if providers.ResolveAlias(provider) == providers.CroliID && (connData == nil || connData.BaseURL == "") {
 		return nil, fmt.Errorf("croli connection needs the bridge URL (set the bridge address, e.g. http://127.0.0.1:8088, on the connection)")
 	}
+	// The lebrel bridge is the same shape: the operator runs it, and the
+	// connection carries its address.
+	if providers.ResolveAlias(provider) == providers.LebrelID && (connData == nil || connData.BaseURL == "") {
+		return nil, fmt.Errorf("lebrel connection needs the bridge URL (set the bridge address, e.g. http://127.0.0.1:8897, on the connection)")
+	}
 
 	if connData != nil && connData.BaseURL != "" {
 		// The override is completed to a chat-completions route: the dashboard

@@ -94,6 +94,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "kimi": "kimi",
   "kimi-web": "kweb",
   "kiro": "kr",
+  "lebrel": "lebrel",
   "llm7": "llm7",
   "minimax": "minimax",
   "minimax-cn": "minimax-cn",
@@ -6988,6 +6989,23 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "id": "kilo-auto/balanced",
       "name": "Kilo Auto Balanced",
       "contextLength": 1000000
+    }
+  ],
+  "lebrel": [
+    {
+      "id": "lebrel/deepseek-v4.1-flash-uncensored",
+      "name": "DeepSeek V4.1 Flash Uncensored (Lebrel)",
+      "contextLength": 1048544
+    },
+    {
+      "id": "lebrel/glm-5.3-flash-uncensored",
+      "name": "GLM-5.3 Flash Uncensored (Lebrel)",
+      "contextLength": 1048544
+    },
+    {
+      "id": "lebrel/qwen3.8-27b-uncensored",
+      "name": "Qwen 3.8 27B Uncensored (Lebrel)",
+      "contextLength": 262144
     }
   ],
   "llm7": [
