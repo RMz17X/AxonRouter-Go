@@ -1,5 +1,11 @@
 # Changelog
 
+## [v1.10.133] - 2026-12-10
+
+### lebrel (#86)
+
+- **A first-class `lebrel` provider, mirroring `croli`.** lebrel.ai has no free inference API: an inference key only spends prepaid credit, and a free account answers `402 insufficient_quota`. The free allowance (20 chat turns per account per day, reset at 00:00 UTC) is only reachable through the session cookie on the encrypted web endpoint, so an operator runs a small bridge that holds the account pool and speaks plain OpenAI-compatible HTTP to whoever points at it. The gateway now speaks to that bridge: the bridge URL is a per-connection field and the registry entry carries no `BaseURL`, so the provider is inert until an operator adds a connection. The model catalogue is discovered from the bridge's own `/v1/models`, cached per origin (5 min TTL, 60 s negative window, stale-while-revalidate) and pruned when a connection is created, edited or deleted. Failures are classified provider-scoped: a `404 model_not_allowed` parks the model (every account gets the same refusal, so retiring them would empty the pool for a reason that has nothing to do with them), a `502 all_accounts_exhausted` parks the model for one hour, and a `401` retires the connection. The dashboard's bridge-URL field is now shared by both bridge providers, and the Add/Edit Connection modals render it for lebrel too.
+
 ## [v1.10.132] - 2026-12-10
 
 ### minimax (#85)

@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.132",
-  "releaseNotes": "v1.10.132: minimax — the daily claim lane renews its expired access token before the sweep runs (#85, medium)."
+  "latestVersion": "1.10.133",
+  "releaseNotes": "v1.10.133: lebrel — a first-class provider for the self-hosted Lebrel bridge, mirroring croli (#86, medium)."
 }
