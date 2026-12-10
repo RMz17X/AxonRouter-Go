@@ -668,9 +668,10 @@
   const minimaxClaimStatusInFlight = new Set<string>()
 
   function isMiniMaxClaimProvider(provider: string): boolean {
-    return (
-      provider === 'minimax-code-global' || provider === 'minimax-code' || provider === 'minimax'
-    )
+    // Only the two MiniMax Code providers carry a daily check-in streak.
+    // `minimax` is an API-key lane with no sign-in and no reward: showing it
+    // a Claim button produced a request the backend always refused.
+    return provider === 'minimax-code-global' || provider === 'minimax-code'
   }
 
   async function fetchMiniMaxClaimStatus(conn: ProviderConnection, force = false): Promise<void> {

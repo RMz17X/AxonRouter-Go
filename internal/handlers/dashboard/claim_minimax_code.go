@@ -6,14 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"strings"
 	"sync"
 	"time"
 
 	"axonrouter/proxy/internal/db"
 	"axonrouter/proxy/internal/fetchgate"
-	"axonrouter/proxy/internal/handlerutil"
 	"axonrouter/proxy/internal/models"
 )
 
@@ -141,14 +139,14 @@ func ClaimMiniMaxReward(ctx context.Context, site miniMaxCodeSite, access, userI
 }
 
 // resolveMiniMaxSite maps the connection's provider to the corresponding mcode site.
+//
+// Only the two MiniMax Code providers resolve. The `minimax` provider is an
+// API-key lane with no check-in streak, and mapping it here sent its
+// connections to the Code sign-in API — a cross between two distinct
+// providers that AGENTS.md §3.A forbids.
 func resolveMiniMaxSite(provider string) (miniMaxCodeSite, bool) {
-	if site, ok := miniMaxCodeSites[provider]; ok {
-		return site, true
-	}
-	if provider == "minimax" {
-		return miniMaxCodeSites["minimax-code-global"], true
-	}
-	return miniMaxCodeSite{}, false
+	site, ok := miniMaxCodeSites[provider]
+	return site, ok
 }
 
 // ClaimMiniMaxForConnection executes status verification and claiming for a single connection.
@@ -188,29 +186,41 @@ func ClaimMiniMaxForConnection(ctx context.Context, repo *db.Repo, conn *models.
 	if conn.Data != "" {
 		_ = json.Unmarshal([]byte(conn.Data), &data)
 	}
-	accessToken, _, psd := usageCreds(data)
-	if accessToken == "" {
+	_, _, psd := usageCreds(data)
+
+	// The authenticator renews the access token when the sign-in is
+	// refused, so a sweep that runs after the token aged out still claims.
+	auth := newMiniMaxClaimAuth(repo, conn)
+	if auth.accessToken() == "" {
 		res.Message = "No access token found"
 		res.Error = res.Message
 		return res
 	}
+	auth.prepare(ctx)
 
 	realUserID := firstNonEmptyStr(usageStr(psd["realUserID"]), usageStr(psd["real_user_id"]))
 	if realUserID == "" {
-		who, err := miniMaxCodeIdentityOf(ctx, site, accessToken)
+		who, err := miniMaxCodeIdentityOf(ctx, site, auth.accessToken())
 		if err == nil && who.realUserID != "" {
 			realUserID = who.realUserID
 		}
 	}
 
 	// 1. Check current check-in status
-	todayStatus, dayNo, pts, _, err := CheckMiniMaxSignInStatus(ctx, site, accessToken, realUserID)
+	status, err := miniMaxClaimCall(ctx, auth, func(access string) (miniMaxClaimStatus, error) {
+		todayStatus, dayNo, pts, days, err := CheckMiniMaxSignInStatus(ctx, site, access, realUserID)
+		if err != nil {
+			return miniMaxClaimStatus{}, err
+		}
+		return miniMaxClaimStatus{todayStatus: todayStatus, dayNo: dayNo, points: pts, days: days}, nil
+	})
 	if err != nil {
 		res.Message = fmt.Sprintf("Failed to check status: %v", err)
 		res.Error = err.Error()
 		log.Printf("[minimax-claim] Account %s (%s): %s", connName, conn.ID, res.Message)
 		return res
 	}
+	todayStatus, dayNo, pts := status.todayStatus, status.dayNo, status.points
 
 	res.StreakDay = dayNo
 
@@ -228,7 +238,13 @@ func ClaimMiniMaxForConnection(ctx context.Context, repo *db.Repo, conn *models.
 	}
 
 	// 2. Claim points
-	claimedPts, claimedDay, claimErr := ClaimMiniMaxReward(ctx, site, accessToken, realUserID)
+	claimed, claimErr := miniMaxClaimCall(ctx, auth, func(access string) (miniMaxClaimRewardResult, error) {
+		claimedPts, claimedDay, err := ClaimMiniMaxReward(ctx, site, access, realUserID)
+		if err != nil {
+			return miniMaxClaimRewardResult{}, err
+		}
+		return miniMaxClaimRewardResult{points: claimedPts, dayNo: claimedDay}, nil
+	})
 	if claimErr != nil {
 		res.Status = "error"
 		res.Message = fmt.Sprintf("Claim failed: %v", claimErr)
@@ -236,6 +252,7 @@ func ClaimMiniMaxForConnection(ctx context.Context, repo *db.Repo, conn *models.
 		log.Printf("[minimax-claim] Account %s (%s): Claim failed: %v", connName, conn.ID, claimErr)
 		return res
 	}
+	claimedPts, claimedDay := claimed.points, claimed.dayNo
 
 	if claimedPts == 0 && pts > 0 {
 		claimedPts = pts
@@ -281,6 +298,11 @@ func ClaimMiniMaxForConnection(ctx context.Context, repo *db.Repo, conn *models.
 // refreshMiniMaxBalance re-reads one connection's credits and stores the
 // snapshot the video lane ranks by. Best-effort: a failure leaves the previous
 // snapshot in place and never fails the claim sweep.
+//
+// The read goes through the claim authenticator, so a balance read whose
+// token aged out renews it instead of recording an empty balance — and the
+// renewal is persisted, which is what lets the NEXT sweep start from a live
+// token.
 func refreshMiniMaxBalance(ctx context.Context, repo *db.Repo, conn *models.ProviderConnection) {
 	if repo == nil || conn == nil {
 		return
@@ -288,15 +310,17 @@ func refreshMiniMaxBalance(ctx context.Context, repo *db.Repo, conn *models.Prov
 	if conn.Provider != "minimax-code" && conn.Provider != "minimax-code-global" {
 		return
 	}
-	var data map[string]any
-	if conn.Data != "" {
-		_ = json.Unmarshal([]byte(conn.Data), &data)
-	}
-	accessToken, _, psd := usageCreds(data)
-	if accessToken == "" {
+	auth := newMiniMaxClaimAuth(repo, conn)
+	if auth.accessToken() == "" {
 		return
 	}
-	res := fetchMiniMaxCodeUsage(ctx, conn.Provider, accessToken, psdStr(psd, "realUserID"))
+	auth.prepare(ctx)
+	res, err := miniMaxClaimCall(ctx, auth, func(access string) (usageResult, error) {
+		return fetchMiniMaxCodeUsage(ctx, conn.Provider, access, auth.userID()), nil
+	})
+	if err != nil {
+		return
+	}
 	rememberMiniMaxBalance(repo, conn, res)
 }
 
@@ -323,7 +347,12 @@ func ClaimAllMiniMaxConnections(ctx context.Context, repo *db.Repo) (MiniMaxClai
 	var allConns []*models.ProviderConnection
 	seen := make(map[string]bool)
 
-	for _, prov := range []string{"minimax-code-global", "minimax-code", "minimax"} {
+	// Only the two MiniMax Code providers carry a check-in streak. The
+	// `minimax` provider is an API-key lane with no sign-in and no daily
+	// reward: sweeping it sent its connections to the Code sign-in API and
+	// reported the refusal as a claim error (AGENTS.md §3.A — the two are
+	// distinct providers and never cross).
+	for _, prov := range []string{"minimax-code-global", "minimax-code"} {
 		conns, err := repo.GetProviderConnections(prov, true)
 		if err != nil {
 			continue
@@ -410,133 +439,4 @@ func ClaimAllMiniMaxConnections(ctx context.Context, repo *db.Repo) (MiniMaxClai
 		summary.Total, summary.Claimed, summary.TotalPoints, summary.AlreadyClaimed, summary.Errors)
 
 	return summary, results, nil
-}
-
-// HandleClaimMiniMaxReward handles POST /api/usage/{connectionId}/minimax-claim.
-func (h *DashboardHandler) HandleClaimMiniMaxReward(w http.ResponseWriter, r *http.Request) {
-	connID := getURLParam(r, "connectionId")
-	if connID == "" {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing connectionId")
-		return
-	}
-
-	conn, err := h.Repo.GetProviderConnectionByID(connID)
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if conn == nil {
-		handlerutil.WriteJSONError(w, http.StatusNotFound, "connection not found")
-		return
-	}
-
-	res := ClaimMiniMaxForConnection(r.Context(), h.Repo, conn)
-	if res.Claimed || res.Status == "already_claimed" {
-		invalidateClaimStatus(connID)
-	}
-	handlerutil.WriteJSON(w, http.StatusOK, res)
-}
-
-// HandleGetMiniMaxClaimStatus handles GET /api/usage/{connectionId}/minimax-claim.
-func (h *DashboardHandler) HandleGetMiniMaxClaimStatus(w http.ResponseWriter, r *http.Request) {
-	connID := getURLParam(r, "connectionId")
-	if connID == "" {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing connectionId")
-		return
-	}
-
-	isForced := r.URL.Query().Get("force") == "1"
-	if isForced {
-		invalidateClaimStatus(connID)
-	} else if cached, ok := cachedClaimStatus(connID); ok {
-		handlerutil.WriteJSON(w, http.StatusOK, cached)
-		return
-	}
-
-	// Fast path: if the ledger shows this connection already claimed today,
-	// return claimed status immediately without an upstream HTTP round trip.
-	// When force=1 is explicitly requested by operator, skip fast path to read upstream.
-	if !isForced && h.Repo != nil {
-		if claimed, dayNo, pts := h.Repo.MinimaxClaimedTodayWithPoints(connID); claimed {
-			resp := MiniMaxSignInStatus{
-				ConnectionID: connID,
-				TodayStatus:  3,
-				DayNo:        dayNo,
-				Points:       pts,
-				IsClaimed:    true,
-			}
-			storeClaimStatus(connID, resp)
-			handlerutil.WriteJSON(w, http.StatusOK, resp)
-			return
-		}
-	}
-
-	conn, err := h.Repo.GetProviderConnectionByID(connID)
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if conn == nil {
-		handlerutil.WriteJSONError(w, http.StatusNotFound, "connection not found")
-		return
-	}
-
-	site, ok := resolveMiniMaxSite(conn.Provider)
-	if !ok {
-		writePlainError(w, http.StatusBadRequest, "Provider is not MiniMax")
-		return
-	}
-
-	var data map[string]any
-	if conn.Data != "" {
-		_ = json.Unmarshal([]byte(conn.Data), &data)
-	}
-	accessToken, _, psd := usageCreds(data)
-	if accessToken == "" {
-		writePlainError(w, http.StatusBadRequest, "No access token found")
-		return
-	}
-	realUserID := firstNonEmptyStr(usageStr(psd["realUserID"]), usageStr(psd["real_user_id"]))
-
-	todayStatus, dayNo, pts, days, err := CheckMiniMaxSignInStatus(r.Context(), site, accessToken, realUserID)
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadGateway, err.Error())
-		return
-	}
-
-	resp := MiniMaxSignInStatus{
-		ConnectionID: connID,
-		TodayStatus:  todayStatus,
-		DayNo:        dayNo,
-		Points:       pts,
-		IsClaimed:    todayStatus == 3,
-		Days:         days,
-	}
-	if todayStatus == 3 && h.Repo != nil {
-		_ = h.Repo.RecordMiniMaxClaimed(connID, dayNo, pts)
-	}
-	storeClaimStatus(connID, resp)
-
-	handlerutil.WriteJSON(w, http.StatusOK, resp)
-}
-
-// HandleClaimAllMiniMaxRewards handles POST /api/providers/minimax/claim-all.
-func (h *DashboardHandler) HandleClaimAllMiniMaxRewards(w http.ResponseWriter, r *http.Request) {
-	summary, results, err := ClaimAllMiniMaxConnections(r.Context(), h.Repo)
-	if err != nil {
-		if errors.Is(err, ErrMiniMaxClaimRunning) {
-			handlerutil.WriteJSONError(w, http.StatusConflict, err.Error())
-			return
-		}
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	invalidateClaimStatus("")
-
-	handlerutil.WriteJSON(w, http.StatusOK, MiniMaxClaimAllResponse{
-		Success: true,
-		Summary: summary,
-		Results: results,
-	})
 }

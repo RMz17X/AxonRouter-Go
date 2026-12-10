@@ -29,6 +29,13 @@ var accessTokenOnlyProviders = map[string]bool{
 	"gemini-cli":  true,
 	"perch":       true,
 	"pc":          true,
+	// MiniMax Code's device flow writes the access token into BOTH fields
+	// (device.go: dataMap := map[string]any{"apiKey": t.access, "accessToken":
+	// t.access}) and its chat path presents apiKey — extractAPIKey prefers it.
+	// A row whose apiKey drifted therefore sends a dead token on every chat
+	// request, so the copy has to be healed on every refresh.
+	"minimax-code":        true,
+	"minimax-code-global": true,
 }
 
 // IsAccessTokenOnlyProvider reports whether a provider's apiKey field is only
