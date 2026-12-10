@@ -344,6 +344,14 @@ func (h *DashboardHandler) aggregateProviderModels(ctx context.Context, onlyProv
 				systemModels = append(systemModels, map[string]any{"id": modelID, "name": modelID, "source": "system"})
 			}
 		}
+		// The Lebrel bridge publishes the models its free tier currently
+		// serves, so its catalogue is discovered the same way Croli's is: from
+		// the active connections, cached.
+		if providerID == providers.LebrelID && shouldDiscoverLebrel(onlyProvider) {
+			for _, modelID := range h.discoverLebrelModels(ctx) {
+				systemModels = append(systemModels, map[string]any{"id": modelID, "name": modelID, "source": "system"})
+			}
+		}
 		for _, modelID := range providers.GetProviderModels(providerID) {
 			entry := map[string]any{"id": modelID, "name": modelID, "source": "system"}
 			if kind := providers.GetProviderModelKind(providerID, modelID); kind != "" {
@@ -407,6 +415,13 @@ func (h *DashboardHandler) aggregateProviderModels(ctx context.Context, onlyProv
 // provider, only when croli itself was asked for otherwise.
 func shouldDiscoverCroli(onlyProvider string) bool {
 	return onlyProvider == "" || onlyProvider == providers.CroliID
+}
+
+// shouldDiscoverLebrel reports whether lebrel discovery belongs in an
+// aggregate built for onlyProvider: always when the aggregate covers every
+// provider, only when lebrel itself was asked for otherwise.
+func shouldDiscoverLebrel(onlyProvider string) bool {
+	return onlyProvider == "" || onlyProvider == providers.LebrelID
 }
 
 // GET /api/provider-models

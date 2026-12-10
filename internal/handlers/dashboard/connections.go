@@ -925,6 +925,10 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 	if req.Provider == providers.CroliID {
 		pruneCroliDiscoveryCache()
 	}
+	// The same for a new lebrel connection.
+	if req.Provider == providers.LebrelID {
+		pruneLebrelDiscoveryCache()
+	}
 
 	InvalidateProviderStatsCache()
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -1179,6 +1183,10 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 	if existing.Provider == providers.CroliID {
 		pruneCroliDiscoveryCacheForConnection(existing, dataStr)
 	}
+	// A lebrel connection carries its bridge URL the same way.
+	if existing.Provider == providers.LebrelID {
+		pruneLebrelDiscoveryCacheForConnection(existing, dataStr)
+	}
 
 	if existing.Provider == "gemini-web" && hasAPIKey {
 		var oldRaw map[string]any
@@ -1357,6 +1365,14 @@ func (h *DashboardHandler) HandleDeleteConnection(w http.ResponseWriter, r *http
 			pruneCroliDiscoveryCacheForOrigin(c.origin)
 		} else {
 			pruneCroliDiscoveryCache()
+		}
+	}
+	// The same for a deleted lebrel bridge.
+	if deleted != nil && deleted.Provider == providers.LebrelID {
+		if c, ok := lebrelConnCredsFrom(deleted); ok {
+			pruneLebrelDiscoveryCacheForOrigin(c.origin)
+		} else {
+			pruneLebrelDiscoveryCache()
 		}
 	}
 

@@ -806,6 +806,12 @@ func ClassifyErrorForProvider(statusCode int, errorText string, backoffLevel int
 	if cls, ok := classifyCroli(statusCode, lowerError, provider); ok {
 		return cls
 	}
+	// The lebrel bridge: a model the free endpoint does not carry parks the
+	// model, an exhausted account pool parks the model until the daily reset,
+	// and a refused bridge credential retires the connection.
+	if cls, ok := classifyLebrel(statusCode, lowerError, provider); ok {
+		return cls
+	}
 	// A finished credential is not a throttle: `402 Payment Required`, or a
 	// 401/403 that says the balance is empty or the key was revoked. The
 	// connection leaves routing instead of being retried forever — this is the

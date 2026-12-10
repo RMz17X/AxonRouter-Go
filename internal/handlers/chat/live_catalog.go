@@ -185,6 +185,35 @@ func (h *ChatHandler) resolveLiveCatalog(ctx context.Context, conn *models.Provi
 			}
 			return out
 		}
+	case providerID == providers.LebrelID:
+		// The Lebrel bridge publishes the models its free tier currently
+		// serves, on its own /v1/models. The stored base URL is the bridge
+		// root; the shared fetcher trims any route an operator pasted and
+		// pins the discovery path.
+		fetch = func(ctx context.Context, token string) []LiveModel {
+			origin := connData.BaseURL
+			if origin == "" {
+				return nil
+			}
+			// The flight context is detached (WithoutCancel), so the fetch needs
+			// its own bound — 1s, like the other fast fetchers — or a hung
+			// bridge parks the singleflight flight for this credential with no
+			// end. The bridge is local-by-design, so loopback stays allowed;
+			// the handler client still guards private/metadata targets, and a
+			// nil client fails closed inside the fetcher.
+			fetchCtx, cancel := context.WithTimeout(internalproxy.WithAllowLoopback(ctx), liveCatalogFastHTTP)
+			defer cancel()
+			ids, err := providers.FetchLebrelModels(fetchCtx, origin, token, h.Client)
+			if err != nil {
+				log.Warn("models", "lebrel live catalog failed", "conn", conn.ID, "error", err)
+				return nil
+			}
+			out := make([]LiveModel, 0, len(ids))
+			for _, id := range ids {
+				out = append(out, LiveModel{ID: id, Name: id})
+			}
+			return out
+		}
 	case isCompatibleProviderID(providerID):
 		// Upstream fetchCompatibleModelIds: custom nodes publish whatever their
 		// own /models endpoint reports.

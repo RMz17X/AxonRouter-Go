@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="24" fill="#F97316"/>
+  <!-- a hare in motion: lebrel is French for "hare" -->
+  <g fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <!-- the two ears -->
+    <path d="M52 46 C48 32 50 22 56 18 C62 14 64 26 62 42"/>
+    <path d="M70 44 C70 28 74 20 80 20 C86 20 84 34 78 46"/>
+    <!-- the head -->
+    <path d="M46 58 C46 48 54 42 64 42 C74 42 82 48 82 58 C82 68 74 76 64 76 C54 76 46 68 46 58 Z"/>
+    <!-- the eye -->
+    <circle cx="72" cy="56" r="4" fill="#ffffff" stroke="none"/>
+    <!-- the nose -->
+    <path d="M84 64 L88 68 L84 70"/>
+  </g>
+</svg>

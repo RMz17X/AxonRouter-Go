@@ -1149,6 +1149,15 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme:    "bearer",
 		LocalByDesign: true,
 	},
+	// The Lebrel bridge is run by the operator — loopback, LAN or a tunnel —
+	// so its dial is loopback-allowed like ollama-local's and croli's. The
+	// bridge URL comes from the connection; there is no registry default to
+	// dial.
+	"lebrel": {
+		AuthHeader:    "Authorization",
+		AuthScheme:    "bearer",
+		LocalByDesign: true,
+	},
 	"freebuff": {
 		BaseURL:    "https://www.codebuff.com/api/v1/chat/completions",
 		AuthHeader: "Authorization",

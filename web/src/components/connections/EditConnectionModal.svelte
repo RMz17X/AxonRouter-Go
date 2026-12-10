@@ -13,7 +13,7 @@
     probeReplacementKey,
     type CredentialCheck
   } from './credential'
-  import { croliBridgeUrlPayload, croliBridgeUrlSeed } from './croliBridgeUrl'
+  import { bridgeUrlPayload, bridgeUrlSeed } from './bridgeUrl'
   import {
     emailPrivacy,
     formatEmailLabel,
@@ -103,12 +103,15 @@
 
   const isOAuth = $derived(connection.authType === 'oauth')
 
-  // Croli only: the bridge URL is the connection's upstream identity, and
-  // the modal is the only place it can be corrected without deleting the
-  // row (audit P5). Seeded once per open like the other fields above.
+  // The self-hosted bridges (croli, lebrel): the bridge URL is the
+  // connection's upstream identity, and the modal is the only place it can be
+  // corrected without deleting the row (audit P5). Seeded once per open like
+  // the other fields above.
   const isCroli = $derived(connection.provider === 'croli' || connection.provider === 'cr')
+  const isLebrel = $derived(connection.provider === 'lebrel' || connection.provider === 'lb')
+  const isBridgeProvider = $derived(isCroli || isLebrel)
   // svelte-ignore state_referenced_locally — seeded once per open by design (see above)
-  let bridgeUrl = $state(croliBridgeUrlSeed(connection))
+  let bridgeUrl = $state(bridgeUrlSeed(connection))
 
   /** On-demand probe of the typed key, for the Check button beside the field. */
   async function checkReplacementKey() {
@@ -168,8 +171,8 @@
       // A changed bridge URL travels through providerSpecificData, which the
       // backend merges per key — the stored key and proxy pool survive the
       // edit. An unchanged or blanked field sends nothing (see
-      // croliBridgeUrlPayload).
-      const bridge = croliBridgeUrlPayload(connection, bridgeUrl)
+      // bridgeUrlPayload).
+      const bridge = bridgeUrlPayload(connection, bridgeUrl)
       if (bridge) {
         payload.providerSpecificData = bridge.providerSpecificData
       }
@@ -282,18 +285,20 @@
         />
       </div>
 
-      {#if isCroli}
+      {#if isBridgeProvider}
         <div>
           <label class="block text-xs font-medium text-text-muted mb-1" for="edit-conn-bridge-url">Bridge URL</label>
           <input
             id="edit-conn-bridge-url"
             type="text"
             bind:value={bridgeUrl}
-            placeholder="http://127.0.0.1:8088"
+            placeholder={isLebrel ? 'http://127.0.0.1:8897' : 'http://127.0.0.1:8088'}
             class="w-full px-2.5 py-1.5 text-xs border border-border rounded-md bg-background text-text-main focus:outline-none focus:border-primary font-mono"
           />
           <p class="mt-1 text-xs text-text-subtle">
-            The croli2api bridge this connection discovers models from and chats through.
+            {isLebrel
+              ? 'The Lebrel bridge this connection discovers models from and chats through.'
+              : 'The croli2api bridge this connection discovers models from and chats through.'}
           </p>
         </div>
       {/if}
