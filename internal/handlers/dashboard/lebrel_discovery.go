@@ -135,12 +135,20 @@ func (h *DashboardHandler) discoverLebrelModels(ctx context.Context) []string {
 	}
 
 	creds := make([]lebrelConnCreds, 0, len(conns))
+	native := false
 	for _, conn := range conns {
+		if lebrelConnIsNative(conn) {
+			// A native connection reads the upstream catalogue, not a
+			// bridge's own list. Every native connection reads the same
+			// catalogue, so one fetch answers for all of them.
+			native = true
+			continue
+		}
 		if c, ok := lebrelConnCredsFrom(conn); ok {
 			creds = append(creds, c)
 		}
 	}
-	if len(creds) == 0 {
+	if len(creds) == 0 && !native {
 		return nil
 	}
 
@@ -160,6 +168,17 @@ func (h *DashboardHandler) discoverLebrelModels(ctx context.Context) []string {
 
 	seen := map[string]bool{}
 	models := make([]string, 0, len(creds)*4)
+	if native {
+		// A native connection reads lebrel.ai's own catalogue: the
+		// upstream states per model whether the free endpoint carries
+		// it, and that list is what the provider page must show.
+		for _, id := range h.lebrelNativeModels(ctx) {
+			if !seen[id] {
+				seen[id] = true
+				models = append(models, id)
+			}
+		}
+	}
 	for _, ids := range results {
 		for _, id := range ids {
 			if !seen[id] {
