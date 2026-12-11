@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"axonrouter/proxy/internal/lebrel"
+	"axonrouter/proxy/internal/log"
 )
 
 // The native Lebrel lane.
@@ -114,6 +115,10 @@ type lebrelNativeState struct {
 	// accounts is the pool's content as it was when the pool was built.
 	// It is the fingerprint that tells a stale pool from a fresh one.
 	accounts []lebrel.Account
+	// persisted is the counter state that was last written to the
+	// connection row. It is what tells a write that has something new to
+	// say from a write that would repeat itself.
+	persisted []lebrel.Account
 }
 
 // lebrelNativeMu guards the per-connection pools.
@@ -132,7 +137,7 @@ func lebrelPoolFor(connectionID string, accounts []lebrel.Account) *lebrel.Pool 
 	lebrelNativeMu.Lock()
 	defer lebrelNativeMu.Unlock()
 	state, ok := lebrelNativePools[connectionID]
-	if ok && lebrelAccountsEqual(state.accounts, accounts) {
+	if ok && lebrelCredentialsEqual(state.accounts, accounts) {
 		return state.pool
 	}
 	pool := lebrel.NewPool(accounts)
@@ -140,19 +145,19 @@ func lebrelPoolFor(connectionID string, accounts []lebrel.Account) *lebrel.Pool 
 	return pool
 }
 
-// lebrelAccountsEqual reports whether two account lists are the same pool.
+// lebrelCredentialsEqual reports whether two account lists hold the same
+// credentials.
 //
-// The comparison is on the credentials and the counters: a connection whose
-// account list changed gets a fresh pool, and a connection whose counters
-// moved keeps the one it had.
-func lebrelAccountsEqual(a, b []lebrel.Account) bool {
+// The comparison is on the credentials alone: the turn counters move as the
+// pool serves, and a counter that moved is not a different account. A
+// connection whose credentials changed gets a fresh pool.
+func lebrelCredentialsEqual(a, b []lebrel.Account) bool {
 	if len(a) != len(b) {
 		return false
 	}
 	for i := range a {
 		if a[i].Email != b[i].Email || a[i].Password != b[i].Password ||
-			a[i].APIKey != b[i].APIKey || a[i].TurnsUsed != b[i].TurnsUsed ||
-			a[i].Day != b[i].Day || a[i].SessionCookie() != b[i].SessionCookie() {
+			a[i].APIKey != b[i].APIKey || a[i].SessionCookie() != b[i].SessionCookie() {
 			return false
 		}
 	}
@@ -170,6 +175,103 @@ func ForgetLebrelPool(connectionID string) {
 	lebrelNativeMu.Lock()
 	defer lebrelNativeMu.Unlock()
 	delete(lebrelNativePools, connectionID)
+}
+
+// lebrelPersistCounters writes the pool's turn counters back to the
+// connection row.
+//
+// The counters are the free allowance, so they have to survive a restart:
+// without them the gateway would hand the same twenty turns out again and
+// the account would answer 402 on the second turn.
+//
+// The write is skipped when the counters have not moved, so a busy day does
+// not write the row on every request.
+func lebrelPersistCounters(req *Request, pool *lebrel.Pool) {
+	if req == nil || req.ConnUpdater == nil || req.ConnectionID == "" {
+		return
+	}
+	current := pool.Snapshot()
+	lebrelNativeMu.Lock()
+	state, ok := lebrelNativePools[req.ConnectionID]
+	if !ok {
+		lebrelNativeMu.Unlock()
+		return
+	}
+	if lebrelCountersEqual(state.persisted, current) {
+		lebrelNativeMu.Unlock()
+		return
+	}
+	state.persisted = current
+	lebrelNativeMu.Unlock()
+
+	conn, err := req.ConnUpdater.GetProviderConnectionByID(req.ConnectionID)
+	if err != nil || conn == nil {
+		return
+	}
+	raw := map[string]any{}
+	if conn.Data != "" {
+		if err := json.Unmarshal([]byte(conn.Data), &raw); err != nil {
+			return
+		}
+	}
+	psd, _ := raw["providerSpecificData"].(map[string]any)
+	if psd == nil {
+		return
+	}
+	accounts, ok := psd[LebrelAccountsKey].([]any)
+	if !ok {
+		return
+	}
+	// Only the counters move. The credentials stay as the operator's import
+	// left them, so a write can never lose a session cookie.
+	counters := map[string]int{}
+	for _, account := range current {
+		counters[account.Email] = account.TurnsUsed
+	}
+	for _, item := range accounts {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		email, _ := entry["email"].(string)
+		used, ok := counters[email]
+		if !ok {
+			continue
+		}
+		entry["turnsUsed"] = used
+		entry["day"] = accountDay(current, email)
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return
+	}
+	if err := req.ConnUpdater.UpdateConnectionData(req.ConnectionID, string(encoded)); err != nil {
+		log.Warn("lebrel", "could not store the turn counters", "conn", req.ConnectionID, "error", err)
+	}
+}
+
+// accountDay returns the UTC day an account's counter belongs to.
+func accountDay(accounts []lebrel.Account, email string) string {
+	for _, account := range accounts {
+		if account.Email == email {
+			return account.Day
+		}
+	}
+	return ""
+}
+
+// lebrelCountersEqual reports whether two account lists carry the same
+// counters.
+func lebrelCountersEqual(a, b []lebrel.Account) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Email != b[i].Email || a[i].TurnsUsed != b[i].TurnsUsed || a[i].Day != b[i].Day {
+			return false
+		}
+	}
+	return true
 }
 
 // lebrelNativeChat is what one native turn produced.
@@ -205,6 +307,7 @@ func lebrelNativeRun(ctx context.Context, client *http.Client, req *Request, poo
 		result, err := upstream.Chat(ctx, account.Cookies, messages, model, maxTokens)
 		if err == nil {
 			pool.NoteTurn(account.Email, now)
+			lebrelPersistCounters(req, pool)
 			return &lebrelNativeChat{text: result.Text, account: account.Email}, nil
 		}
 		// A model the upstream does not carry is a property of the model,
@@ -225,6 +328,7 @@ func lebrelNativeRun(ctx context.Context, client *http.Client, req *Request, poo
 			result, retryErr := upstream.Chat(ctx, fresh, messages, model, maxTokens)
 			if retryErr == nil {
 				pool.NoteTurn(account.Email, now)
+				lebrelPersistCounters(req, pool)
 				return &lebrelNativeChat{text: result.Text, account: account.Email}, nil
 			}
 			err = retryErr
