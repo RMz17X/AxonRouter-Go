@@ -44,6 +44,15 @@ func TestClassifyLebrel(t *testing.T) {
 			wantCoolMS: 60 * 60 * 1000,
 		},
 		{
+			name:       "a spent picture allowance parks the model until the daily reset",
+			status:     http.StatusBadGateway,
+			body:       `{"error":{"code":"pictures_day_used","message":"all lebrel accounts are out of pictures; the free allowance resets at 00:00 UTC"}}`,
+			wantOK:     true,
+			wantScoped: true,
+			wantFB:     true,
+			wantCoolMS: 60 * 60 * 1000,
+		},
+		{
 			name:      "a refused bridge key retires the connection",
 			status:    http.StatusUnauthorized,
 			body:      `{"error":{"code":"invalid_api_key","message":"invalid bridge key"}}`,

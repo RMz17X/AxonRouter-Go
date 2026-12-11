@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"axonrouter/proxy/internal/lebrel"
@@ -39,6 +40,17 @@ type LebrelImageResult struct {
 // variable so the tests can point them at a fake upstream; production leaves it
 // at the real origin.
 var lebrelNativeBaseURL = lebrel.BaseURL
+
+// SetLebrelNativeBaseURLForTest points the native lanes at another origin.
+//
+// It is the seam the fake upstream needs: the picture lane has no other way
+// to be exercised without dialling lebrel.ai.
+func SetLebrelNativeBaseURLForTest(origin string) {
+	lebrelNativeBaseURL = strings.TrimRight(strings.TrimSpace(origin), "/")
+	if lebrelNativeBaseURL == "" {
+		lebrelNativeBaseURL = lebrel.BaseURL
+	}
+}
 
 // lebrelNewUpstreamClient builds the client the native lanes use, honouring the
 // test seam and the request's transport.
