@@ -163,4 +163,11 @@ func TestLebrelModelCatalog(t *testing.T) {
 	if got := GetProviderModelKind(LebrelAlias, "picture"); got != "image" {
 		t.Errorf("GetProviderModelKind(%q, picture) = %q, want image — the alias must resolve", LebrelAlias, got)
 	}
+	// The two listing paths hand the id over in different shapes: the static
+	// catalogue dump passes the registry id verbatim, the per-connection path
+	// strips the provider prefix first. Both spellings must resolve to the
+	// same kind, or the picture model leaks into the LLM list on one of them.
+	if got := GetProviderModelKind(LebrelID, "lebrel/picture"); got != "image" {
+		t.Errorf("GetProviderModelKind(%q, lebrel/picture) = %q, want image", LebrelID, got)
+	}
 }

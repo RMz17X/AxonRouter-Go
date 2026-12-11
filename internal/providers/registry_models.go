@@ -646,8 +646,16 @@ var ProviderModelKinds = map[string]map[string]string{
 	// The native picture endpoint has no model id of its own; the gateway
 	// routes requests for it under this one, and the kind keeps it out of the
 	// /v1/models LLM list.
+	//
+	// The id is keyed twice because the two listing paths disagree on the
+	// shape they hand over: the static catalogue dump passes the registry id
+	// verbatim ("lebrel/picture"), while the per-connection path strips the
+	// provider prefix first and passes the bare id ("picture"). Both spellings
+	// have to resolve to the same kind, or the picture model leaks into the
+	// LLM list on one of the two.
 	"lebrel": {
-		"picture": "image",
+		"picture":        "image",
+		"lebrel/picture": "image",
 	},
 	"nebius": {
 		"Qwen/Qwen3-Embedding-8B": "embedding",
