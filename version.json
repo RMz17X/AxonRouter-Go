@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.133",
-  "releaseNotes": "v1.10.133: lebrel — a first-class provider for the self-hosted Lebrel bridge, mirroring croli (#86, medium)."
+  "latestVersion": "1.10.134",
+  "releaseNotes": "v1.10.134: lebrel — the native lane: the gateway holds the session accounts itself and talks to lebrel.ai directly, no bridge process needed (#87, medium)."
 }

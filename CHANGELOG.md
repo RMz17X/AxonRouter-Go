@@ -1,5 +1,11 @@
 # Changelog
 
+## [v1.10.134] - 2026-12-11
+
+### lebrel (#87)
+
+- **The `lebrel` provider no longer needs an external bridge process.** The gateway now holds the session accounts itself, rotates them over the free allowance, and talks to `lebrel.ai`'s encrypted web endpoint directly. The account pool (20 turns per account per day, reset at 00:00 UTC, round-robin rotation, per-account locks) lives in the connection row, so a restart does not hand the same twenty turns out twice. The transport is the upstream's own: X25519 ECDH, the HPKE key schedule, AES-256-GCM, a length-prefixed sealed request and a chunked sealed response, with the PoW solver transcribed from the bridge. Accounts come in from the bridge's own `accounts.jsonl` via `POST /api/providers/lebrel/import` (dashboard included); an account without a session cookie is skipped and counted. The catalogue is read from lebrel.ai itself for a native connection (5 min TTL, 60 s negative window, stale-while-revalidate). Account creation (signup + email verification) stays manual for now. Both modes coexist: a connection holding session accounts is native, a connection holding a bridge URL is still served by the plain OpenAI forwarder, so PR #86's behaviour is untouched. The failure vocabulary is unchanged: a model the upstream does not carry is a 404, an exhausted pool is a 502, and a session that cannot be renewed is a 401.
+
 ## [v1.10.133] - 2026-12-10
 
 ### lebrel (#86)
