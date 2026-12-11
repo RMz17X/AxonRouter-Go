@@ -364,6 +364,25 @@ class TestLoginFlow(unittest.TestCase):
         ):
             self.assertEqual(sync.read_password(), "first")
 
+    def test_a_blank_password_is_no_password(self):
+        # A configuration that holds only whitespace is a blank
+        # configuration, not a secret. The job treats it as "the lane is
+        # off" rather than logging in with a blank password.
+        with mock.patch.dict(
+            os.environ, {"AXONROUTER_PASSWORD": "   "}, clear=False
+        ):
+            os.environ.pop("AXONROUTER_GO_PASSWORD", None)
+            self.assertEqual(sync.read_password(), "")
+
+    def test_a_password_is_taken_verbatim(self):
+        # No trimming: a password is what the operator set, and Petanian's
+        # endpoints module reads it the same way.
+        with mock.patch.dict(
+            os.environ, {"AXONROUTER_PASSWORD": " pad ded "}, clear=False
+        ):
+            os.environ.pop("AXONROUTER_GO_PASSWORD", None)
+            self.assertEqual(sync.read_password(), " pad ded ")
+
     def test_a_password_makes_exactly_one_login_and_one_post(self):
         env = {"AXONROUTER_PASSWORD": "the-password"}
         with mock.patch.dict(os.environ, env, clear=False):

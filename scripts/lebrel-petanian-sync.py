@@ -294,10 +294,15 @@ def read_password() -> str:
     fleet's endpoints module reads. A missing password is not an error: the
     operator has not turned the lane on yet, and the caller decides what to
     do about it.
+
+    The value is NOT trimmed: a password is taken as it is, the way
+    Petanian's endpoints module takes it. A value that is only whitespace
+    counts as no password, though — that is a blank configuration, not a
+    secret.
     """
     for name in PASSWORD_ENV_VARS:
-        value = os.environ.get(name, "").strip()
-        if value:
+        value = os.environ.get(name, "")
+        if value and value.strip():
             return value
     return ""
 
@@ -523,10 +528,13 @@ if __name__ == "__main__":
     # stack trace is a job whose log nobody reads; the operator wants the
     # reason in one line, and the reason never carries a secret (the
     # messages in this script are written for that).
+    #
+    # KeyboardInterrupt is deliberately not caught: a job stopped by the
+    # operator should stop, not print a failure line about itself.
     try:
         raise SystemExit(main())
-    except SystemExit:
+    except (KeyboardInterrupt, SystemExit):
         raise
-    except BaseException as exc:  # noqa: BLE001 — the point is to catch them all
+    except Exception as exc:
         print(f"lebrel-sync: unexpected failure: {exc}", flush=True)
         raise SystemExit(1)
