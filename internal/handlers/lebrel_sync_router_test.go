@@ -168,9 +168,9 @@ func TestLebrelSyncRefusalWritesNothing(t *testing.T) {
 
 // The sync credential must not open a DIFFERENT write. The dashboard's
 // connections write is the one that would put a credential of the
-// caller's choosing into the gateway, so the session that opened the
-// sync has to leave it shut for an engine key.
-func TestLebrelSyncCredentialDoesNotOpenOtherWrites(t *testing.T) {
+// caller's choosing into the gateway, so the engine key that is refused
+// at the sync has to be refused there too.
+func TestAnEngineAPIKeyDoesNotOpenOtherWrites(t *testing.T) {
 	repo, cleanup := setupSyncRouterDB(t)
 	defer cleanup()
 	r := syncRouter(t, repo)
@@ -184,6 +184,35 @@ func TestLebrelSyncCredentialDoesNotOpenOtherWrites(t *testing.T) {
 	r.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("the connections write answered HTTP %d, want 401: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// The sync and the import take the SAME credential: the operator session.
+// That is the whole point of the switch — the sync is a dashboard-group
+// write, not a lane of its own. One session opens both; the sync grants
+// nothing the operator did not already have.
+func TestLebrelSyncAndImportShareOneCredential(t *testing.T) {
+	repo, cleanup := setupSyncRouterDB(t)
+	defer cleanup()
+	r := syncRouter(t, repo)
+
+	session := lebrelSyncSession(t)
+
+	syncReq := httptest.NewRequest(http.MethodPost, "/api/providers/lebrel/sync", bytes.NewBufferString(lebrelSyncBody))
+	syncReq.AddCookie(session)
+	syncRec := httptest.NewRecorder()
+	r.ServeHTTP(syncRec, syncReq)
+	if syncRec.Code != http.StatusOK {
+		t.Fatalf("the sync answered HTTP %d: %s", syncRec.Code, syncRec.Body.String())
+	}
+
+	importBody := `{"accounts":"{\"email\":\"b@example.com\",\"cookies\":{\"__Secure-lebrel_identity.session_token\":\"cookie-b\"}}"}`
+	importReq := httptest.NewRequest(http.MethodPost, "/api/providers/lebrel/import", strings.NewReader(importBody))
+	importReq.AddCookie(session)
+	importRec := httptest.NewRecorder()
+	r.ServeHTTP(importRec, importReq)
+	if importRec.Code != http.StatusOK {
+		t.Fatalf("the import answered HTTP %d: %s", importRec.Code, importRec.Body.String())
 	}
 }
 
