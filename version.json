@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.136",
-  "releaseNotes": "v1.10.136: lebrel \u2014 the machine sync uses the dashboard password, like every other Petanian sync; the bespoke sync token from v1.10.135 is removed (#89, medium)."
+  "latestVersion": "1.10.137",
+  "releaseNotes": "v1.10.137: lebrel \u2014 the native pool passes the chat credential gate and unusable rows no longer exhaust the attempt budget (#90, hard); model ids are published once on every surface, no more lb/lebrel doubling (#91, medium); native picture generation with its own 20-per-account daily allowance (#92, medium)."
 }
