@@ -22,7 +22,7 @@ func TestParseCatalogueFindsTheModelsWhereverTheySit(t *testing.T) {
 			body: `{"editions":[{"id":"lebrel/deepseek-v4.1-flash-uncensored","selectable":true},{"id":"lebrel/glm-5.3-flash","selectable":false}]}`,
 			want: map[string]bool{
 				"lebrel/deepseek-v4.1-flash-uncensored": true,
-				"lebrel/glm-5.3-flash":                 false,
+				"lebrel/glm-5.3-flash":                  false,
 			},
 		},
 		{
@@ -82,8 +82,8 @@ func TestParseCatalogueFindsTheModelsWhereverTheySit(t *testing.T) {
 func TestSelectableCatalogueLeavesTheClosedWindowsOut(t *testing.T) {
 	catalogue := map[string]bool{
 		"lebrel/deepseek-v4.1-flash-uncensored": true,
-		"lebrel/glm-5.3-flash":                 false,
-		"lebrel/qwen3.8-27b":                   true,
+		"lebrel/glm-5.3-flash":                  false,
+		"lebrel/qwen3.8-27b":                    true,
 	}
 	got := SelectableCatalogue(catalogue)
 	if len(got) != 2 {
