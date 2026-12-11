@@ -219,6 +219,14 @@ func isCompatibleProviderID(providerID string) bool {
 
 // disabledModelIndex collects the `disabledModels` KV scope the dashboard
 // writes to, keyed by both the stored alias and its canonical provider.
+//
+// A stored row names a model the way the dashboard's grid shows it, and the
+// grid shows the catalogue id — which for a provider whose catalogue carries
+// its own prefix (lebrel/…, fal-ai/…, nvidia/…) is the PREFIXED form. The
+// listing looks the gate up by the BARE id it composed from that catalogue
+// entry, so a row stored in the prefixed form never matched and the model
+// came back enabled. Both spellings are recorded, so a row written before
+// this (prefixed) and one written now (bare) both take effect.
 func (h *ChatHandler) disabledModelIndex() map[string]map[string]bool {
 	disabled := make(map[string]map[string]bool)
 	if h.Repo == nil {
@@ -233,12 +241,7 @@ func (h *ChatHandler) disabledModelIndex() map[string]map[string]bool {
 		if perr := json.Unmarshal([]byte(raw), &ids); perr != nil {
 			continue
 		}
-		set := make(map[string]bool, len(ids))
-		for _, id := range ids {
-			if id = strings.TrimSpace(id); id != "" {
-				set[id] = true
-			}
-		}
+		set := disabledModelSet(prov, ids)
 		if len(set) == 0 {
 			continue
 		}
@@ -250,6 +253,39 @@ func (h *ChatHandler) disabledModelIndex() map[string]map[string]bool {
 		}
 	}
 	return disabled
+}
+
+// disabledModelSet records one provider's stored model ids under every
+// spelling the listing may look them up by.
+//
+// The stored row names a model the way the dashboard's grid shows it, and the
+// grid shows the catalogue id — which for a provider whose catalogue carries
+// its own prefix (lebrel/…, fal-ai/…, nvidia/…) is the PREFIXED form. The
+// listing looks the gate up by the BARE id it composed from that catalogue
+// entry, so a row stored in the prefixed form never matched and the model
+// came back enabled. Both spellings are recorded, so a row written before
+// this (prefixed) and one written now (bare) both take effect.
+//
+// Only the provider's OWN qualifiers are stripped, so a catalogue id that
+// legitimately contains a slash (nvidia/nemotron-…, openrouter/free) keeps
+// its shape and cannot swallow a sibling model.
+func disabledModelSet(providerAlias string, ids []string) map[string]bool {
+	canonical := providers.ResolveAlias(providerAlias)
+	set := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		set[id] = true
+		if canonical == "" {
+			continue
+		}
+		if bare := providers.BareModelID(canonical, id, providerAlias); bare != "" && bare != id {
+			set[bare] = true
+		}
+	}
+	return set
 }
 
 // ModelsListMode selects which provider set buildModelsList walks. The zero
