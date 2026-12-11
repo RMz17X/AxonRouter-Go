@@ -107,9 +107,16 @@ func (m *encryptionMeta) peerKey() ([]byte, error) {
 }
 
 // applyHeaders sets the browser identity and the session cookie.
+//
+// lebrel.ai is a web app behind a bot-check layer, and its own client sends
+// the origin it came from. A request that arrives without one is the shape
+// a scraper sends, so the headers are not decoration: every other web lane
+// in this repository carries the same identity for the same reason.
 func (c *Client) applyHeaders(req *http.Request, cookies map[string]string) {
 	req.Header.Set("User-Agent", UserAgent)
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Origin", c.baseURL)
+	req.Header.Set("Referer", c.baseURL+"/hub")
 	if cookie := sessionCookieHeader(cookies); cookie != "" {
 		req.Header.Set("Cookie", cookie)
 	}

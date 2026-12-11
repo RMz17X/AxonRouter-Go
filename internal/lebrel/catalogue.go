@@ -43,42 +43,57 @@ func (c *Client) FetchCatalogue(ctx context.Context) (map[string]bool, error) {
 	return parseCatalogue(body), nil
 }
 
-// catalogueEntry is one model in the upstream's catalogue.
-type catalogueEntry struct {
-	// ID is the model id, in the upstream's own `lebrel/…` form.
-	ID string `json:"id"`
-	// ModelID is the same id under the field the catalogue uses for it.
-	ModelID string `json:"modelId"`
-	// Selectable reports whether the free endpoint carries the model.
-	Selectable bool `json:"selectable"`
-	// Availability is the upstream's own word for the model's state.
-	Availability string `json:"availability"`
-}
-
 // parseCatalogue extracts the model ids and their selectability.
 //
 // The upstream's catalogue nests the models under an `editions` list, and
-// each entry carries the id in one of two fields. Both are read, and the
-// entry is only counted once.
+// each entry carries the id in one of two fields. The payload is walked
+// recursively rather than read from one fixed key, because the upstream is
+// free to nest its catalogue differently and a parser that only knows one
+// shape answers an empty list — which looks exactly like "the upstream
+// carries nothing" and leaves the provider page showing a stale list.
+//
+// Every dict whose id starts with "lebrel/" is collected, wherever it
+// sits in the document.
 func parseCatalogue(body []byte) map[string]bool {
-	var payload struct {
-		Editions []catalogueEntry `json:"editions"`
-	}
+	var payload any
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return map[string]bool{}
 	}
-	found := make(map[string]bool, len(payload.Editions))
-	for _, entry := range payload.Editions {
-		id := strings.TrimSpace(entry.ID)
-		if id == "" {
-			id = strings.TrimSpace(entry.ModelID)
-		}
-		if id == "" || !strings.HasPrefix(id, "lebrel/") {
-			continue
-		}
-		found[id] = entry.Selectable
-	}
+	found := map[string]bool{}
+	walkCatalogue(payload, found)
 	return found
+}
+
+// walkCatalogue collects the model entries out of a decoded catalogue.
+//
+// The walk is depth-first over every dict and list in the document. A dict
+// that names a lebrel model is recorded with its selectability; the walk
+// continues into it, so a model that carries its own metadata is still
+// found.
+func walkCatalogue(node any, found map[string]bool) {
+	switch typed := node.(type) {
+	case map[string]any:
+		id := ""
+		if value, ok := typed["id"].(string); ok {
+			id = strings.TrimSpace(value)
+		}
+		if id == "" {
+			if value, ok := typed["modelId"].(string); ok {
+				id = strings.TrimSpace(value)
+			}
+		}
+		if id != "" && strings.HasPrefix(id, "lebrel/") {
+			selectable, _ := typed["selectable"].(bool)
+			found[id] = selectable
+		}
+		for _, value := range typed {
+			walkCatalogue(value, found)
+		}
+	case []any:
+		for _, item := range typed {
+			walkCatalogue(item, found)
+		}
+	}
 }
 
 // SelectableCatalogue returns the free-tier models the upstream currently
