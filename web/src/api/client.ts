@@ -1635,6 +1635,14 @@ export const api = {
       body: JSON.stringify({ text }),
     }),
 
+  // Import a pool of lebrel.ai session accounts, so the gateway can serve
+  // the provider without an external bridge process. The accounts travel in
+  // the bridge's own accounts.jsonl format, one JSON object per line.
+  importLebrelAccounts: (payload: { accounts: string; name?: string; priority?: number | null }) =>
+    request<{ status: string; id: string; name: string; accounts: number; skippedNoSession: number }>(
+      '/api/providers/lebrel/import',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
   // Provider Nodes (Custom Endpoints)
   getProviderNodes: async () => {
     const res = await request<{ nodes: ProviderNode[] }>('/api/provider-nodes')

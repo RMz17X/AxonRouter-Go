@@ -80,6 +80,12 @@
   let isLebrel = $derived(providerId === 'lebrel')
   let isBridgeProvider = $derived(isCroli || isLebrel)
   let formCroliBridgeUrl = $state('')
+  // Lebrel has two modes: an external bridge the operator runs, or the
+  // gateway holding the session accounts itself. The native mode needs an
+  // account file rather than a key, so the form branches on it.
+  let lebrelMode = $state<'bridge' | 'native'>('bridge')
+  let isLebrelNative = $derived(isLebrel && lebrelMode === 'native')
+  let lebrelAccountsText = $state('')
   let isXaiApiKey = $derived(providerId === 'xai' && !isCookie)
   let isAzure = $derived(providerId === 'azure')
   let isCloudflareAi = $derived(providerId === 'cloudflare-ai')
@@ -173,6 +179,10 @@
   let bulkText = $state('')
   let bulkResult = $state<{ success: number; failed: number; skipped?: number } | null>(null)
   let bulkError = $state('')
+  // The native Lebrel import has its own endpoint, so its failure is its
+  // own: the parent's `error` prop belongs to the ordinary key path.
+  let lebrelImportError = $state('')
+  let lebrelImportResult = $state<{ accounts: number; skippedNoSession: number } | null>(null)
   // CodeBuddy-family providers route JSON account payloads in the bulk
   // tab to the bulk-jwt endpoint instead of the per-key plan (upstream
   // AddApiKeyModal): an account export is not a list of API keys.
@@ -250,6 +260,10 @@
     bulkText = ''
     bulkResult = null
     bulkError = ''
+    lebrelAccountsText = ''
+    lebrelImportError = ''
+    lebrelImportResult = null
+    lebrelMode = 'bridge'
   }
 
   function buildProviderSpecificData(): Record<string, unknown> | undefined {
@@ -447,7 +461,10 @@
   let saveDisabled = $derived(
     saving ||
       (!isOllamaLocal && !formName.trim()) ||
-      (!credentialIsOptional && !formApiKey.trim()) ||
+      // The native Lebrel mode has no API key: the credential is the
+      // account file, so the key check does not apply to it.
+      (!isLebrelNative && !credentialIsOptional && !formApiKey.trim()) ||
+      (isLebrelNative && !lebrelAccountsText.trim()) ||
       (isCompatible && !formDefaultModel.trim()) ||
       (isAzure && (!azureData.azureEndpoint || !azureData.deployment || !azureData.organization)) ||
       (isCloudflareAi && !cloudflareAccountId.trim()) ||
@@ -464,6 +481,28 @@
     if (saveDisabled) return
     saving = true
     try {
+      // The native Lebrel mode stores a pool of session accounts, not a
+      // key: it has its own endpoint, and the account file travels as
+      // the bridge's own JSONL.
+      if (isLebrelNative) {
+        lebrelImportError = ''
+        lebrelImportResult = null
+        try {
+          const res = await api.importLebrelAccounts({
+            accounts: lebrelAccountsText,
+            name: formName.trim() || undefined,
+            priority: formPriority,
+          })
+          lebrelImportResult = { accounts: res.accounts, skippedNoSession: res.skippedNoSession }
+          onBulkDone?.()
+          // The connection exists now, so the modal has nothing left to
+          // ask for. Closing it is the ordinary add path's behaviour.
+          onClose()
+        } catch (err) {
+          lebrelImportError = err instanceof Error ? err.message : 'The account import failed'
+        }
+        return
+      }
       // Validate before saving so the connection gets a real test status.
       const isValid = await runValidation()
       await onSubmit({
@@ -642,7 +681,61 @@
               />
             </div>
 
-            {#if isBridgeProvider}
+            {#if isLebrel}
+              <div class="flex gap-2">
+                <button
+                  type="button"
+                  onclick={() => (lebrelMode = 'bridge')}
+                  class="flex-1 rounded-brand border px-3 py-2 text-sm transition-colors {lebrelMode === 'bridge' ? 'border-brand-500/40 bg-brand-500/10 text-brand-500' : 'border-border-subtle text-text-muted'}"
+                >
+                  External bridge
+                </button>
+                <button
+                  type="button"
+                  onclick={() => (lebrelMode = 'native')}
+                  class="flex-1 rounded-brand border px-3 py-2 text-sm transition-colors {lebrelMode === 'native' ? 'border-brand-500/40 bg-brand-500/10 text-brand-500' : 'border-border-subtle text-text-muted'}"
+                >
+                  Native (session accounts)
+                </button>
+              </div>
+              <p class="text-xs text-text-muted">
+                {#if lebrelMode === 'native'}
+                  The gateway talks to lebrel.ai itself. Paste the account file the bridge used — one JSON
+                  object per line, each with an email and a session cookie. The free allowance is 20 chat
+                  turns per account per day and resets at 00:00 UTC.
+                {:else}
+                  The gateway talks to a bridge you run. The bridge URL and its key are the connection's
+                  credentials.
+                {/if}
+              </p>
+            {/if}
+            {#if isLebrelNative}
+              <div>
+                <label for="lebrelAccounts" class={labelCls}>Account file (accounts.jsonl)</label>
+                <textarea
+                  id="lebrelAccounts"
+                  required
+                  rows="6"
+                  bind:value={lebrelAccountsText}
+                  placeholder={'{"email":"...","cookies":{"__Secure-lebrel_identity.session_token":"..."}}'}
+                  class="{inputCls} font-mono text-xs"
+                ></textarea>
+              </div>
+              {#if lebrelImportError}
+                <p class="text-sm text-red-500 break-words">{lebrelImportError}</p>
+              {/if}
+              {#if lebrelImportResult}
+                <p class="text-xs text-text-muted">
+                  Imported {lebrelImportResult.accounts}
+                  {lebrelImportResult.accounts === 1 ? 'account' : 'accounts'}
+                  {#if lebrelImportResult.skippedNoSession > 0}
+                    — {lebrelImportResult.skippedNoSession} skipped: no session cookie, so they cannot
+                    spend the free allowance.
+                  {/if}
+                </p>
+              {/if}
+            {/if}
+            {#if isBridgeProvider && !isLebrelNative}
               <div class="flex gap-2">
                 <div class="flex-1">
                   <label for="croliBridge" class={labelCls}>Bridge URL</label>
@@ -657,7 +750,10 @@
                 </div>
               </div>
             {/if}
-            {#if isOllamaLocal}
+            {#if isLebrelNative}
+              <!-- The native mode stores session accounts, not a key: there
+                   is no credential field to show and nothing to validate. -->
+            {:else if isOllamaLocal}
               <div class="flex gap-2">
                 <div class="flex-1">
                   <label for="ollamaHost" class={labelCls}>Ollama Host URL</label>

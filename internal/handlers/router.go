@@ -373,6 +373,9 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	// free-pi only: store a pasted session token, bypassing its rate-limited
 	// sign-in endpoints. Registered before the {id} routes keep their meaning.
 	r.Post("/api/providers/free-pi/token", dashH.HandleFreePiTokenConnection)
+	// lebrel only: import a pool of session accounts, so the gateway can
+	// serve lebrel.ai without an external bridge process.
+	r.Post("/api/providers/lebrel/import", dashH.HandleLebrelImportConnection)
 	// free-pi only: say which layer refused a request (sign-in limiter, chat
 	// lane limiter, or the gateway parking the connection), with evidence.
 	r.Get("/api/providers/free-pi/diagnose", dashH.HandleFreePiDiagnose)

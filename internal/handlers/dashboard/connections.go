@@ -928,6 +928,7 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 	// The same for a new lebrel connection.
 	if req.Provider == providers.LebrelID {
 		pruneLebrelDiscoveryCache()
+		pruneLebrelNativeCatalogue()
 	}
 
 	InvalidateProviderStatsCache()
@@ -1186,6 +1187,7 @@ func (h *DashboardHandler) HandleUpdateConnection(w http.ResponseWriter, r *http
 	// A lebrel connection carries its bridge URL the same way.
 	if existing.Provider == providers.LebrelID {
 		pruneLebrelDiscoveryCacheForConnection(existing, dataStr)
+		pruneLebrelNativeCatalogue()
 	}
 
 	if existing.Provider == "gemini-web" && hasAPIKey {
@@ -1374,6 +1376,10 @@ func (h *DashboardHandler) HandleDeleteConnection(w http.ResponseWriter, r *http
 		} else {
 			pruneLebrelDiscoveryCache()
 		}
+		pruneLebrelNativeCatalogue()
+		// A deleted connection leaves its account pool behind: the
+		// rotation state would outlive the row that described it.
+		executor.ForgetLebrelPool(id)
 	}
 
 	InvalidateProviderStatsCache()

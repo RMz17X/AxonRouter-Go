@@ -582,7 +582,7 @@ var ProviderRegistry = map[string]ProviderMeta{
 	// host), so the registry entry deliberately carries no BaseURL.
 	"lebrel": {
 		ID:           "lebrel",
-		Name:         "Lebrel (bridge)",
+		Name:         "Lebrel",
 		Alias:        "lb",
 		Category:     CategoryFreeTier,
 		AuthType:     "apikey",
@@ -591,7 +591,7 @@ var ProviderRegistry = map[string]ProviderMeta{
 		ServiceKinds: []string{"llm"},
 		Website:      "https://lebrel.ai",
 		Notice: &Notice{
-			Text: "Self-hosted Lebrel bridge: OpenAI-compatible on /v1, holding a pool of lebrel.ai session accounts. Add the bridge URL (http://host:port) and the bridge's key as the connection key. The free allowance is 20 chat turns per account per day and resets at 00:00 UTC; a 404 'model_not_allowed' means the upstream does not serve that model on the free endpoint right now, and a 502 'all accounts are exhausted' means the pool is spent until the reset.",
+			Text: "Lebrel's free tier: 20 chat turns per account per day, reset at 00:00 UTC. Two ways to use it. The gateway can hold the session accounts itself — import the account file and it talks to lebrel.ai directly, with no bridge process to run. Or point the connection at a self-hosted Lebrel bridge you run, with its URL and key. A 404 'model_not_allowed' means the upstream does not serve that model on the free endpoint right now, and a 502 'all accounts are exhausted' means the pool is spent until the reset.",
 		},
 	},
 	"gemini-cli": {

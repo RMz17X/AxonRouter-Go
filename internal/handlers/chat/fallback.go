@@ -1147,12 +1147,28 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	if apiKey == "" {
 		if providerCfg.DefaultAPIKey != "" {
 			apiKey = providerCfg.DefaultAPIKey
+		} else if lebrelNativeConnData(connData) {
+			// The native Lebrel lane's credential is the account pool,
+			// not a key: the session cookie in the pool is what spends
+			// the free allowance. Refusing the connection here for a
+			// missing API key would make the whole lane unreachable —
+			// the executor never gets to read the pool.
+			//
+			// The key stays empty on purpose. The lane does not put it
+			// on the wire, so there is nothing to leak, and the empty
+			// value is what tells the rest of the frame that this
+			// connection authenticates another way.
 		} else {
 			return &upstreamError{StatusCode: http.StatusUnauthorized, Body: []byte(`{"error":{"message":"no API key found","type":"auth_error","code":401}}`)}
 		}
 	}
 
-	if connectionID != "" {
+	if connectionID != "" && !lebrelNativeConnData(connData) {
+		// The native Lebrel lane has no OAuth token to refresh: its
+		// session lives in the account pool, and the lane renews it
+		// itself when an account's cookie goes stale. Asking the OAuth
+		// refresher about it would only produce a confusing failure on a
+		// connection that has no refresh token.
 		rekey, _, err := h.refreshOAuthTokenIfExpired(connectionID, apiKey)
 		if err == nil {
 			apiKey = rekey
@@ -1689,7 +1705,12 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	}
 
 	var ue *upstreamError
-	if errors.As(fwdErr, &ue) && ue.StatusCode == http.StatusUnauthorized && connectionID != "" {
+	if errors.As(fwdErr, &ue) && ue.StatusCode == http.StatusUnauthorized && connectionID != "" && !lebrelNativeConnData(connData) {
+		// The native Lebrel lane renews a stale session itself: the
+		// account's cookie is replaced in the pool when the upstream
+		// refuses it. There is no OAuth refresh token to exchange here,
+		// so the reactive refresh would only log a failure that says
+		// nothing about the real cause.
 		refreshedKey, _, rErr := h.forceRefreshOAuthToken(connectionID)
 		if rErr != nil {
 			log.WarnCtx(ctx, "fallback", "reactive 401 token refresh failed", "conn", connectionID, "provider", provider, "error", rErr)
