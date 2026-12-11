@@ -252,7 +252,7 @@ func TestSessionCookieValue(t *testing.T) {
 	}{
 		{name: "the secure name wins", cookies: map[string]string{
 			"__Secure-lebrel_identity.session_token": "secure",
-			"lebrel_identity.session_token":           "plain",
+			"lebrel_identity.session_token":          "plain",
 		}, want: "secure"},
 		{name: "the plain name is the fallback", cookies: map[string]string{
 			"lebrel_identity.session_token": "plain",

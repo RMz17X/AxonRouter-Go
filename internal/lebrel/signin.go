@@ -2,8 +2,8 @@ package lebrel
 
 import (
 	"context"
-	jsonv2 "encoding/json/v2"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"

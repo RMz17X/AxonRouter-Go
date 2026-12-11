@@ -107,13 +107,24 @@ func lebrelUpstreamError(err error) error {
 	}
 	var upstream *lebrel.UpstreamError
 	if errors.As(err, &upstream) {
-		body := fmt.Sprintf(`{"error":{"code":%q,"message":%q}}`, upstream.Code, upstream.Message)
+		// The upstream's own text is bounded: it is upstream-controlled
+		// content that ends up in the client's response, and an unbounded
+		// string is not something a client should have to parse.
+		body := fmt.Sprintf(`{"error":{"code":%q,"message":%q}}`, upstream.Code, lebrelTruncate(upstream.Message, 160))
 		return &proxy.UpstreamError{StatusCode: upstream.StatusCode, Body: []byte(body)}
 	}
 	return &proxy.UpstreamError{
 		StatusCode: http.StatusBadGateway,
-		Body:       []byte(fmt.Sprintf(`{"error":{"code":"lebrel_upstream_error","message":%q}}`, err.Error())),
+		Body:       []byte(fmt.Sprintf(`{"error":{"code":"lebrel_upstream_error","message":%q}}`, lebrelTruncate(err.Error(), 160))),
 	}
+}
+
+// lebrelTruncate bounds a string to the given number of bytes.
+func lebrelTruncate(text string, limit int) string {
+	if limit <= 0 || len(text) <= limit {
+		return text
+	}
+	return text[:limit]
 }
 
 // writeLebrelJSON writes the non-streamed answer.

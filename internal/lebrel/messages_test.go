@@ -150,9 +150,9 @@ func TestModelFromBody(t *testing.T) {
 // The decrypted response is read for the assistant's text.
 func TestExtractText(t *testing.T) {
 	tests := []struct {
-		name string
+		name  string
 		plain string
-		want string
+		want  string
 	}{
 		{
 			name:  "one delta",

@@ -103,7 +103,7 @@ var ErrNoSession = errors.New("lebrel: the account has no session cookie")
 // the error a caller may log, and neither carries a cookie.
 func ParseAccountsJSONL(data []byte) ([]Account, error) {
 	var accounts []Account
-	for lineNo, line := range strings.Split(string(data), "\n") {
+	for _, line := range strings.Split(string(data), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
 			continue
@@ -113,7 +113,6 @@ func ParseAccountsJSONL(data []byte) ([]Account, error) {
 			Password  string            `json:"password"`
 			Cookies   map[string]string `json:"cookies"`
 			APIKey    string            `json:"api_key"`
-			JWT       string            `json:"jwt"`
 			TurnsUsed int               `json:"turns_used"`
 			Day       string            `json:"day"`
 		}
@@ -134,7 +133,6 @@ func ParseAccountsJSONL(data []byte) ([]Account, error) {
 			TurnsUsed: raw.TurnsUsed,
 			Day:       raw.Day,
 		})
-		_ = lineNo
 	}
 	return accounts, nil
 }

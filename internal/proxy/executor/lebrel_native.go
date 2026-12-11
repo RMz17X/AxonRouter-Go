@@ -124,8 +124,46 @@ type lebrelNativeState struct {
 // lebrelNativeMu guards the per-connection pools.
 var lebrelNativeMu sync.Mutex
 
+// lebrelPersistMu serialises the counter writes.
+//
+// The write is a read-modify-write over the connection row: read the row,
+// put the counters back, write it. Two of those interleaving lose a turn,
+// and the loss is silent — the row under-counts the allowance, so the
+// restart that the persistence exists to survive re-issues turns the account
+// has already spent.
+var lebrelPersistMu sync.Mutex
+
 // lebrelNativePools holds one pool per connection.
 var lebrelNativePools = map[string]*lebrelNativeState{}
+
+// lebrelPoolOrder is the least-recently-used order of the pools.
+//
+// The map is keyed by a connection id, and a pool holds the session cookies
+// in memory. A connection deleted outside the delete path would leave its
+// pool behind forever, so the map is bounded: past the cap the least
+// recently used pool is dropped. The bound is well above the number of
+// lebrel connections an operator has, so it only ever bites on a leak.
+const lebrelMaxPools = 64
+
+// lebrelPoolOrder tracks which pool was used least recently.
+var lebrelPoolOrder = []string{}
+
+// lebrelTouchPool marks a pool as the most recently used one.
+func lebrelTouchPool(connectionID string) {
+	for i, id := range lebrelPoolOrder {
+		if id == connectionID {
+			lebrelPoolOrder = append(lebrelPoolOrder[:i], lebrelPoolOrder[i+1:]...)
+			break
+		}
+	}
+	lebrelPoolOrder = append(lebrelPoolOrder, connectionID)
+	// Bound the map: drop the least recently used pools.
+	for len(lebrelPoolOrder) > lebrelMaxPools {
+		oldest := lebrelPoolOrder[0]
+		lebrelPoolOrder = lebrelPoolOrder[1:]
+		delete(lebrelNativePools, oldest)
+	}
+}
 
 // lebrelPoolFor returns the connection's pool, building it when the
 // connection's accounts changed.
@@ -138,10 +176,12 @@ func lebrelPoolFor(connectionID string, accounts []lebrel.Account) *lebrel.Pool 
 	defer lebrelNativeMu.Unlock()
 	state, ok := lebrelNativePools[connectionID]
 	if ok && lebrelCredentialsEqual(state.accounts, accounts) {
+		lebrelTouchPool(connectionID)
 		return state.pool
 	}
 	pool := lebrel.NewPool(accounts)
 	lebrelNativePools[connectionID] = &lebrelNativeState{pool: pool, accounts: accounts}
+	lebrelTouchPool(connectionID)
 	return pool
 }
 
@@ -175,6 +215,12 @@ func ForgetLebrelPool(connectionID string) {
 	lebrelNativeMu.Lock()
 	defer lebrelNativeMu.Unlock()
 	delete(lebrelNativePools, connectionID)
+	for i, id := range lebrelPoolOrder {
+		if id == connectionID {
+			lebrelPoolOrder = append(lebrelPoolOrder[:i], lebrelPoolOrder[i+1:]...)
+			break
+		}
+	}
 }
 
 // lebrelPersistCounters writes the pool's turn counters back to the
@@ -190,6 +236,15 @@ func lebrelPersistCounters(req *Request, pool *lebrel.Pool) {
 	if req == nil || req.ConnUpdater == nil || req.ConnectionID == "" {
 		return
 	}
+	// One write at a time per connection.
+	//
+	// Two concurrent turns can otherwise interleave: turn A snapshots
+	// {1}, turn B snapshots {2}, and A's write lands after B's — the row
+	// then says 1 while the pool says 2, and the under-count survives the
+	// restart the persistence exists to survive.
+	lebrelPersistMu.Lock()
+	defer lebrelPersistMu.Unlock()
+
 	current := pool.Snapshot()
 	lebrelNativeMu.Lock()
 	state, ok := lebrelNativePools[req.ConnectionID]
