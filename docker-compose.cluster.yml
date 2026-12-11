@@ -70,6 +70,11 @@ services:
       # nodes boot in cluster mode and share hot state through Valkey.
       VALKEY_URL: valkey://valkey:6379
       SHUTDOWN_GRACE_SECONDS: ${SHUTDOWN_GRACE_SECONDS:-30}
+      # The Lebrel machine-sync credential. EMPTY DISABLES the endpoint
+      # (POST /api/providers/lebrel/sync answers 401 for everyone), so the
+      # default is the safe state: no sync lane until the operator sets a
+      # token here. Set it in .env, and give the sync job the same value.
+      AXONROUTER_LEBREL_SYNC_TOKEN: ${AXONROUTER_LEBREL_SYNC_TOKEN:-}
     volumes:
       # Shared non-DB state root across replicas (catalog cache and the
       # other DATA_DIR state are volume-shared in this topology).

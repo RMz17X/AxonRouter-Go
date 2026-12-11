@@ -807,6 +807,17 @@ func mountOAuthRoutes(r interface {
 //     engine's own account pool. The administrative OAuth writes
 //     (import / bulk-import / import-token / api-key / pat / cookie /
 //     token-switch / dynamic actions) are NOT exempt and are gated.
+//
+// The Lebrel machine sync (POST /api/providers/lebrel/sync) is NOT on this
+// list either, and that is deliberate. It authenticates with its own
+// credential — the sync token in the x-9r-sync-token header — and it is
+// mounted OUTSIDE the dashboard group, behind its own gate
+// (middleware.RequireLebrelSyncToken). An exemption here would be a
+// path-shaped hole: the dashboard gate admits an engine API key, so the
+// exemption would have to be "this path with a token header", which is a
+// second credential check in the wrong layer. The token reaches exactly
+// one route that way, and the dashboard import next to it
+// (POST /api/providers/lebrel/import) stays operator-only.
 func operatorWriteExempt(method, path string) bool {
 	if method != http.MethodPost {
 		return false
@@ -1055,6 +1066,25 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 		r.Use(RequireOperatorForWrites(repo, operatorWriteExempt))
 		SetupDashboardRoutes(r, repo, engineChatH)
 	})
+
+	// The Lebrel machine sync: a POST from Petanian's sync job, carrying
+	// the account pool in the body and authenticating with the dedicated
+	// sync token (x-9r-sync-token).
+	//
+	// It sits OUTSIDE the dashboard group on purpose. That group is
+	// governed by RequireOperatorForWrites, whose exemptions are
+	// path-shaped: adding this path to operatorWriteExempt would let
+	// through anything that reached the dashboard gate with the token
+	// header, and the dashboard gate admits an engine API key. The token
+	// exemption belongs here instead, where the route is reachable by
+	// exactly one credential and the sweep does not apply.
+	//
+	// The handler re-checks the token itself as well (see
+	// dashboard.HandleLebrelSyncConnection): the middleware gate is the
+	// router's wiring, and the handler is the authority, so a route
+	// mounted directly in a test still refuses an unauthenticated caller.
+	r.Post("/api/providers/lebrel/sync",
+		middleware.RequireLebrelSyncToken(dashH.HandleLebrelSyncConnection))
 
 	// One OpenCode sync handler serves both the dashboard-group
 	// routes and the public token-authenticated ones, so its token
