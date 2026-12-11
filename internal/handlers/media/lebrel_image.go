@@ -40,7 +40,7 @@ func isImageEndpoint(endpoint string) bool {
 //
 // It reports whether it handled the request. `false` means the request belongs
 // to the bridge path and the caller must fall through to the generic forward.
-func (h *MediaHandler) handleLebrelImage(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) (bool, error) {
+func (h *MediaHandler) handleLebrelImage(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo, endpoint string) (bool, error) {
 	if modelInfo == nil {
 		return false, nil
 	}
@@ -57,6 +57,15 @@ func (h *MediaHandler) handleLebrelImage(w http.ResponseWriter, r *http.Request,
 	if !executor.NativeLebrelEnabled(connData.ProviderSpecificData) {
 		// A bridge connection: the generic forward serves it untouched.
 		return false, nil
+	}
+	// The upstream's free picture endpoint generates from a prompt only; it
+	// has no image input. Refusing here is honest, and it keeps the request
+	// from being served as a generation the caller did not ask for.
+	if endpoint == "/v1/images/edits" || endpoint == "/images/edits" {
+		return true, &proxy.UpstreamError{
+			StatusCode: http.StatusBadRequest,
+			Body:       []byte(`{"error":{"code":"image_edits_unsupported","message":"lebrel's free picture endpoint generates from a prompt; it cannot edit an input image"}}`),
+		}
 	}
 
 	var req struct {

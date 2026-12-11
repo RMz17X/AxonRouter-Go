@@ -969,7 +969,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 			// picture endpoint. A bridge connection reports "not handled" and
 			// falls through to the generic combo forward below, unchanged.
 			if isImageEndpoint(endpoint) && providers.ResolveAlias(subInfo.Provider) == providers.LebrelID {
-				if handled, err := h.handleLebrelImage(w, r, body, subInfo); handled {
+				if handled, err := h.handleLebrelImage(w, r, body, subInfo, endpoint); handled {
 					if err == nil {
 						return
 					}
@@ -1228,7 +1228,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 	// endpoint. A bridge connection reports "not handled" and the generic
 	// forward below serves it exactly as before.
 	if isImageEndpoint(endpoint) && providers.ResolveAlias(modelInfo.Provider) == providers.LebrelID {
-		if handled, err := h.handleLebrelImage(w, r, body, modelInfo); handled {
+		if handled, err := h.handleLebrelImage(w, r, body, modelInfo, endpoint); handled {
 			if err != nil {
 				writeLebrelImageError(w, err)
 			}
