@@ -69,6 +69,11 @@ services:
       AXONROUTER_IMAGE: ${AXONROUTER_IMAGE:-ghcr.io/rmz17x/axonrouter-go:latest}
       # Matches stop_grace_period below (P3 drain default is 30s).
       SHUTDOWN_GRACE_SECONDS: ${SHUTDOWN_GRACE_SECONDS:-30}
+      # The Lebrel machine-sync credential. EMPTY DISABLES the endpoint
+      # (POST /api/providers/lebrel/sync answers 401 for everyone), so the
+      # default is the safe state: no sync lane until the operator sets a
+      # token here. Set it in .env, and give the sync job the same value.
+      AXONROUTER_LEBREL_SYNC_TOKEN: ${AXONROUTER_LEBREL_SYNC_TOKEN:-}
     ports:
       - "${PORT:-3177}:3177"
     volumes:

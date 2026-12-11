@@ -204,6 +204,26 @@ func lebrelCredentialsEqual(a, b []lebrel.Account) bool {
 	return true
 }
 
+// LebrelPoolSnapshot returns the running gateway's live pool for a
+// connection, or nil when the connection has no pool.
+//
+// It is the read path the sync uses: the row is written after every turn, so
+// it trails the live pool by at most the turn in flight. Folding the live
+// counters into a synced payload is what keeps a sync from undoing the turn
+// that is being served right now.
+func LebrelPoolSnapshot(connectionID string) []lebrel.Account {
+	if connectionID == "" {
+		return nil
+	}
+	lebrelNativeMu.Lock()
+	state, ok := lebrelNativePools[connectionID]
+	lebrelNativeMu.Unlock()
+	if !ok || state == nil {
+		return nil
+	}
+	return state.pool.Snapshot()
+}
+
 // ForgetLebrelPool drops a connection's pool.
 //
 // It is wired to the connection delete path so a deleted connection does not
