@@ -209,7 +209,18 @@ func (h *ChatHandler) resolveLiveCatalog(ctx context.Context, conn *models.Provi
 				return nil
 			}
 			out := make([]LiveModel, 0, len(ids))
+			// The bridge serves its wire ids ("lebrel/<model>"). The live
+			// catalog publishes the BARE id, the way the registry catalogue
+			// stores it: the listing composes "<alias>/<model>", so a prefixed
+			// id here would be published doubled — and, worse, the listing
+			// looks the live entry up by the BARE id it composed, so a
+			// prefixed live entry never matched and the model's live
+			// capabilities went missing.
 			for _, id := range ids {
+				id = providers.BareModelID(providers.LebrelID, id)
+				if id == "" {
+					continue
+				}
 				out = append(out, LiveModel{ID: id, Name: id})
 			}
 			return out
