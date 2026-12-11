@@ -171,17 +171,20 @@ func TestPoolUpdateSession(t *testing.T) {
 	pool := NewPool([]Account{testAccount("a@example.com")}, WithClock(pinnedClock(now)))
 	pool.Lock("a@example.com", "expired", now.Add(time.Hour))
 	fresh := map[string]string{"__Secure-lebrel_identity.session_token": "fresh"}
-	if !pool.UpdateSession("a@example.com", fresh) {
+	if !pool.UpdateSession("a@example.com", fresh, now) {
 		t.Fatalf("UpdateSession() reported no such account")
 	}
 	snapshot := pool.Snapshot()
 	if snapshot[0].SessionCookie() != "fresh" {
 		t.Errorf("session cookie = %q, want the fresh one", snapshot[0].SessionCookie())
 	}
+	if got := snapshot[0].SessionUpdatedAt; got != SessionMarker(now) {
+		t.Errorf("the freshness marker = %q, want %q", got, SessionMarker(now))
+	}
 	if got := pool.LockedCount(now); got != 0 {
 		t.Errorf("LockedCount() = %d, want 0 — a fresh session clears the lock", got)
 	}
-	if pool.UpdateSession("missing@example.com", fresh) {
+	if pool.UpdateSession("missing@example.com", fresh, now) {
 		t.Errorf("UpdateSession() reported success for an unknown account")
 	}
 }

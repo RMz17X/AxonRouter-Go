@@ -59,6 +59,12 @@ func AccountFromMap(value any) (Account, bool) {
 		if day, ok := typed["image_day"].(string); ok {
 			account.ImageDay = day
 		}
+		if marker, ok := typed[SessionUpdatedAtField].(string); ok {
+			account.SessionUpdatedAt = marker
+		}
+		if dead, ok := typed[DeadAtField].(string); ok {
+			account.DeadAt = dead
+		}
 		if account.Email == "" {
 			return Account{}, false
 		}
