@@ -1,5 +1,5 @@
 import type { Combo, ModelCaps, ProviderConnection, ProviderNode } from '../../api/client'
-import { getModelCaps, getModelKind, getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from '../../lib/models'
+import { getModelCaps, getModelKind, getModelsByProviderId, PROVIDER_ID_TO_ALIAS, bareModelId } from '../../lib/models'
 import { PROVIDER_CATALOG, isChatProvider } from '../../lib/providers'
 import { parseSearchQuery, matchesSearch } from '../../lib/modelSearchFilter'
 
@@ -148,6 +148,10 @@ export function resolveModelPickerGroups(
       continue
     }
     const alias = catItem.alias || PROVIDER_ID_TO_ALIAS[catItem.id] || catItem.id
+    // The prefix a member is written with. `alias` is the spelling the
+    // dashboard stores rows under (lb for lebrel); the published prefix is the
+    // alias the gateway lists models under, and the two are not always equal.
+    const publishAlias = PROVIDER_ID_TO_ALIAS[catItem.id] || catItem.id
     const rawModels = getModelsByProviderId(catItem.id)
     const hardcodedIds = new Set((rawModels || []).map((m) => m.id))
     const hasHardcoded = (rawModels || []).length > 0
@@ -195,7 +199,7 @@ export function resolveModelPickerGroups(
       models.push({
         id: m.id,
         name: m.name || m.id,
-        value: `${alias}/${m.id}`,
+        value: `${publishAlias}/${bareModelId(catItem.id, m.id, [alias])}`,
         caps: getModelCaps(m.id, m),
         deprecated: isDeprecated(m.id),
         ...creditFields(extras, catItem.id, m.id),
@@ -208,7 +212,7 @@ export function resolveModelPickerGroups(
       models.push({
         id: m.id,
         name: m.name || m.id,
-        value: `${alias}/${m.id}`,
+        value: `${publishAlias}/${bareModelId(catItem.id, m.id, [alias])}`,
         caps: getModelCaps(m.id),
         deprecated: isDeprecated(m.id),
         ...creditFields(extras, catItem.id, m.id),

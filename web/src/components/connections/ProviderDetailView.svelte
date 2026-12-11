@@ -24,7 +24,7 @@
     savePending,
     writeCallback,
   } from '../../lib/oauth-handoff'
-  import { getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from '../../lib/models'
+  import { getModelsByProviderId, PROVIDER_ID_TO_ALIAS, bareModelId, composeModelId } from '../../lib/models'
   import { copyToClipboard } from '../../lib/clipboard'
   import { parseModelIds } from '../../lib/bulk-models'
   import {
@@ -256,6 +256,14 @@
   )
   let allAvailableModels = $derived<ModelItem[]>(
     buildAvailableModels(builtInModels, providerCustomModels)
+  )
+  // The prefix a model id is published under. storageAlias keys the stored
+  // rows (custom / disabled / alias entries); a compatible node publishes under
+  // its own prefix, while a registry provider publishes under the alias the
+  // gateway lists — not always the short alias the dashboard shows (lebrel
+  // renders model ids as lebrel/<model>, while its rows are stored under lb).
+  let publishAlias = $derived(
+    isCompatibleNode ? storageAlias : (PROVIDER_ID_TO_ALIAS[providerId] || storageAlias)
   )
   let disabledModelIdSet = $derived(new Set(disabledModelIds))
   let allAvailableModelsById = $derived(new Map(allAvailableModels.map((model) => [model.id, model])))
@@ -1983,7 +1991,7 @@
   // Model actions
   function copyModelId(modelId: string) {
     const level = resolveThinkingSuffix(modelId)
-    const full = `${storageAlias}/${modelId}${level ? `(${level})` : ''}`
+    const full = `${composeModelId(providerId, modelId, [storageAlias])}${level ? `(${level})` : ''}`
     copyToClipboard(full)
     copiedModelId = modelId
     setTimeout(() => (copiedModelId = null), 2000)
@@ -2001,7 +2009,7 @@
       activeModelTestDetail = null
     }
     try {
-      const res = await api.testModel(`${storageAlias}/${modelId}`)
+      const res = await api.testModel(composeModelId(pid, modelId, [storageAlias]))
       if (pid !== providerId) return
       const verdict = parseModelTestVerdict(res)
       modelTestStatuses[modelId] = verdict.status
@@ -2273,7 +2281,7 @@
     compatibleTesting[modelId] = true
     compatibleTestErrors[modelId] = null
     try {
-      const res = await api.testModel(`${storageAlias}/${modelId}`)
+      const res = await api.testModel(composeModelId(providerId, modelId, [storageAlias]))
       // Kept absent when the server reports nothing, so the latency sort
       // treats it as unmeasured rather than as the fastest model on the list.
       if (res.latencyMs !== undefined) compatibleTestLatency[modelId] = res.latencyMs
@@ -3498,7 +3506,7 @@
               {#each pagedGridModels as model (model.id)}
                 {@const level = resolveThinkingSuffix(model.id)}
                 {@const displayId = `${model.id}${level ? `(${level})` : ''}`}
-                {@const fullModelId = `${storageAlias}/${displayId}`}
+                {@const fullModelId = `${publishAlias}/${bareModelId(providerId, model.id, [storageAlias])}${level ? `(${level})` : ''}`}
                 {@const rowCaps = modelCaps[model.id] ?? model.caps}
                 {@const testStatus = modelTestStatuses[model.id]}
                 {@const isTestingThis = testStatus === 'testing'}
@@ -4202,6 +4210,7 @@
 <AddCustomModelModal
   isOpen={showAddCustomModelModal}
   providerAlias={storageAlias}
+  publishedAlias={publishAlias}
   onClose={() => (showAddCustomModelModal = false)}
   onSave={submitAddCustomModel}
   onBulkSaved={handleBulkModelsSaved}
