@@ -19,6 +19,10 @@ HTTP to that bridge. Everything the bridge did is now in the gateway.
   chunked sealed response. The PoW solver (`internal/lebrel/pow.go`) and the
   signup PRNG arithmetic are transcribed rather than approximated — a PRNG
   that merely looks similar derives salts the server rejects.
+- The request shape is the upstream's too: a `system` message is folded into
+  the user turn that follows it (the upstream answers 400 on a system role),
+  an `assistant` turn becomes a user turn, and the browser identity and every
+  session cookie travel on the wire.
 - The accounts come in from where they were: `POST /api/providers/lebrel/import`
   takes the bridge's own `accounts.jsonl` and turns it into a lebrel
   connection, and the dashboard offers the same import. An account without a
@@ -39,4 +43,8 @@ connection, never off the model.
 The failure vocabulary is the bridge's, so a client's handling does not change
 when the provider stops using a bridge: a model the upstream does not carry is
 a 404, an exhausted pool is a 502 (the reset is at 00:00 UTC and a minute
-would be a lie), and a session that cannot be renewed is a 401.
+would be a lie), and a session that cannot be renewed is a 401. The model
+refusal is recognized by its text rather than by its status, because the
+upstream answers `model_not_allowed` with a 400 — and a model the free
+endpoint does not carry is a property of the model, not of any account, so
+the model is parked and the accounts are left alone.
