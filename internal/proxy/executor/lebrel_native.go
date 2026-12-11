@@ -191,6 +191,10 @@ func lebrelPoolFor(connectionID string, accounts []lebrel.Account) *lebrel.Pool 
 // The comparison is on the credentials alone: the turn counters move as the
 // pool serves, and a counter that moved is not a different account. A
 // connection whose credentials changed gets a fresh pool.
+//
+// The freshness marker and the death mark ARE credentials here: a renewed
+// cookie is a different cookie, and an account that was marked dead must
+// not come back into the rotation because the pool kept the old shape.
 func lebrelCredentialsEqual(a, b []lebrel.Account) bool {
 	if len(a) != len(b) {
 		return false
@@ -200,10 +204,43 @@ func lebrelCredentialsEqual(a, b []lebrel.Account) bool {
 			a[i].APIKey != b[i].APIKey || a[i].SessionCookie() != b[i].SessionCookie() {
 			return false
 		}
+		if a[i].SessionUpdatedAt != b[i].SessionUpdatedAt || a[i].DeadAt != b[i].DeadAt {
+			return false
+		}
 	}
 	return true
 }
 
+// ApplyLebrelPool applies a merged pool to the running gateway's pool.
+//
+// The sync's merge decides which session wins and which accounts are dead;
+// the running pool still holds the old state. Without this the account the
+// sync revived would stay out of the rotation until the next restart, and
+// the pool would keep serving with a cookie the row no longer carries.
+//
+// The turn counters are NOT taken from the merged pool: the running pool
+// is ahead of the row by the turn that is in flight, and the counters are
+// the free allowance. Only the session and the death mark move.
+//
+// It returns how many accounts came back to the rotation.
+func ApplyLebrelPool(connectionID string, accounts []lebrel.Account) int {
+	if connectionID == "" {
+		return 0
+	}
+	lebrelNativeMu.Lock()
+	state, ok := lebrelNativePools[connectionID]
+	lebrelNativeMu.Unlock()
+	if !ok || state == nil {
+		return 0
+	}
+	revived := 0
+	for _, account := range accounts {
+		if state.pool.ApplySession(account.Email, account) {
+			revived++
+		}
+	}
+	return revived
+}
 // LebrelPoolSnapshot returns the running gateway's live pool for a
 // connection, or nil when the connection has no pool.
 //
@@ -252,6 +289,13 @@ func ForgetLebrelPool(connectionID string) {
 //
 // The write is skipped when the counters have not moved, so a busy day does
 // not write the row on every request.
+//
+// The SESSION travels with the counters, and the DEATH MARK with them. The
+// renewed cookie is the credential the account spends its allowance with:
+// a cookie that lives only in the in-memory pool is gone after a restart,
+// and the row then carries the stale cookie the upstream already refused.
+// The death mark is the reason a dead account stays out of the rotation
+// across a restart and a sync.
 func lebrelPersistCounters(req *Request, pool *lebrel.Pool) {
 	if req == nil || req.ConnUpdater == nil || req.ConnectionID == "" {
 		return
@@ -272,7 +316,7 @@ func lebrelPersistCounters(req *Request, pool *lebrel.Pool) {
 		lebrelNativeMu.Unlock()
 		return
 	}
-	if lebrelCountersEqual(state.persisted, current) {
+	if lebrelPersistedEqual(state.persisted, current) {
 		lebrelNativeMu.Unlock()
 		return
 	}
@@ -297,16 +341,19 @@ func lebrelPersistCounters(req *Request, pool *lebrel.Pool) {
 	if !ok {
 		return
 	}
-	// Only the counters move. The credentials stay as the operator's import
-	// left them, so a write can never lose a session cookie. The picture
-	// counters ride along: the two allowances are spent and persisted
-	// independently, and a write that carried only the chat counter would
-	// hand the same 20 pictures out again after a restart.
-	counters := map[string]int{}
-	images := map[string]int{}
+	// The counters, the session and the death mark move; the credentials
+	// the operator imported stay as they were left.
+	//
+	// The picture counters ride along too: the two allowances are spent
+	// and persisted independently, and a write that carried only the chat
+	// counter would hand the same 20 pictures out again after a restart.
+	//
+	// The session is written only when the pool holds a FRESHER cookie
+	// than the row: a write that carried an older cookie back would undo
+	// the renewal the write exists to preserve.
+	live := map[string]lebrel.Account{}
 	for _, account := range current {
-		counters[account.Email] = account.TurnsUsed
-		images[account.Email] = account.ImagesUsed
+		live[account.Email] = account
 	}
 	for _, item := range accounts {
 		entry, ok := item.(map[string]any)
@@ -314,14 +361,42 @@ func lebrelPersistCounters(req *Request, pool *lebrel.Pool) {
 			continue
 		}
 		email, _ := entry["email"].(string)
-		used, ok := counters[email]
+		account, ok := live[email]
 		if !ok {
 			continue
 		}
-		entry["turnsUsed"] = used
-		entry["day"] = accountDay(current, email)
-		entry["imagesUsed"] = images[email]
-		entry["imageDay"] = accountImageDay(current, email)
+		// The row's own account is read BEFORE the entry is rewritten:
+		// the comparison is against what the row holds now.
+		stored, _ := lebrel.AccountFromMap(entry)
+		entry["turnsUsed"] = account.TurnsUsed
+		entry["day"] = account.Day
+		entry["imagesUsed"] = account.ImagesUsed
+		entry["imageDay"] = account.ImageDay
+		// The freshness marker moves only FORWARD. The row may be
+		// ahead of the in-memory pool — a sync wrote a fresher cookie
+		// there — and writing the pool's older marker would make the
+		// row's fresher cookie look old, and a later sync with a
+		// middling cookie would then win it.
+		if account.SessionUpdatedAt != "" &&
+			lebrel.NewerMarker(account.SessionUpdatedAt, stored.SessionUpdatedAt) == account.SessionUpdatedAt {
+			entry[lebrel.SessionUpdatedAtField] = account.SessionUpdatedAt
+		}
+		if account.DeadAt != "" {
+			// The death mark moves only forward too: the newest mark
+			// is the one that describes the account's state.
+			entry[lebrel.DeadAtField] = lebrel.NewerMarker(account.DeadAt, stored.DeadAt)
+		}
+		// A pool without a death mark does NOT clear the row's: the row
+		// may carry a mark the in-memory pool never saw — the pool was
+		// built before the mark was written, or the row was synced
+		// with it. Clearing it here would put a dead account back into
+		// the rotation on the next restart.
+		// The cookie is written only when the pool's is fresher than the
+		// row's. A row without a marker holds an untimed cookie, which is
+		// the oldest of all, so a timed cookie always wins.
+		if lebrel.NewerSession(account, stored) {
+			entry["cookies"] = account.Cookies
+		}
 	}
 	encoded, err := json.Marshal(raw)
 	if err != nil {
@@ -332,29 +407,18 @@ func lebrelPersistCounters(req *Request, pool *lebrel.Pool) {
 	}
 }
 
-// accountDay returns the UTC day an account's counter belongs to.
-func accountDay(accounts []lebrel.Account, email string) string {
-	for _, account := range accounts {
-		if account.Email == email {
-			return account.Day
-		}
-	}
-	return ""
-}
-
-// accountImageDay returns the UTC day an account's picture counter belongs to.
-func accountImageDay(accounts []lebrel.Account, email string) string {
-	for _, account := range accounts {
-		if account.Email == email {
-			return account.ImageDay
-		}
-	}
-	return ""
-}
-
-// lebrelCountersEqual reports whether two account lists carry the same
-// counters.
-func lebrelCountersEqual(a, b []lebrel.Account) bool {
+// lebrelPersistedEqual reports whether two account lists carry the same
+// persisted state.
+//
+// The persisted state is what the connection row holds: the turn counters,
+// the picture counters, the session cookie, the freshness marker and the
+// death mark. A write that would repeat them says nothing new, and skipping
+// it keeps a busy day from writing the row on every request.
+//
+// The comparison is on the CREDENTIALS and the marks, not on the session
+// cookie alone: a renewed cookie changes the value, and a death mark
+// changes the account's state.
+func lebrelPersistedEqual(a, b []lebrel.Account) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -363,8 +427,35 @@ func lebrelCountersEqual(a, b []lebrel.Account) bool {
 			a[i].ImagesUsed != b[i].ImagesUsed || a[i].ImageDay != b[i].ImageDay {
 			return false
 		}
+		if a[i].SessionUpdatedAt != b[i].SessionUpdatedAt || a[i].DeadAt != b[i].DeadAt {
+			return false
+		}
+		if a[i].SessionCookie() != b[i].SessionCookie() {
+			return false
+		}
 	}
 	return true
+}
+
+// lebrelMarkAccountDead takes an account out of the rotation and writes
+// the mark down.
+//
+// The mark is persistent on purpose. An in-memory lock is a pause: it comes
+// back on its own, and the account goes into the rotation with the cookie
+// that could not work. The mark travels with the account in the connection
+// row, so it survives a restart and a sync — and a sync that brings the
+// SAME stale cookie does not bring the account back.
+//
+// The write is the same one the turn counters use, so the row is written
+// once per change and never carries a credential into a log line.
+func lebrelMarkAccountDead(req *Request, pool *lebrel.Pool, email string, at time.Time) {
+	if pool == nil {
+		return
+	}
+	if !pool.MarkDead(email, at) {
+		return
+	}
+	lebrelPersistCounters(req, pool)
 }
 
 // lebrelNativeChat is what one native turn produced.
@@ -414,10 +505,18 @@ func lebrelNativeRun(ctx context.Context, client *http.Client, req *Request, poo
 		if errors.Is(err, lebrel.ErrSessionExpired) && account.Password != "" {
 			fresh, signInErr := lebrel.SignIn(ctx, client, account.Email, account.Password)
 			if signInErr != nil {
-				pool.Lock(account.Email, "re-login failed: "+signInErr.Error(), now.Add(5*time.Minute))
+				// The re-login failed, so the account cannot be renewed
+				// from here: the upstream asks for a human check the
+				// gateway cannot pass. The account is dead, not paused:
+				// a ten-minute lock would put it back into the rotation
+				// with the same cookie that cannot work.
+				lebrelMarkAccountDead(req, pool, account.Email, now)
 				continue
 			}
-			pool.UpdateSession(account.Email, fresh)
+			// The fresh cookie is stamped with the moment it was
+			// issued. The marker is what tells a later sync that this
+			// cookie is newer than the one the Collector holds.
+			pool.UpdateSession(account.Email, fresh, now)
 			result, retryErr := upstream.Chat(ctx, fresh, messages, model, maxTokens)
 			if retryErr == nil {
 				pool.NoteTurn(account.Email, now)
@@ -429,13 +528,22 @@ func lebrelNativeRun(ctx context.Context, client *http.Client, req *Request, poo
 				return nil, err
 			}
 			lastErr = err
+			// The renewed cookie was refused too. The account is dead:
+			// the password does not buy a working session.
+			if errors.Is(err, lebrel.ErrSessionExpired) {
+				lebrelMarkAccountDead(req, pool, account.Email, now)
+				continue
+			}
+		}
+		if errors.Is(err, lebrel.ErrSessionExpired) {
+			// An account without a password cannot be renewed at all, so
+			// the session refusal is final for it.
+			lebrelMarkAccountDead(req, pool, account.Email, now)
+			continue
 		}
 		// The account failed: park it. A session refusal parks the account
 		// for longer than a transient failure.
 		lock := 60 * time.Second
-		if errors.Is(err, lebrel.ErrSessionExpired) {
-			lock = 600 * time.Second
-		}
 		pool.Lock(account.Email, err.Error(), now.Add(lock))
 	}
 	if lastErr == nil {

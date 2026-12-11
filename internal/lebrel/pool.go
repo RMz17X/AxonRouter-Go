@@ -117,6 +117,11 @@ func (p *Pool) Snapshot() []Account {
 // Alive returns how many accounts have turns left today.
 //
 // An account that is locked is still alive: a lock is a pause, not a death.
+//
+// A dead account is NOT alive: its session is the one the upstream refused
+// and its renewal failed, so the turns it still holds cannot be spent. The
+// dashboard's "connected" count has to leave it out, or a pool of dead
+// accounts reads as a pool of working ones.
 func (p *Pool) Alive(now time.Time) int {
 	if p == nil {
 		return 0
@@ -125,6 +130,9 @@ func (p *Pool) Alive(now time.Time) int {
 	defer p.mu.Unlock()
 	count := 0
 	for i := range p.accounts {
+		if p.accounts[i].IsDead() {
+			continue
+		}
 		if !p.accounts[i].Exhausted(now) {
 			count++
 		}
@@ -151,10 +159,14 @@ func (p *Pool) LockedCount(now time.Time) int {
 // Candidates returns the accounts that can serve right now, in round-robin
 // order.
 //
-// An account qualifies when it has turns left today and is not locked. The
-// order starts at the cursor and wraps, so consecutive turns land on
-// consecutive accounts — the bridge's behaviour, and the reason a pool of
-// 35 accounts serves 700 turns a day instead of 20.
+// An account qualifies when it has turns left today, is not locked and is
+// not dead. The order starts at the cursor and wraps, so consecutive turns
+// land on consecutive accounts — the bridge's behaviour, and the reason a
+// pool of 35 accounts serves 700 turns a day instead of 20.
+//
+// A dead account is not a candidate even when it has turns left: its
+// session is the one the upstream refused, and offering it again would
+// burn a turn on a cookie that cannot work.
 func (p *Pool) Candidates(now time.Time) []Account {
 	if p == nil {
 		return nil
@@ -172,6 +184,9 @@ func (p *Pool) Candidates(now time.Time) []Account {
 	usable := make([]int, 0, len(p.accounts))
 	for i := range p.accounts {
 		if p.accounts[i].Exhausted(now) {
+			continue
+		}
+		if p.accounts[i].IsDead() {
 			continue
 		}
 		if st := p.state[p.accounts[i].Email]; st != nil && now.Before(st.lockedUntil) {
@@ -382,7 +397,12 @@ func (p *Pool) UnlockAll() {
 // It is the write path of the re-login: the upstream's cookie is fresh, and
 // the connection row has to carry it so the next turn does not sign in
 // again.
-func (p *Pool) UpdateSession(email string, cookies map[string]string) bool {
+//
+// The moment is the freshness marker the cookie travels with. Without it
+// the renewed cookie would be indistinguishable from an untimed one, and
+// the next sync merge could not tell it apart from the stale cookie it
+// replaced.
+func (p *Pool) UpdateSession(email string, cookies map[string]string, at time.Time) bool {
 	if p == nil {
 		return false
 	}
@@ -392,7 +412,8 @@ func (p *Pool) UpdateSession(email string, cookies map[string]string) bool {
 		if p.accounts[i].Email != email {
 			continue
 		}
-		p.accounts[i].Cookies = cookies
+		p.accounts[i].Cookies = copyCookies(cookies)
+		p.accounts[i].SessionUpdatedAt = SessionMarker(at)
 		if st := p.state[email]; st != nil {
 			st.lockedUntil = time.Time{}
 			st.lastError = ""
@@ -402,4 +423,110 @@ func (p *Pool) UpdateSession(email string, cookies map[string]string) bool {
 		return true
 	}
 	return false
+}
+
+// ApplySession applies the sync's verdict to one account.
+//
+// The merge decided three things about an account: which cookie wins, which
+// moment that cookie was issued, and whether the account is dead. The pool
+// has to serve with that verdict, so all three move here:
+//
+//   - the cookie is adopted when the session is fresher than the one the
+//     account holds. A pool that kept the old cookie would spend a turn on
+//     a cookie the row no longer carries.
+//   - the death mark is applied when the merge carries one. Without this a
+//     pool whose account was still alive would keep serving an account the
+//     merge just killed.
+//   - the account comes back only when the session it is given was issued
+//     AFTER its death mark. The stale cookie that killed it cannot bring
+//     it back.
+//
+// It reports whether the account is back in the rotation.
+func (p *Pool) ApplySession(email string, session Account) bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i := range p.accounts {
+		if p.accounts[i].Email != email {
+			continue
+		}
+		if NewerSession(session, p.accounts[i]) {
+			p.accounts[i].Cookies = copyCookies(session.Cookies)
+			p.accounts[i].SessionUpdatedAt = session.SessionUpdatedAt
+		}
+		if session.DeadAt != "" {
+			// The newest mark wins: the mark that describes the
+			// account's state is the latest one anybody saw.
+			p.accounts[i].DeadAt = NewerMarker(session.DeadAt, p.accounts[i].DeadAt)
+			// A dead account is not a pause: the lock would come
+			// back on its own and put the account back into the
+			// rotation with the same cookie that failed.
+			if st := p.state[email]; st != nil {
+				st.lockedUntil = time.Time{}
+			}
+		}
+		revived := p.accounts[i].Revive(session)
+		if revived {
+			// The account is back: its lock is a pause from the
+			// failure that killed it, and it would keep it out of
+			// the rotation for the rest of the pause.
+			if st := p.state[email]; st != nil {
+				st.lockedUntil = time.Time{}
+				st.lastError = ""
+			}
+		}
+		return revived
+	}
+	return false
+}
+
+// MarkDead takes an account out of the rotation for good.
+//
+// The account's session was refused and could not be renewed, so the
+// cookie it carries cannot work. The mark is stamped onto the account
+// itself, which is what makes it survive a restart and a sync: the mark
+// travels with the account in the connection row.
+//
+// It reports whether the account is in the pool at all.
+func (p *Pool) MarkDead(email string, at time.Time) bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i := range p.accounts {
+		if p.accounts[i].Email != email {
+			continue
+		}
+		p.accounts[i].MarkDead(at)
+		// A dead account is not a pause: the lock would come back on its
+		// own after ten minutes and put the account back into the
+		// rotation with the same cookie that failed.
+		if st := p.state[email]; st != nil {
+			st.lockedUntil = time.Time{}
+		}
+		return true
+	}
+	return false
+}
+
+// DeadCount returns how many accounts are marked dead.
+//
+// It is the count the dashboard and the stats read: a number, never an
+// account and never a credential.
+func (p *Pool) DeadCount() int {
+	if p == nil {
+		return 0
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	count := 0
+	for i := range p.accounts {
+		if p.accounts[i].IsDead() {
+			count++
+		}
+	}
+	return count
 }

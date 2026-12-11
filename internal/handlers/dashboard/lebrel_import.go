@@ -95,7 +95,7 @@ func (h *DashboardHandler) HandleLebrelImportConnection(w http.ResponseWriter, r
 	// other settings.
 	encoded := make([]any, 0, len(usable))
 	for _, account := range usable {
-		encoded = append(encoded, map[string]any{
+		entry := map[string]any{
 			"email":      account.Email,
 			"password":   account.Password,
 			"cookies":    account.Cookies,
@@ -104,7 +104,18 @@ func (h *DashboardHandler) HandleLebrelImportConnection(w http.ResponseWriter, r
 			"day":        account.Day,
 			"imagesUsed": account.ImagesUsed,
 			"imageDay":   account.ImageDay,
-		})
+		}
+		// The freshness marker and the death mark travel with the
+		// account: an imported pool that was synced before carries both,
+		// and dropping them would put a dead account back into the
+		// rotation.
+		if account.SessionUpdatedAt != "" {
+			entry[lebrel.SessionUpdatedAtField] = account.SessionUpdatedAt
+		}
+		if account.DeadAt != "" {
+			entry[lebrel.DeadAtField] = account.DeadAt
+		}
+		encoded = append(encoded, entry)
 	}
 	dataMap := map[string]any{
 		"providerSpecificData": map[string]any{

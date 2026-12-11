@@ -57,6 +57,32 @@ type Account struct {
 	// It is tracked separately from Day so the two allowances roll
 	// independently, but both reset on the same 00:00 UTC boundary.
 	ImageDay string `json:"imageDay,omitempty"`
+	// SessionUpdatedAt is when the session cookie was issued, as an
+	// RFC 3339 moment in UTC.
+	//
+	// It is the freshness marker the merge rules compare on: the gateway
+	// renews a stale cookie itself, and the Collector refreshes the same
+	// accounts on its own schedule. Without the marker there is no way to
+	// tell the fresh cookie from the stale one, and the merge would let
+	// the stale one win.
+	//
+	// An empty marker means "this cookie was never timed" — an import or
+	// a pre-marker row. It is the oldest of all, so a timed cookie always
+	// beats it.
+	SessionUpdatedAt string `json:"sessionUpdatedAt,omitempty"`
+	// DeadAt is when the account was marked dead, as an RFC 3339 moment
+	// in UTC.
+	//
+	// A dead account is one whose session the upstream refused and whose
+	// renewal failed — the upstream asks for a human check the gateway
+	// cannot pass. Retrying it burns turns on a cookie that cannot work,
+	// so the account is taken out of the rotation until a sync brings a
+	// cookie fresher than this mark.
+	//
+	// The mark is a moment and not a flag, because the revival rule needs
+	// the same comparison the session merge uses: only a session fresher
+	// than the death mark brings the account back.
+	DeadAt string `json:"deadAt,omitempty"`
 }
 
 // SessionCookie returns the account's session cookie value, or an empty
@@ -114,6 +140,69 @@ func (a *Account) NoteTurn(now time.Time) {
 	a.TurnsUsed++
 }
 
+// IsDead reports whether the account is marked dead.
+//
+// A dead account is out of the rotation until a sync brings a session
+// fresher than the death mark. The mark is compared on the session's
+// freshness marker, not on the wall clock: a cookie that was issued before
+// the account died is exactly the cookie that could not work.
+func (a *Account) IsDead() bool {
+	if a == nil {
+		return false
+	}
+	return strings.TrimSpace(a.DeadAt) != ""
+}
+
+// DeadSince returns the moment the account was marked dead.
+func (a *Account) DeadSince() time.Time {
+	if a == nil {
+		return time.Time{}
+	}
+	return sessionMarkerTime(a.DeadAt)
+}
+
+// MarkDead stamps the death mark onto the account.
+//
+// The moment is the one the caller observed the failure at, so the mark
+// says when the session died rather than when the write happened.
+func (a *Account) MarkDead(at time.Time) {
+	if a == nil {
+		return
+	}
+	a.DeadAt = SessionMarker(at)
+}
+
+// Revive clears the death mark when a session fresher than it arrives.
+//
+// The rule is the mirror of the session merge: a session issued AFTER the
+// account died is a session the account can work with, so the account comes
+// back. A session that is not fresher leaves the account dead — the stale
+// cookie that killed it cannot bring it back.
+//
+// It reports whether the account came back, so the caller can count the
+// revival without re-reading the account.
+func (a *Account) Revive(session Account) bool {
+	if a == nil {
+		return false
+	}
+	if !a.IsDead() {
+		return false
+	}
+	dead := a.DeadSince()
+	if dead.IsZero() {
+		// A death mark without a readable moment cannot be compared, so
+		// the account stays dead. Guessing "revived" would put the
+		// account back into the rotation with the cookie that failed.
+		return false
+	}
+	fresh := sessionMarkerTime(session.SessionUpdatedAt)
+	if !fresh.After(dead) {
+		return false
+	}
+	a.DeadAt = ""
+	return true
+}
+
 // ImagesRemaining returns how many pictures the account has left today.
 func (a *Account) ImagesRemaining(now time.Time) int {
 	a.RollDay(now)
@@ -167,6 +256,8 @@ func ParseAccountsJSONL(data []byte) ([]Account, error) {
 			Day        string            `json:"day"`
 			ImagesUsed int               `json:"images_used"`
 			ImageDay   string            `json:"image_day"`
+			SessionAt  string            `json:"session_updated_at"`
+			DeadAt     string            `json:"dead_at"`
 		}
 		if err := json.Unmarshal([]byte(trimmed), &raw); err != nil {
 			// A malformed line is skipped rather than fatal: the pool is
@@ -178,14 +269,16 @@ func ParseAccountsJSONL(data []byte) ([]Account, error) {
 			continue
 		}
 		accounts = append(accounts, Account{
-			Email:      email,
-			Password:   raw.Password,
-			Cookies:    raw.Cookies,
-			APIKey:     raw.APIKey,
-			TurnsUsed:  raw.TurnsUsed,
-			Day:        raw.Day,
-			ImagesUsed: raw.ImagesUsed,
-			ImageDay:   raw.ImageDay,
+			Email:            email,
+			Password:         raw.Password,
+			Cookies:          raw.Cookies,
+			APIKey:           raw.APIKey,
+			TurnsUsed:        raw.TurnsUsed,
+			Day:              raw.Day,
+			ImagesUsed:       raw.ImagesUsed,
+			ImageDay:         raw.ImageDay,
+			SessionUpdatedAt: raw.SessionAt,
+			DeadAt:           raw.DeadAt,
 		})
 	}
 	return accounts, nil
@@ -207,6 +300,12 @@ func MarshalAccountsJSONL(accounts []Account) ([]byte, error) {
 			"day":         account.Day,
 			"images_used": account.ImagesUsed,
 			"image_day":   account.ImageDay,
+			// The freshness marker and the death mark travel with the
+			// account: a pool that is handed over and back must not
+			// lose the moment its cookie was issued, nor the verdict
+			// that keeps a dead account out of the rotation.
+			"session_updated_at": account.SessionUpdatedAt,
+			"dead_at":            account.DeadAt,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("lebrel: encode an account: %w", err)

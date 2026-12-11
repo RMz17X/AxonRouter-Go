@@ -138,7 +138,7 @@ func TestPoolUpdateSessionClearsTheImageLock(t *testing.T) {
 	pool := NewPool([]Account{testAccount("a@example.com")}, WithClock(pinnedClock(now)))
 	pool.LockImage("a@example.com", "stale session", now.Add(time.Hour))
 
-	pool.UpdateSession("a@example.com", map[string]string{SessionCookieName: "fresh"})
+	pool.UpdateSession("a@example.com", map[string]string{SessionCookieName: "fresh"}, now)
 
 	if got := pool.ImageCandidates(now); len(got) != 1 {
 		t.Fatalf("ImageCandidates() = %v, want the account back after a fresh session", got)
