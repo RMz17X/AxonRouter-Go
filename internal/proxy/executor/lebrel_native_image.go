@@ -119,7 +119,11 @@ func GenerateLebrelImage(req *Request, prompt, size string, seed int) (*LebrelIm
 				pool.LockImage(account.Email, "re-login failed: "+signInErr.Error(), now.Add(5*time.Minute))
 				continue
 			}
-			pool.UpdateSession(account.Email, fresh)
+			// The fresh cookie is stamped with the moment it was
+			// issued, exactly as the chat lane stamps it: the marker
+			// is what tells a later sync that this cookie is newer
+			// than the one the Collector holds.
+			pool.UpdateSession(account.Email, fresh, now)
 			result, retryErr := upstream.GenerateImage(ctx, fresh, prompt, size, seed)
 			if retryErr == nil {
 				pool.NoteImage(account.Email, now)

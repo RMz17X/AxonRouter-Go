@@ -109,6 +109,18 @@ SESSION_COOKIE_NAMES = (
     "lebrel_identity.session_token",
 )
 
+#: The metadata field that says WHEN the session cookie was issued.
+#:
+#: The gateway renews a stale cookie itself and remembers when it did, and it
+#: keeps the fresher of the two cookies when a sync arrives. A cookie without
+#: a moment cannot be compared with one that has it, so the gateway would
+#: have to take the incoming cookie blindly — and that would undo a renewal
+#: the gateway just made.
+#:
+#: The Collector's refresh writes this field, so it is the moment the cookie
+#: in the Collector was issued. It is a timestamp, never a credential.
+SESSION_REFRESHED_FIELD = "last_refreshed"
+
 #: The free allowance per account per day.
 #:
 #: It is read from the source metadata; this is only the fallback for a
@@ -200,10 +212,28 @@ def read_lebrel_accounts(conn: sqlite3.Connection) -> list[dict]:
                 # own count in place.
                 "imagesUsed": _images_used(meta),
                 "imageDay": _counter_day(meta),
-            }
-        )
+                "sessionUpdatedAt": _session_updated_at(meta),
+            }        )
     accounts.sort(key=lambda account: account["email"])
     return accounts
+
+
+def _session_updated_at(meta: dict) -> str:
+    """When the session cookie was issued, as an RFC 3339 moment in UTC.
+
+    The gateway compares cookies on this moment: it renews a stale cookie
+    itself and remembers when it did, and the merge keeps the fresher of the
+    two. A cookie without a moment is the oldest of all, so a Collector's
+    cookie that carries no moment would lose to anything the gateway timed
+    — including a cookie that is actually older.
+
+    An empty string means "not known": the gateway then treats the cookie as
+    untimed, which is the safe reading.
+    """
+    stamp = _parse_timestamp(meta.get(SESSION_REFRESHED_FIELD))
+    if stamp is None:
+        return ""
+    return stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _session_cookies(raw: object) -> dict[str, str]:

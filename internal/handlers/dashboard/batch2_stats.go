@@ -212,6 +212,13 @@ func computeProviderSummaryStats(conns []*models.ProviderConnection) map[string]
 		switch {
 		case cls.exhausted:
 			stat.Exhausted++
+		case lebrelPoolIsDead(c, now):
+			// A native lebrel pool whose accounts are all dead cannot
+			// serve. The rows are the accounts, so a pool of dead
+			// accounts is not a connected connection: counting it as
+			// one tells the operator a pool that answers nothing is a
+			// working pool.
+			stat.Error++
 		case cls.permanent || cls.accountLock || (!isAnti && cls.modelLock):
 			stat.Error++
 		default:
@@ -288,6 +295,13 @@ func addLebrelPoolStats(stat *providerSummaryStat, c *models.ProviderConnection,
 	}
 	for i := range accounts {
 		stat.Total++
+		if accounts[i].IsDead() {
+			// A dead account cannot serve until a fresher session
+			// arrives through sync: it is an error, never connected.
+			stat.Error++
+			stat.States["error"]++
+			continue
+		}
 		if accounts[i].Exhausted(now) {
 			stat.Exhausted++
 			stat.States["error"]++

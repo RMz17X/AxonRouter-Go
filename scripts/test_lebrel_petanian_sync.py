@@ -49,6 +49,7 @@ def meta(**overrides) -> str:
         "free_turns_per_day": 20,
         "free_turns_left": 20,
         "free_resets_at": "2026-12-11T00:00:00.000Z",
+        "last_refreshed": "2026-12-10T13:14:49.780437+00:00",
     }
     payload.update(overrides)
     return json.dumps(payload)
@@ -222,6 +223,27 @@ class TestReadAccounts(unittest.TestCase):
         accounts = {a["email"]: a for a in self.read()}
         self.assertEqual(
             accounts["a@example.com"]["cookies"], {sync.SESSION_COOKIE: "session-value"}
+        )
+
+    def test_the_session_moment_is_carried(self):
+        # The gateway compares cookies on this moment, so a cookie without
+        # one is the oldest of all and would lose to a stale cookie the
+        # gateway renewed.
+        accounts = {a["email"]: a for a in self.read()}
+        self.assertEqual(
+            accounts["a@example.com"]["sessionUpdatedAt"], "2026-12-10T13:14:49Z"
+        )
+
+    def test_an_unknown_session_moment_is_empty(self):
+        # The metadata without the field says nothing about the cookie's
+        # age, and an empty moment is the safe reading.
+        self.assertEqual(sync._session_updated_at({}), "")
+        self.assertEqual(sync._session_updated_at({"last_refreshed": "nonsense"}), "")
+
+    def test_the_session_moment_is_normalised_to_utc(self):
+        self.assertEqual(
+            sync._session_updated_at({"last_refreshed": "2026-12-11T07:00:00+07:00"}),
+            "2026-12-11T00:00:00Z",
         )
 
     def test_the_database_is_opened_read_only(self):
