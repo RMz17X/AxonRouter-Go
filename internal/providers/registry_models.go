@@ -220,8 +220,10 @@ var ProviderModels = map[string][]string{
 	// The Lebrel bridge publishes the models its free tier currently serves,
 	// under their own upstream ids ("lebrel/<model>"). The catalogue is the
 	// full set the bridge can serve; the live discovery narrows it to what the
-	// bridge reports right now.
-	"lebrel":              {"lebrel/deepseek-v4.1-flash-uncensored", "lebrel/glm-5.3-flash-uncensored", "lebrel/qwen3.8-27b-uncensored"},
+	// bridge reports right now. The picture model is the native lane's: the
+	// gateway serves it from its own session pool, so it is routed by id even
+	// though the bridge cannot answer it.
+	"lebrel":              {"lebrel/deepseek-v4.1-flash-uncensored", "lebrel/glm-5.3-flash-uncensored", "lebrel/qwen3.8-27b-uncensored", "lebrel/picture"},
 	"kiro":                {"claude-opus-5", "claude-opus-5-thinking", "claude-opus-5-agentic", "claude-opus-5-thinking-agentic", "claude-opus-4.8", "claude-opus-4.8-thinking", "claude-opus-4.8-agentic", "claude-opus-4.8-thinking-agentic", "claude-opus-4.7", "claude-opus-4.7-thinking", "claude-opus-4.7-agentic", "claude-opus-4.7-thinking-agentic", "claude-opus-4.5", "claude-opus-4.5-thinking", "claude-opus-4.5-agentic", "claude-opus-4.5-thinking-agentic", "claude-sonnet-5", "claude-sonnet-4.5", "claude-haiku-4.5", "deepseek-3.2", "qwen3-coder-next", "glm-5", "MiniMax-M2.5", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "claude-sonnet-5-thinking", "claude-sonnet-4.5-thinking", "claude-haiku-4.5-thinking", "gpt-5.6-sol-thinking", "gpt-5.6-terra-thinking", "gpt-5.6-luna-thinking", "claude-sonnet-5-agentic", "claude-sonnet-4.5-agentic", "claude-haiku-4.5-agentic", "gpt-5.6-sol-agentic", "gpt-5.6-terra-agentic", "gpt-5.6-luna-agentic", "claude-sonnet-5-thinking-agentic", "claude-sonnet-4.5-thinking-agentic", "claude-haiku-4.5-thinking-agentic", "gpt-5.6-sol-thinking-agentic", "gpt-5.6-terra-thinking-agentic", "gpt-5.6-luna-thinking-agentic"},
 	"kr":                  {"claude-opus-5", "claude-opus-5-thinking", "claude-opus-5-agentic", "claude-opus-5-thinking-agentic", "claude-opus-4.8", "claude-opus-4.8-thinking", "claude-opus-4.8-agentic", "claude-opus-4.8-thinking-agentic", "claude-opus-4.7", "claude-opus-4.7-thinking", "claude-opus-4.7-agentic", "claude-opus-4.7-thinking-agentic", "claude-opus-4.5", "claude-opus-4.5-thinking", "claude-opus-4.5-agentic", "claude-opus-4.5-thinking-agentic", "claude-sonnet-5", "claude-sonnet-4.5", "claude-haiku-4.5", "deepseek-3.2", "qwen3-coder-next", "glm-5", "MiniMax-M2.5", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "claude-sonnet-5-thinking", "claude-sonnet-4.5-thinking", "claude-haiku-4.5-thinking", "gpt-5.6-sol-thinking", "gpt-5.6-terra-thinking", "gpt-5.6-luna-thinking", "claude-sonnet-5-agentic", "claude-sonnet-4.5-agentic", "claude-haiku-4.5-agentic", "gpt-5.6-sol-agentic", "gpt-5.6-terra-agentic", "gpt-5.6-luna-agentic", "claude-sonnet-5-thinking-agentic", "claude-sonnet-4.5-thinking-agentic", "claude-haiku-4.5-thinking-agentic", "gpt-5.6-sol-thinking-agentic", "gpt-5.6-terra-thinking-agentic", "gpt-5.6-luna-thinking-agentic"},
 	"llm7":                {"gpt-5.5", "claude-opus-5", "deepseek-v4-flash", "grok-4.5", "kimi-k3"},
@@ -640,6 +642,12 @@ var ProviderModelKinds = map[string]map[string]string{
 	"nb": {
 		"nanobanana-flash": "image",
 		"nanobanana-pro":   "image",
+	},
+	// The native picture endpoint has no model id of its own; the gateway
+	// routes requests for it under this one, and the kind keeps it out of the
+	// /v1/models LLM list.
+	"lebrel": {
+		"picture": "image",
 	},
 	"nebius": {
 		"Qwen/Qwen3-Embedding-8B": "embedding",

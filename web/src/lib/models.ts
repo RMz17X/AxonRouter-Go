@@ -7006,6 +7006,11 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "id": "lebrel/qwen3.8-27b-uncensored",
       "name": "Qwen 3.8 27B Uncensored (Lebrel)",
       "contextLength": 262144
+    },
+    {
+      "id": "lebrel/picture",
+      "name": "Lebrel Picture (free, 20/day)",
+      "kind": "image"
     }
   ],
   "llm7": [

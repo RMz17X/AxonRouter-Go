@@ -134,12 +134,14 @@ func TestLebrelAliasResolves(t *testing.T) {
 	}
 }
 
-// The catalogue carries the three uncensored models the bridge serves.
+// The catalogue carries the three uncensored chat models the bridge serves,
+// plus the native lane's picture model.
 func TestLebrelModelCatalog(t *testing.T) {
 	want := []string{
 		"lebrel/deepseek-v4.1-flash-uncensored",
 		"lebrel/glm-5.3-flash-uncensored",
 		"lebrel/qwen3.8-27b-uncensored",
+		"lebrel/picture",
 	}
 	models := GetProviderModels(LebrelID)
 	if len(models) != len(want) {
@@ -153,5 +155,12 @@ func TestLebrelModelCatalog(t *testing.T) {
 	// The alias must reach the same catalogue.
 	if got := GetProviderModels(LebrelAlias); len(got) != len(want) {
 		t.Errorf("GetProviderModels(%q) = %v, want the same %d models", LebrelAlias, got, len(want))
+	}
+	// The picture model is an image model, so the LLM list keeps it out.
+	if got := GetProviderModelKind(LebrelID, "picture"); got != "image" {
+		t.Errorf("GetProviderModelKind(%q, picture) = %q, want image", LebrelID, got)
+	}
+	if got := GetProviderModelKind(LebrelAlias, "picture"); got != "image" {
+		t.Errorf("GetProviderModelKind(%q, picture) = %q, want image — the alias must resolve", LebrelAlias, got)
 	}
 }
