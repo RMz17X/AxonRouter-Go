@@ -47,6 +47,18 @@ func AccountFromMap(value any) (Account, bool) {
 		if day, ok := typed["day"].(string); ok {
 			account.Day = day
 		}
+		if images, ok := jsonNumber(typed["imagesUsed"]); ok {
+			account.ImagesUsed = images
+		}
+		if images, ok := jsonNumber(typed["images_used"]); ok {
+			account.ImagesUsed = images
+		}
+		if day, ok := typed["imageDay"].(string); ok {
+			account.ImageDay = day
+		}
+		if day, ok := typed["image_day"].(string); ok {
+			account.ImageDay = day
+		}
 		if account.Email == "" {
 			return Account{}, false
 		}

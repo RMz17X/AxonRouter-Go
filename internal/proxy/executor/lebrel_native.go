@@ -298,10 +298,15 @@ func lebrelPersistCounters(req *Request, pool *lebrel.Pool) {
 		return
 	}
 	// Only the counters move. The credentials stay as the operator's import
-	// left them, so a write can never lose a session cookie.
+	// left them, so a write can never lose a session cookie. The picture
+	// counters ride along: the two allowances are spent and persisted
+	// independently, and a write that carried only the chat counter would
+	// hand the same 20 pictures out again after a restart.
 	counters := map[string]int{}
+	images := map[string]int{}
 	for _, account := range current {
 		counters[account.Email] = account.TurnsUsed
+		images[account.Email] = account.ImagesUsed
 	}
 	for _, item := range accounts {
 		entry, ok := item.(map[string]any)
@@ -315,6 +320,8 @@ func lebrelPersistCounters(req *Request, pool *lebrel.Pool) {
 		}
 		entry["turnsUsed"] = used
 		entry["day"] = accountDay(current, email)
+		entry["imagesUsed"] = images[email]
+		entry["imageDay"] = accountImageDay(current, email)
 	}
 	encoded, err := json.Marshal(raw)
 	if err != nil {
@@ -335,6 +342,16 @@ func accountDay(accounts []lebrel.Account, email string) string {
 	return ""
 }
 
+// accountImageDay returns the UTC day an account's picture counter belongs to.
+func accountImageDay(accounts []lebrel.Account, email string) string {
+	for _, account := range accounts {
+		if account.Email == email {
+			return account.ImageDay
+		}
+	}
+	return ""
+}
+
 // lebrelCountersEqual reports whether two account lists carry the same
 // counters.
 func lebrelCountersEqual(a, b []lebrel.Account) bool {
@@ -342,7 +359,8 @@ func lebrelCountersEqual(a, b []lebrel.Account) bool {
 		return false
 	}
 	for i := range a {
-		if a[i].Email != b[i].Email || a[i].TurnsUsed != b[i].TurnsUsed || a[i].Day != b[i].Day {
+		if a[i].Email != b[i].Email || a[i].TurnsUsed != b[i].TurnsUsed || a[i].Day != b[i].Day ||
+			a[i].ImagesUsed != b[i].ImagesUsed || a[i].ImageDay != b[i].ImageDay {
 			return false
 		}
 	}

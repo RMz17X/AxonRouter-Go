@@ -37,6 +37,12 @@ var (
 		"all_accounts_exhausted",
 		"all accounts are exhausted",
 		"all lebrel accounts are exhausted",
+		// The picture lane's own vocabulary: the daily picture allowance
+		// (20/day/account) is spent on every account in the pool. It is the
+		// same condition as the chat turns being spent — the reset is at
+		// 00:00 UTC either way — so it is classified the same way.
+		"pictures_day_used",
+		"all lebrel accounts are out of pictures",
 	}
 
 	// The bridge refused our credential: the bridge key does not match the

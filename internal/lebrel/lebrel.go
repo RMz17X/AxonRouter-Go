@@ -54,6 +54,10 @@ const (
 	IdentityPath = "/api/identity"
 	// FreeAllowancePath reports the account's remaining free turns.
 	FreeAllowancePath = "/api/account/free-allowance"
+	// ImagePath is the free picture endpoint. It spends the daily picture
+	// allowance (20/day, separate from the chat turns) and answers with a
+	// base64 data URI. It is plain JSON, unlike the encrypted chat path.
+	ImagePath = "/api/hub/picture"
 )
 
 // SessionCookieName is the upstream's session cookie name.
@@ -92,6 +96,14 @@ const (
 // CatalogueModels lists the free-tier models in the order the upstream
 // publishes them.
 var CatalogueModels = []string{ModelDeepSeek, ModelGLM, ModelQwen}
+
+// ModelImage is the image model the free picture endpoint serves.
+//
+// The picture endpoint takes no model: it has one engine. The id exists so the
+// gateway can route `/v1/images/generations` requests and list the model in the
+// dashboard, exactly like the other image providers. The wire model id the
+// upstream receives is not this string — the endpoint ignores it.
+const ModelImage = "lebrel/picture"
 
 // MaxTokensLimit is the ceiling the upstream's chat endpoint accepts.
 const MaxTokensLimit = 4096

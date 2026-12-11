@@ -151,12 +151,14 @@ func (h *DashboardHandler) HandleLebrelSyncConnection(w http.ResponseWriter, r *
 	encoded := make([]any, 0, len(merged))
 	for _, account := range merged {
 		encoded = append(encoded, map[string]any{
-			"email":     account.Email,
-			"password":  account.Password,
-			"cookies":   account.Cookies,
-			"apiKey":    account.APIKey,
-			"turnsUsed": account.TurnsUsed,
-			"day":       account.Day,
+			"email":      account.Email,
+			"password":   account.Password,
+			"cookies":    account.Cookies,
+			"apiKey":     account.APIKey,
+			"turnsUsed":  account.TurnsUsed,
+			"day":        account.Day,
+			"imagesUsed": account.ImagesUsed,
+			"imageDay":   account.ImageDay,
 		})
 	}
 	dataStr, err := json.Marshal(map[string]any{
@@ -277,19 +279,43 @@ func (h *DashboardHandler) lebrelSyncMergeCounters(connectionID string,
 
 	merged := make([]lebrel.Account, 0, len(incoming))
 	for _, account := range incoming {
-		candidates := []lebrelCounter{{day: account.Day, used: account.TurnsUsed}}
-		if prior, ok := stored[account.Email]; ok {
-			candidates = append(candidates, lebrelCounter{day: prior.Day, used: prior.TurnsUsed})
+		prior, hasStored := stored[account.Email]
+		liveAccount, hasLive := live[account.Email]
+		var storedPtr, livePtr *lebrel.Account
+		if hasStored {
+			storedPtr = &prior
 		}
-		if prior, ok := live[account.Email]; ok {
-			candidates = append(candidates, lebrelCounter{day: prior.Day, used: prior.TurnsUsed})
+		if hasLive {
+			livePtr = &liveAccount
 		}
-		day, used := lebrelCounterMax(candidates)
-		account.Day = day
-		account.TurnsUsed = used
-		merged = append(merged, account)
+		merged = append(merged, lebrelMergeAccountCounters(account, storedPtr, livePtr))
 	}
 	return merged, existing != nil
+}
+
+// lebrelMergeAccountCounters folds one account's chat and picture counters over
+// the stored row and the live pool.
+//
+// The two allowances are merged independently, because the upstream meters
+// them independently: a source that only knows the chat counter must not drag
+// the picture counter backwards, and the reverse. Both follow the same rule —
+// the newest day wins, and on that day the highest count wins — so a source
+// with no reading of one allowance (an empty day, zero used) never overrides a
+// day the gateway has actually spent.
+func lebrelMergeAccountCounters(account lebrel.Account, stored, live *lebrel.Account) lebrel.Account {
+	chat := []lebrelCounter{{day: account.Day, used: account.TurnsUsed}}
+	pictures := []lebrelCounter{{day: account.ImageDay, used: account.ImagesUsed}}
+	if stored != nil {
+		chat = append(chat, lebrelCounter{day: stored.Day, used: stored.TurnsUsed})
+		pictures = append(pictures, lebrelCounter{day: stored.ImageDay, used: stored.ImagesUsed})
+	}
+	if live != nil {
+		chat = append(chat, lebrelCounter{day: live.Day, used: live.TurnsUsed})
+		pictures = append(pictures, lebrelCounter{day: live.ImageDay, used: live.ImagesUsed})
+	}
+	account.Day, account.TurnsUsed = lebrelCounterMax(chat)
+	account.ImageDay, account.ImagesUsed = lebrelCounterMax(pictures)
+	return account
 }
 
 // lebrelCounter is one account's turn counter and the day it belongs to.
