@@ -66,6 +66,11 @@ func NormalizeMessages(messages []Message) []Message {
 // The content of a message may be a string or an array of content parts;
 // the array's text parts are joined with newlines. Anything that is neither
 // is read as an empty string.
+//
+// The roles are folded by NormalizeMessages afterwards, because the upstream
+// answers 400 on a `system` role and has no assistant role to replay into.
+// Folding here rather than at the caller is what keeps the rule on the path
+// that actually runs: a helper that no request reaches is not a rule.
 func NormalizeOpenAIMessages(raw []jsontext.Value) []Message {
 	out := make([]Message, 0, len(raw))
 	for _, item := range raw {
@@ -78,7 +83,7 @@ func NormalizeOpenAIMessages(raw []jsontext.Value) []Message {
 		}
 		out = append(out, Message{Role: msg.Role, Content: flattenContent(msg.Content)})
 	}
-	return out
+	return NormalizeMessages(out)
 }
 
 // flattenContent renders a message's content as text.
