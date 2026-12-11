@@ -965,6 +965,18 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 					continue
 				}
 			}
+			// Native Lebrel: the gateway's own session pool serves the free
+			// picture endpoint. A bridge connection reports "not handled" and
+			// falls through to the generic combo forward below, unchanged.
+			if isImageEndpoint(endpoint) && providers.ResolveAlias(subInfo.Provider) == providers.LebrelID {
+				if handled, err := h.handleLebrelImage(w, r, body, subInfo); handled {
+					if err == nil {
+						return
+					}
+					lastErr = err.Error()
+					continue
+				}
+			}
 			if (endpoint == "/v1/audio/transcriptions" || endpoint == "/audio/transcriptions") && (subInfo.Provider == "antigravity" || subInfo.Provider == "ag") {
 				if err := h.handleAntigravitySTT(w, r, body, subInfo); err == nil {
 					return
@@ -1211,6 +1223,17 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 			handlerutil.WriteJSONError(w, http.StatusBadGateway, err.Error())
 		}
 		return
+	}
+	// Native Lebrel: the gateway's own session pool serves the free picture
+	// endpoint. A bridge connection reports "not handled" and the generic
+	// forward below serves it exactly as before.
+	if isImageEndpoint(endpoint) && providers.ResolveAlias(modelInfo.Provider) == providers.LebrelID {
+		if handled, err := h.handleLebrelImage(w, r, body, modelInfo); handled {
+			if err != nil {
+				writeLebrelImageError(w, err)
+			}
+			return
+		}
 	}
 	if (endpoint == "/v1/videos/generations" || endpoint == "/videos/generations") && (modelInfo.Provider == "grok-web" || modelInfo.Provider == "gw") {
 		if err := h.handleGrokWebVideo(w, r, body, modelInfo); err != nil {
