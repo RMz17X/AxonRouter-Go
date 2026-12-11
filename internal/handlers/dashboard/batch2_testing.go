@@ -4,7 +4,6 @@ import (
 	json "encoding/json/v2"
 	"io"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -20,14 +19,12 @@ import (
 // runs against /api/providers/{id}/test).
 
 // pingFullModel resolves the provider alias and prefixes the model the way
-// the AxonRouter routes do: unless the model already starts with the
-// alias prefix, the full id is "<alias>/<model>".
+// the AxonRouter routes do: the full id is the published "<alias>/<model>",
+// with any provider qualifier the model already carries collapsed so a
+// catalogue id stored as lebrel/<model> is not pinged as lebrel/lebrel/<model>.
 func pingFullModel(providerID, model string) (alias, fullModel string) {
-	alias = providers.GetProviderAlias(providerID)
-	if strings.HasPrefix(model, alias+"/") {
-		return alias, model
-	}
-	return alias, alias + "/" + model
+	alias = providers.PublishedAlias(providerID)
+	return alias, providers.ComposeModelID(providerID, model)
 }
 
 type testModelResponse struct {

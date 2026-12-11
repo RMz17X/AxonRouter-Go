@@ -22,13 +22,19 @@
     isOpen: boolean
     /** Storage alias of the provider (e.g. "oc") — used to strip the alias prefix and to test. */
     providerAlias: string
+    /**
+     * Prefix the gateway publishes this provider's models under when it differs
+     * from the storage alias (lebrel stores rows under "lb", lists "lebrel/…").
+     * A paste either spelling is stripped; the test request uses it.
+     */
+    publishedAlias?: string
     onSave: (modelId: string, caps: ModelCaps, limits: ModelLimits) => Promise<void> | void
     /** Called after a bulk save, so the parent reloads the list the paste changed. */
     onBulkSaved?: () => void
     onClose: () => void
   }
 
-  let { isOpen, providerAlias, onSave, onBulkSaved, onClose }: Props = $props()
+  let { isOpen, providerAlias, publishedAlias = providerAlias, onSave, onBulkSaved, onClose }: Props = $props()
 
   // Port of CAPACITY_META (upstream shared/constants/models.js).
   const CAPACITY_META: Record<string, { label: string; desc: string }> = {
@@ -58,7 +64,7 @@
   let bulkResult = $state<{ added: string[]; skipped: Array<{ id: string; reason: string; code: string }> } | null>(
     null,
   )
-  let plan = $derived(parseModelIds(modelId, providerAlias))
+  let plan = $derived(parseModelIds(modelId, [providerAlias, publishedAlias]))
   // More than one id, or something the paste half-failed on: either way the answer is a
   // list, so the list is shown before anything is written.
   let isPaste = $derived(plan.ids.length > 1 || plan.duplicates.length > 0 || plan.invalid.length > 0)
@@ -92,8 +98,12 @@
 
   /** Strip provider's own alias prefix (e.g. "cc/model" -> "model" for cc provider). */
   function stripAlias(id: string): string {
-    const prefix = `${providerAlias}/`
-    return id.startsWith(prefix) ? id.slice(prefix.length) : id
+    for (const alias of [providerAlias, publishedAlias]) {
+      if (!alias) continue
+      const prefix = `${alias}/`
+      if (id.startsWith(prefix) && id.length > prefix.length) return id.slice(prefix.length)
+    }
+    return id
   }
 
   let cleanId = $derived(plan.ids.length === 1 ? plan.ids[0] : stripAlias(modelId.trim()))
@@ -103,7 +113,7 @@
     testStatus = 'testing'
     testError = ''
     try {
-      const data = await api.testModel(`${providerAlias}/${cleanId}`)
+      const data = await api.testModel(`${publishedAlias}/${cleanId}`)
       testStatus = data.ok ? 'ok' : 'error'
       testError = data.error || ''
     } catch (err) {

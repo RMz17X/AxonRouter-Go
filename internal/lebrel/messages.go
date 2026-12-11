@@ -165,13 +165,22 @@ func ModelFromBody(body []byte) (string, error) {
 }
 
 // NormalizeModel puts a model id into the upstream's own form.
+//
+// The upstream serves the free models under their full `lebrel/…` id, so a
+// bare model name is prefixed and a prefixed one is left alone. A legacy id
+// that arrived already doubled (lebrel/lebrel/…) is collapsed to one prefix:
+// the second level was a composition bug on our side, not an upstream id.
 func NormalizeModel(model string) string {
 	trimmed := strings.TrimSpace(model)
 	if trimmed == "" {
 		return ""
 	}
-	if strings.HasPrefix(trimmed, "lebrel/") {
-		return trimmed
+	for {
+		rest, ok := strings.CutPrefix(trimmed, "lebrel/")
+		if !ok || rest == "" {
+			break
+		}
+		trimmed = rest
 	}
 	return "lebrel/" + trimmed
 }

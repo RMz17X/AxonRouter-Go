@@ -385,6 +385,13 @@ func (h *DashboardHandler) smartComboCandidates(ctx context.Context) ([]smart.Ca
 			knownAlias[alias] = true
 		}
 	}
+	// Resolution aliases resolve to a real provider too (lb -> lebrel,
+	// ag -> antigravity). The dashboard stores a provider's custom-model rows
+	// under the alias it shows (storageAlias), so without these the rows of a
+	// provider whose display alias is short would read as orphans.
+	for alias := range providers.ProviderAliasMap {
+		knownAlias[alias] = true
+	}
 
 	out := make([]smart.Candidate, 0, 256)
 	for providerID := range active {
@@ -398,10 +405,15 @@ func (h *DashboardHandler) smartComboCandidates(ctx context.Context) ([]smart.Ca
 			if _, isOff := off[modelID]; isOff {
 				live = false
 			}
+			bare := providers.BareModelID(providerID, modelID)
+			altID := providerID + "/" + bare
+			if altID == providers.ComposeModelID(providerID, modelID) {
+				altID = ""
+			}
 			out = append(out, smart.Candidate{
-				ID:      alias + "/" + modelID,
-				Bare:    modelID,
-				AltID:   providerID + "/" + modelID,
+				ID:      providers.ComposeModelID(providerID, modelID),
+				Bare:    bare,
+				AltID:   altID,
 				Kind:    registryModelKind(providerID, modelID),
 				Addable: live,
 				Live:    live,
@@ -456,10 +468,11 @@ func (h *DashboardHandler) smartComboCandidates(ctx context.Context) ([]smart.Ca
 		if _, isOff := disabled[nodeID][modelID]; isOff {
 			live = false
 		}
+		bare := providers.BareModelID(alias, modelID)
 		out = append(out, smart.Candidate{
-			ID:      alias + "/" + modelID,
-			Bare:    modelID,
-			AltID:   lo.Ternary(nodeID != alias, nodeID+"/"+modelID, ""),
+			ID:      providers.ComposeModelID(alias, modelID),
+			Bare:    bare,
+			AltID:   lo.Ternary(nodeID != alias, nodeID+"/"+bare, ""),
 			Kind:    customModelKind(mtype),
 			Addable: live && aliasReachable(alias, active, prefixToNode),
 			Live:    live,

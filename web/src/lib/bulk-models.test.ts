@@ -99,3 +99,20 @@ describe('summarizeBulkModels', () => {
     assert.strictEqual(summarizeBulkModels(parseModelIds('a,b'), 2), '2 added')
   })
 })
+
+describe('parseModelIds: several alias qualifiers', () => {
+  it('strips the published alias when the storage alias differs', () => {
+    const out = parseModelIds('lebrel/deepseek-v4.1-flash-uncensored,glm-5.3', ['lb', 'lebrel'])
+    assert.deepStrictEqual(out.ids, ['deepseek-v4.1-flash-uncensored', 'glm-5.3'])
+  })
+
+  it('collapses a legacy doubled qualifier', () => {
+    const out = parseModelIds('lb/lebrel/deepseek-v4.1-flash-uncensored', ['lb', 'lebrel'])
+    assert.deepStrictEqual(out.ids, ['deepseek-v4.1-flash-uncensored'])
+  })
+
+  it('a single string alias still works', () => {
+    const out = parseModelIds('nara/glm-5.3', 'nara')
+    assert.deepStrictEqual(out.ids, ['glm-5.3'])
+  })
+})

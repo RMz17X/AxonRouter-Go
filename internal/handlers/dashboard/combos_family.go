@@ -99,7 +99,7 @@ func (h *DashboardHandler) usableModelFamilies(ctx context.Context) (map[string]
 			if !isUsableChatModel(providerID, modelID, disabled[alias]) {
 				continue
 			}
-			key := alias + "/" + modelID
+			key := providers.ComposeModelID(providerID, modelID)
 			family := modelFamily(modelID)
 			groups[family] = appendUnique(groups[family], key)
 		}
@@ -108,7 +108,7 @@ func (h *DashboardHandler) usableModelFamilies(ctx context.Context) (map[string]
 	// its family too, so a hand-added gateway model can backstop the catalog.
 	for _, key := range custom {
 		alias, model := splitAliasModel(key)
-		groups[modelFamily(model)] = appendUnique(groups[modelFamily(model)], alias+"/"+model)
+		groups[modelFamily(model)] = appendUnique(groups[modelFamily(model)], providers.ComposeModelID(alias, model))
 	}
 
 	for family := range groups {
@@ -264,11 +264,11 @@ func (h *DashboardHandler) customLLMModels() ([]string, error) {
 			if alias == "" {
 				alias = parts[0]
 			}
-			out = append(out, alias+"/"+entry.ID)
+			out = append(out, providers.ComposeModelID(alias, entry.ID))
 			continue
 		}
 		if parts[0] != "" && parts[1] != "" {
-			out = append(out, parts[0]+"/"+parts[1])
+			out = append(out, providers.ComposeModelID(parts[0], parts[1]))
 		}
 	}
 	sort.Strings(out)

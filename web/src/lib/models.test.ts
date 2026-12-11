@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { getModelsByProviderId, PROVIDER_ID_TO_ALIAS, PROVIDER_MODELS } from './models'
+import { bareModelId, composeModelId, getModelsByProviderId, PROVIDER_ID_TO_ALIAS, PROVIDER_MODELS } from './models'
 import { PROVIDER_CATALOG, __setProviderCatalogForTest } from './providers'
 import { parseProviderRegistry } from './providers.registry-test'
 import { readFileSync } from 'node:fs'
@@ -131,3 +131,39 @@ describe('keyless live catalogs', () => {
   })
 })
 
+
+// The dashboard renders, copies and probes model ids, so it composes the same
+// published form the gateway lists. A registry catalog id that already carries
+// its provider prefix used to be joined onto the alias again
+// (`lebrel/lebrel/…`, `fal/fal-ai/…`), and the storage alias differs from the
+// published one (`lb` vs `lebrel`), so both have to be accounted for.
+describe('published model ids', () => {
+  it('collapses a catalogue id that already carries the provider prefix', () => {
+    expect(composeModelId('lebrel', 'lebrel/deepseek-v4.1-flash-uncensored')).toBe(
+      'lebrel/deepseek-v4.1-flash-uncensored',
+    )
+    expect(composeModelId('fal-ai', 'fal-ai/flux/dev')).toBe('fal/flux/dev')
+    expect(composeModelId('nvidia', 'nvidia/nemotron-3-ultra-550b-a55b')).toBe(
+      'nvidia/nemotron-3-ultra-550b-a55b',
+    )
+  })
+
+  it('publishes under the display alias, not the storage alias', () => {
+    expect(PROVIDER_ID_TO_ALIAS.lebrel).toBe('lebrel')
+    expect(composeModelId('lebrel', 'lebrel/glm-5.3-flash-uncensored', ['lb'])).toBe(
+      'lebrel/glm-5.3-flash-uncensored',
+    )
+  })
+
+  it('strips a legacy doubled id down to the bare model', () => {
+    expect(bareModelId('lebrel', 'lb/lebrel/lebrel/deepseek-v4.1-flash-uncensored', ['lb'])).toBe(
+      'deepseek-v4.1-flash-uncensored',
+    )
+  })
+
+  it('keeps another provider namespace intact', () => {
+    expect(composeModelId('openrouter', 'openai/gpt-4o-mini-tts')).toBe(
+      'openrouter/openai/gpt-4o-mini-tts',
+    )
+  })
+})

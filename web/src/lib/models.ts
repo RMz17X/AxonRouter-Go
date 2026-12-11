@@ -8063,6 +8063,45 @@ export function getModelsByProviderId(providerId: string): ProviderModel[] {
   return PROVIDER_MODELS[providerId] || PROVIDER_MODELS[alias] || [];
 }
 
+/**
+ * bareModelId removes a provider's own qualifier from the front of a model id,
+ * so the published form carries exactly one prefix. A registry catalog id can
+ * already start with the provider prefix (`lebrel/deepseek-…`,
+ * `fal-ai/flux/…`); joining the alias onto it again rendered `lebrel/lebrel/…`.
+ *
+ * `extra` carries qualifiers this module cannot derive from the provider id
+ * table — a connection's custom prefix, or the alias the dashboard stores
+ * models under (`lb` for lebrel). Mirrors the Go providers.BareModelID.
+ */
+export function bareModelId(providerId: string, modelId: string, extra: string[] = []): string {
+  const qualifiers = new Set<string>([PROVIDER_ID_TO_ALIAS[providerId], providerId])
+  for (const q of extra) qualifiers.add(q)
+  let bare = modelId.trim()
+  // A legacy id can carry the same qualifier more than once; a handful of
+  // levels is the most a real id nests, and the bound keeps a malformed paste
+  // from looping.
+  for (let depth = 0; depth < 4; depth++) {
+    let stripped = false
+    for (const q of qualifiers) {
+      if (!q) continue
+      const prefix = `${q}/`
+      if (bare.startsWith(prefix) && bare.length > prefix.length) {
+        bare = bare.slice(prefix.length)
+        stripped = true
+        break
+      }
+    }
+    if (!stripped) break
+  }
+  return bare
+}
+
+/** composeModelId is the published id: `<display alias>/<bare model>`. */
+export function composeModelId(providerId: string, modelId: string, extra: string[] = []): string {
+  const alias = PROVIDER_ID_TO_ALIAS[providerId] || providerId
+  return `${alias}/${bareModelId(providerId, modelId, extra)}`
+}
+
 export function getModelKind(m: unknown, fallback = "llm"): string {
   if (m && typeof m === "object") {
     const obj = m as { kind?: unknown; type?: unknown };

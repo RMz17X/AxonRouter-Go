@@ -34,15 +34,19 @@ const INVALID_PATTERN = /[|"'`\\<>]/
  *
  * `alias` strips a leading "<alias>/" from each id, so a paste from a page that
  * already wrote the addresses ("nara/glm-5.3") lands the same rows as a paste of
- * bare ids — the single-id field does the same with stripAlias.
+ * bare ids — the single-id field does the same with stripAlias. It accepts more
+ * than one qualifier because a provider's storage alias and its published alias
+ * differ (lebrel stores rows under "lb" but lists models as "lebrel/<model>"),
+ * and a paste may carry either — or the legacy doubled form.
  */
-export function parseModelIds(input: string, alias?: string): BulkModelsResult {
+export function parseModelIds(input: string, alias?: string | readonly string[]): BulkModelsResult {
   const result: BulkModelsResult = { ids: [], duplicates: [], invalid: [] }
   if (typeof input !== 'string' || input.trim() === '') {
     return result
   }
 
-  const prefix = alias ? `${alias}/` : ''
+  const aliases = typeof alias === 'string' ? [alias] : (alias ?? [])
+  const prefixes = aliases.filter((a) => a).map((a) => `${a}/`)
   const seen = new Set<string>()
   // A rejected id is reported once even when the operator pasted it repeatedly:
   // the list is a set of problems to fix, not a transcript.
@@ -51,10 +55,14 @@ export function parseModelIds(input: string, alias?: string): BulkModelsResult {
   for (const raw of input.split(SEPARATORS)) {
     let id = raw.trim()
     if (id === '') continue
-    if (prefix && id.startsWith(prefix)) {
+    // Strip each matching qualifier once, repeating so a legacy doubled id
+    // ("lb/lebrel/model") lands the bare model like a clean paste does.
+    for (let depth = 0; depth < 4 && id !== ''; depth++) {
+      const prefix = prefixes.find((p) => id.startsWith(p) && id.length > p.length)
+      if (!prefix) break
       id = id.slice(prefix.length).trim()
-      if (id === '') continue
     }
+    if (id === '') continue
 
     if (
       id.length > 200 ||

@@ -702,7 +702,7 @@ func (h *ChatHandler) appendConnectionModels(
 				limit = func(int) *int { return nil }
 			}
 		}
-		fullID := outputAlias + "/" + modelID
+		fullID := outputAlias + "/" + providers.BareModelID(providerID, modelID, outputAlias, staticAlias)
 		if seen[fullID] {
 			continue
 		}
@@ -868,7 +868,10 @@ func appendNoAuthCatalogModels(
 
 // appendStaticModel emits one static-registry entry (fresh-install path).
 func appendStaticModel(data []ModelInfoObject, seen map[string]bool, alias, modelID string) []ModelInfoObject {
-	fullID := alias + "/" + modelID
+	// The catalogue id can already carry the provider prefix (lebrel/…,
+	// fal-ai/…), so the published id is composed from the bare model rather
+	// than by joining the alias onto whatever the catalogue happens to hold.
+	fullID := providers.ComposeModelID(alias, modelID)
 	if seen[fullID] {
 		return data
 	}
@@ -886,7 +889,7 @@ func appendStaticModel(data []ModelInfoObject, seen map[string]bool, alias, mode
 	return append(data, ModelInfoObject{
 		ID:                  fullID,
 		Object:              "model",
-		OwnedBy:             alias,
+		OwnedBy:             providers.PublishedAlias(alias),
 		Capabilities:        &caps,
 		ContextLength:       optionalTokenLimit(ctxLen),
 		MaxCompletionTokens: optionalTokenLimit(maxOut),
@@ -942,7 +945,7 @@ func (h *ChatHandler) appendLooseCustomModels(
 			h.registerCustomModelCaps(prefix, providerID, cm)
 			// Upstream filters custom rows on their own `type` only — the id
 			// heuristic is never applied to a custom model.
-			fullID := prefix + "/" + cm.ID
+			fullID := prefix + "/" + providers.BareModelID(providerID, cm.ID, prefix)
 			if seen[fullID] {
 				continue
 			}

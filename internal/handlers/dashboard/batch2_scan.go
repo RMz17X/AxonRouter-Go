@@ -46,14 +46,8 @@ type scanWithdrawn struct {
 // A non-nil withdrawn result aborts the whole scan (AxonRouter throws
 // FreeTierWithdrawnError out of the probe loop).
 func (h *DashboardHandler) probeScanCandidate(ctx context.Context, origin, providerID, alias string, candidate any, pool []*models.ProviderConnection) (map[string]any, *scanWithdrawn) {
-	modelID := scanCandidateID(candidate)
-	for _, prefix := range []string{providerID + "/", alias + "/"} {
-		if strings.HasPrefix(modelID, prefix) {
-			modelID = strings.TrimPrefix(modelID, prefix)
-			break
-		}
-	}
-	fullModel := alias + "/" + modelID
+	modelID := providers.BareModelID(providerID, scanCandidateID(candidate), alias)
+	fullModel := providers.ComposeModelID(providerID, modelID)
 	name := scanCandidateName(candidate)
 
 	connName := func(c *models.ProviderConnection) any {

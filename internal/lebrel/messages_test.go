@@ -127,6 +127,8 @@ func TestModelFromBody(t *testing.T) {
 	}{
 		{name: "a bare model is prefixed", body: `{"model":"deepseek-v4.1-flash-uncensored"}`, want: "lebrel/deepseek-v4.1-flash-uncensored"},
 		{name: "a prefixed model passes through", body: `{"model":"lebrel/deepseek-v4.1-flash-uncensored"}`, want: "lebrel/deepseek-v4.1-flash-uncensored"},
+		{name: "a doubled prefix is collapsed", body: `{"model":"lebrel/lebrel/deepseek-v4.1-flash-uncensored"}`, want: "lebrel/deepseek-v4.1-flash-uncensored"},
+		{name: "a tripled prefix is collapsed", body: `{"model":"lebrel/lebrel/lebrel/glm-5.3-flash-uncensored"}`, want: "lebrel/glm-5.3-flash-uncensored"},
 		{name: "the name is trimmed", body: `{"model":"  lebrel/glm-5.3-flash-uncensored  "}`, want: "lebrel/glm-5.3-flash-uncensored"},
 		{name: "no model at all", body: `{}`, wantErr: true},
 		{name: "a malformed body", body: `not json`, wantErr: true},
