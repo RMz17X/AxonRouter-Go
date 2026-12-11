@@ -733,6 +733,22 @@ func lebrelNativeConnData(connData *ConnectionData) bool {
 	return executor.NativeLebrelEnabled(connData.ProviderSpecificData)
 }
 
+// errConnectionUnusable reports a connection that cannot serve any request:
+// it is missing the address or the accounts its provider needs to be dialled.
+// The failure is a property of the row's configuration, not of a credential or
+// the upstream, so the fallback loop skips such a connection without spending
+// one of the request's attempts — otherwise a batch of stale rows ahead of a
+// working pool exhausts the budget before the pool is ever reached.
+var errConnectionUnusable = errors.New("connection unusable: missing required configuration")
+
+// isConnectionUnusableError reports whether an attempt failed because the
+// connection's own configuration cannot serve a request, rather than because a
+// credential or the upstream failed. Such a connection carries no verdict and
+// costs no attempt.
+func isConnectionUnusableError(err error) bool {
+	return errors.Is(err, errConnectionUnusable)
+}
+
 func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionData) (*providers.ProviderConfig, error) {
 	var baseCfg *providers.ProviderConfig
 
@@ -740,7 +756,7 @@ func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionDat
 	// connection's base URL there is no upstream to dial, and the honest
 	// failure is that sentence rather than a dial to an empty host.
 	if providers.ResolveAlias(provider) == providers.CroliID && (connData == nil || connData.BaseURL == "") {
-		return nil, fmt.Errorf("croli connection needs the bridge URL (set the bridge address, e.g. http://127.0.0.1:8088, on the connection)")
+		return nil, fmt.Errorf("%w: croli connection needs the bridge URL (set the bridge address, e.g. http://127.0.0.1:8088, on the connection)", errConnectionUnusable)
 	}
 	// The lebrel provider has two shapes. A native connection carries
 	// session accounts and the gateway talks to lebrel.ai itself, so it
@@ -748,7 +764,7 @@ func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionDat
 	// the operator runs it, and the connection carries its address.
 	if providers.ResolveAlias(provider) == providers.LebrelID && !lebrelNativeConnData(connData) &&
 		(connData == nil || connData.BaseURL == "") {
-		return nil, fmt.Errorf("lebrel connection needs the bridge URL (set the bridge address, e.g. http://127.0.0.1:8897, on the connection) or a set of session accounts")
+		return nil, fmt.Errorf("%w: lebrel connection needs the bridge URL (set the bridge address, e.g. http://127.0.0.1:8897, on the connection) or a set of session accounts", errConnectionUnusable)
 	}
 
 	if connData != nil && connData.BaseURL != "" {

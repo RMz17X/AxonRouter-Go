@@ -394,6 +394,13 @@ func (h *ChatHandler) handleAccountFallback(
 			providerCfg, pErr := h.getProviderConfig(provider, connData)
 			if pErr == nil && providerCfg.DefaultAPIKey != "" {
 				apiKey = providerCfg.DefaultAPIKey
+			} else if lebrelNativeConnData(connData) {
+				// The native Lebrel lane's credential is the account pool, not
+				// a key. tryForwardWithConnection exempts it for that reason;
+				// the loop must apply the same exemption, or it skips the pool
+				// before the attempt is ever made and the lane is unreachable.
+				// The key stays empty on purpose: the lane never puts one on
+				// the wire, so there is nothing to leak.
 			} else {
 				if lastErr == nil {
 					lastErr = fmt.Errorf("connection %s has no API key", connObj.ID)
@@ -429,6 +436,21 @@ func (h *ChatHandler) handleAccountFallback(
 			excludeIDs = append(excludeIDs, connObj.ID)
 			log.DebugCtx(attemptCtx, "fallback", "connection at in-flight cap, rotating",
 				"conn", connObj.ID, "provider", provider, "model", model)
+			continue
+		} else if isConnectionUnusableError(err) {
+			// The connection cannot serve this request at all — a shape
+			// problem (no bridge URL, no session accounts), not an upstream
+			// failure and not a verdict on the credential. Rotate without
+			// recording a failure, a lock, or an attempt against the
+			// per-request budget: nothing was sent, and a batch of stale rows
+			// ahead of a working pool must not exhaust the budget before the
+			// pool is reached.
+			if lastErr == nil {
+				lastErr = err
+			}
+			excludeIDs = append(excludeIDs, connObj.ID)
+			log.DebugCtx(attemptCtx, "fallback", "connection unusable, rotating",
+				"conn", connObj.ID, "provider", provider, "model", model, "error", err)
 			continue
 		} else {
 			lastErr = err
