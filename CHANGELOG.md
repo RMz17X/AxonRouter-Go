@@ -1,5 +1,11 @@
 # Changelog
 
+## [v1.10.136] - 2026-12-11
+
+### lebrel (#89)
+
+- **The lebrel machine sync uses the dashboard password, like every other sync.** v1.10.135 gated `POST /api/providers/lebrel/sync` behind a bespoke credential of its own (`AXONROUTER_LEBREL_SYNC_TOKEN` in the `x-9r-sync-token` header). That was the wrong design: Petanian already syncs its other providers' accounts into the gateway through the dashboard password path, and the lebrel sync had become the only sync in the fleet that needed a second secret provisioned. The route now sits in the dashboard group right next to the operator's `POST /api/providers/lebrel/import`, under the same gates (`RequireDashboardAuth` plus `RequireOperatorForWrites`): the sync job logs in with `POST /api/auth/login` and the dashboard password, keeps the `auth_token` cookie, presents it on the sync POST, and re-logs in once on a 401 — exactly what Petanian's other syncs already do. An engine API key is still refused, because the route writes provider credentials into the gateway and is not on the write sweep's exemption list. The token machinery is removed entirely: the token auth and middleware files, the handler's own token re-check, the compose passthrough in all three stacks, and the `.env.example` entry. The endpoint's behaviour is otherwise unchanged: the same fixed connection (`lebrel-petanian-sync`) maintained in place, fresh credentials win, turn counters merge and never move backwards, another provider's connection id is refused, the body stays bounded, and the answer carries counts only. The sync job follows: no token file, the password comes from `AXONROUTER_PASSWORD` / `AXONROUTER_GO_PASSWORD`, and without one it logs a single count-only line and exits 0 — the lane is off, not broken.
+
 ## [v1.10.135] - 2026-12-11
 
 ### lebrel (#88)
