@@ -11,7 +11,6 @@ import (
 
 	json "encoding/json/v2"
 
-	"axonrouter/proxy/internal/auth"
 	"axonrouter/proxy/internal/db"
 	"axonrouter/proxy/internal/db/dbtest"
 	"axonrouter/proxy/internal/lebrel"
@@ -39,17 +38,16 @@ func setupLebrelSyncDB(t *testing.T) (*db.Repo, func()) {
 	return db.NewRepo(handle), cleanup
 }
 
-// lebrelSyncPost posts a payload to the sync endpoint.
+// lebrelSyncPost posts a payload to the sync handler.
 //
-// The token header is set to the given value; an empty value means the
-// header is not sent at all, which is the "absent" case of the auth matrix.
-func lebrelSyncPost(t *testing.T, h *DashboardHandler, body, token string) *httptest.ResponseRecorder {
+// The handler carries no credential check of its own: the gate is the
+// dashboard group's (RequireDashboardAuth + RequireOperatorForWrites),
+// which the router test exercises on the production router. What these
+// cases pin is the handler's own behaviour once a caller has passed it.
+func lebrelSyncPost(t *testing.T, h *DashboardHandler, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/api/providers/lebrel/sync", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
-	if token != "" {
-		req.Header.Set(auth.LebrelSyncTokenHeader, token)
-	}
 	rec := httptest.NewRecorder()
 	h.HandleLebrelSyncConnection(rec, req)
 	return rec
@@ -88,100 +86,27 @@ func lebrelSyncPayload(accounts ...lebrelSyncAccount) string {
 	return string(encoded)
 }
 
-// The auth matrix.
+// The credential matrix lives in internal/handlers/lebrel_sync_router_test.go.
 //
-// The sync endpoint is the one write a machine credential reaches, so every
-// way of getting it wrong has to land on the same flat 401:
+// The handler carries no credential check of its own: the gate is the
+// dashboard group's (RequireDashboardAuth + RequireOperatorForWrites),
+// and the only place that gate can be observed is the router production
+// mounts. Testing it here would test a gate that does not exist.
 //
-//   - the token is unset in the environment: the endpoint does not exist
-//     as far as the caller is concerned;
-//   - the header is absent;
-//   - the header carries a wrong value;
-//   - the header carries a value of the wrong length.
-//
-// Only the exact configured value opens it.
-func TestLebrelSyncAuthMatrix(t *testing.T) {
-	repo, cleanup := setupLebrelSyncDB(t)
-	defer cleanup()
-	h := NewDashboardHandler(repo)
-
-	const token = "the-sync-token"
-	payload := lebrelSyncPayload(lebrelSyncAccount{
-		email:  "a@example.com",
-		cookie: "the-session-value",
-		day:    "2026-12-11",
-	})
-
-	tests := []struct {
-		name       string
-		configured string
-		header     string
-		want       int
-	}{
-		{
-			name:       "the token is unset: the endpoint is disabled",
-			configured: "",
-			header:     token,
-			want:       http.StatusUnauthorized,
-		},
-		{
-			name:       "the token is unset and the header is absent",
-			configured: "",
-			header:     "",
-			want:       http.StatusUnauthorized,
-		},
-		{
-			name:       "the header is absent",
-			configured: token,
-			header:     "",
-			want:       http.StatusUnauthorized,
-		},
-		{
-			name:       "the header carries a wrong token",
-			configured: token,
-			header:     "not-the-token",
-			want:       http.StatusUnauthorized,
-		},
-		{
-			name:       "the header carries a token of the wrong length",
-			configured: token,
-			header:     token + "-extra",
-			want:       http.StatusUnauthorized,
-		},
-		{
-			name:       "the header carries the configured token",
-			configured: token,
-			header:     token,
-			want:       http.StatusOK,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv(auth.LebrelSyncTokenEnv, tt.configured)
-			rec := lebrelSyncPost(t, h, payload, tt.header)
-			if rec.Code != tt.want {
-				t.Fatalf("status = %d, want %d: %s", rec.Code, tt.want, rec.Body.String())
-			}
-		})
-	}
-}
-
-// A refused sync must not touch the database: a wrong token that still
-// wrote the pool would be a write door, not a gate.
+// A refused sync must not touch the database, though, and that is the
+// handler's own business: the router test asserts the refusal reaches
+// the handler at all, and this case asserts the handler writes nothing
+// when it is not the one refusing.
 func TestLebrelSyncRefusalWritesNothing(t *testing.T) {
 	repo, cleanup := setupLebrelSyncDB(t)
 	defer cleanup()
 	h := NewDashboardHandler(repo)
 
-	t.Setenv(auth.LebrelSyncTokenEnv, "the-sync-token")
-	payload := lebrelSyncPayload(lebrelSyncAccount{
-		email:  "a@example.com",
-		cookie: "the-session-value",
-		day:    "2026-12-11",
-	})
-	rec := lebrelSyncPost(t, h, payload, "not-the-token")
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want 401", rec.Code)
+	// A malformed payload is refused by the handler itself, before any
+	// write: the connection must not exist afterwards.
+	rec := lebrelSyncPost(t, h, `{"accounts":`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
 	}
 	conn, err := repo.GetProviderConnectionByID(lebrelSyncDefaultConnectionID)
 	if err != nil {
@@ -198,13 +123,12 @@ func TestLebrelSyncReplacesThePoolInPlace(t *testing.T) {
 	repo, cleanup := setupLebrelSyncDB(t)
 	defer cleanup()
 	h := NewDashboardHandler(repo)
-	t.Setenv(auth.LebrelSyncTokenEnv, "the-sync-token")
 
 	first := lebrelSyncPayload(
 		lebrelSyncAccount{email: "a@example.com", cookie: "cookie-a", day: "2026-12-11"},
 		lebrelSyncAccount{email: "b@example.com", cookie: "cookie-b", day: "2026-12-11"},
 	)
-	rec := lebrelSyncPost(t, h, first, "the-sync-token")
+	rec := lebrelSyncPost(t, h, first)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("the first sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 	}
@@ -215,7 +139,7 @@ func TestLebrelSyncReplacesThePoolInPlace(t *testing.T) {
 		lebrelSyncAccount{email: "a@example.com", cookie: "cookie-a-fresh", day: "2026-12-11"},
 		lebrelSyncAccount{email: "c@example.com", cookie: "cookie-c", day: "2026-12-11"},
 	)
-	rec = lebrelSyncPost(t, h, second, "the-sync-token")
+	rec = lebrelSyncPost(t, h, second)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("the second sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 	}
@@ -307,15 +231,14 @@ func TestLebrelSyncNeverMovesTheTurnCounterBack(t *testing.T) {
 			repo, cleanup := setupLebrelSyncDB(t)
 			defer cleanup()
 			h := NewDashboardHandler(repo)
-			t.Setenv(auth.LebrelSyncTokenEnv, "the-sync-token")
 
 			first := lebrelSyncPayload(tt.stored)
-			rec := lebrelSyncPost(t, h, first, "the-sync-token")
+			rec := lebrelSyncPost(t, h, first)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("the first sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 			}
 			second := lebrelSyncPayload(tt.incoming)
-			rec = lebrelSyncPost(t, h, second, "the-sync-token")
+			rec = lebrelSyncPost(t, h, second)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("the second sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 			}
@@ -344,7 +267,6 @@ func TestLebrelSyncDoesNotEchoTheCredentials(t *testing.T) {
 	repo, cleanup := setupLebrelSyncDB(t)
 	defer cleanup()
 	h := NewDashboardHandler(repo)
-	t.Setenv(auth.LebrelSyncTokenEnv, "the-sync-token")
 
 	payload := lebrelSyncPayload(lebrelSyncAccount{
 		email:    "a@example.com",
@@ -352,7 +274,7 @@ func TestLebrelSyncDoesNotEchoTheCredentials(t *testing.T) {
 		password: "the-password",
 		day:      "2026-12-11",
 	})
-	rec := lebrelSyncPost(t, h, payload, "the-sync-token")
+	rec := lebrelSyncPost(t, h, payload)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("the sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 	}
@@ -369,13 +291,12 @@ func TestLebrelSyncSkipsAccountsWithoutASession(t *testing.T) {
 	repo, cleanup := setupLebrelSyncDB(t)
 	defer cleanup()
 	h := NewDashboardHandler(repo)
-	t.Setenv(auth.LebrelSyncTokenEnv, "the-sync-token")
 
 	payload := lebrelSyncPayload(
 		lebrelSyncAccount{email: "a@example.com", cookie: "cookie-a", day: "2026-12-11"},
 		lebrelSyncAccount{email: "b@example.com", day: "2026-12-11"},
 	)
-	rec := lebrelSyncPost(t, h, payload, "the-sync-token")
+	rec := lebrelSyncPost(t, h, payload)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("the sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 	}
@@ -400,10 +321,9 @@ func TestLebrelSyncRefusesAPayloadWithNoAccount(t *testing.T) {
 	repo, cleanup := setupLebrelSyncDB(t)
 	defer cleanup()
 	h := NewDashboardHandler(repo)
-	t.Setenv(auth.LebrelSyncTokenEnv, "the-sync-token")
 
 	payload := lebrelSyncPayload(lebrelSyncAccount{email: "b@example.com", day: "2026-12-11"})
-	rec := lebrelSyncPost(t, h, payload, "the-sync-token")
+	rec := lebrelSyncPost(t, h, payload)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("the sync answered HTTP %d, want 400: %s", rec.Code, rec.Body.String())
 	}
@@ -416,13 +336,12 @@ func TestLebrelSyncRefusesAnotherProvidersConnection(t *testing.T) {
 	repo, cleanup := setupLebrelSyncDB(t)
 	defer cleanup()
 	h := NewDashboardHandler(repo)
-	t.Setenv(auth.LebrelSyncTokenEnv, "the-sync-token")
 
 	if err := repo.CreateProviderConnectionFull("other-conn", "openai", "apikey", "An openai key", nil, `{"apiKey":"sk-x"}`); err != nil {
 		t.Fatalf("seed the other connection: %v", err)
 	}
 	body := `{"id":"other-conn","accounts":[{"email":"a@example.com","cookies":{"__Secure-lebrel_identity.session_token":"the-session-value"},"turnsUsed":1,"day":"2026-12-11"}]}`
-	rec := lebrelSyncPost(t, h, body, "the-sync-token")
+	rec := lebrelSyncPost(t, h, body)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("the sync answered HTTP %d, want 409: %s", rec.Code, rec.Body.String())
 	}
@@ -441,11 +360,10 @@ func TestLebrelSyncBoundsTheBody(t *testing.T) {
 	repo, cleanup := setupLebrelSyncDB(t)
 	defer cleanup()
 	h := NewDashboardHandler(repo)
-	t.Setenv(auth.LebrelSyncTokenEnv, "the-sync-token")
 
 	body := `{"accounts":[{"email":"a@example.com","cookies":{"__Secure-lebrel_identity.session_token":"` +
 		strings.Repeat("x", lebrelSyncMaxBodySize+1024) + `"}}]}`
-	rec := lebrelSyncPost(t, h, body, "the-sync-token")
+	rec := lebrelSyncPost(t, h, body)
 	if rec.Code != http.StatusRequestEntityTooLarge && rec.Code != http.StatusBadRequest {
 		t.Fatalf("the sync answered HTTP %d, want 413 or 400: %s", rec.Code, rec.Body.String())
 	}
@@ -474,9 +392,8 @@ func TestLebrelSyncAcceptsBothAccountShapes(t *testing.T) {
 			repo, cleanup := setupLebrelSyncDB(t)
 			defer cleanup()
 			h := NewDashboardHandler(repo)
-			t.Setenv(auth.LebrelSyncTokenEnv, "the-sync-token")
 
-			rec := lebrelSyncPost(t, h, tt.body, "the-sync-token")
+			rec := lebrelSyncPost(t, h, tt.body)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("the sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 			}
@@ -508,14 +425,13 @@ func TestLebrelSyncProducesANativeConnection(t *testing.T) {
 	repo, cleanup := setupLebrelSyncDB(t)
 	defer cleanup()
 	h := NewDashboardHandler(repo)
-	t.Setenv(auth.LebrelSyncTokenEnv, "the-sync-token")
 
 	payload := lebrelSyncPayload(lebrelSyncAccount{
 		email:  "a@example.com",
 		cookie: "cookie-a",
 		day:    "2026-12-11",
 	})
-	rec := lebrelSyncPost(t, h, payload, "the-sync-token")
+	rec := lebrelSyncPost(t, h, payload)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("the sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 	}
@@ -593,14 +509,13 @@ func TestLebrelSyncSkipsUnreadableEntries(t *testing.T) {
 	repo, cleanup := setupLebrelSyncDB(t)
 	defer cleanup()
 	h := NewDashboardHandler(repo)
-	t.Setenv(auth.LebrelSyncTokenEnv, "the-sync-token")
 
 	body := `{"accounts":[` +
 		`{"email":"a@example.com","cookies":{"__Secure-lebrel_identity.session_token":"cookie-a"},"day":"2026-12-11"},` +
 		`{"noEmail":true},` +
 		`"not-an-object"` +
 		`]}`
-	rec := lebrelSyncPost(t, h, body, "the-sync-token")
+	rec := lebrelSyncPost(t, h, body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("the sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 	}
@@ -625,13 +540,12 @@ func TestLebrelSyncStoredAccountsReadsTheNativeShape(t *testing.T) {
 	repo, cleanup := setupLebrelSyncDB(t)
 	defer cleanup()
 	h := NewDashboardHandler(repo)
-	t.Setenv(auth.LebrelSyncTokenEnv, "the-sync-token")
 
 	payload := lebrelSyncPayload(
 		lebrelSyncAccount{email: "a@example.com", cookie: "cookie-a", turns: 2, day: "2026-12-11"},
 		lebrelSyncAccount{email: "b@example.com", cookie: "cookie-b", turns: 5, day: "2026-12-11"},
 	)
-	rec := lebrelSyncPost(t, h, payload, "the-sync-token")
+	rec := lebrelSyncPost(t, h, payload)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("the sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 	}
@@ -671,10 +585,9 @@ func TestLebrelSyncInvalidatesTheExecutorsPoolFingerprint(t *testing.T) {
 	repo, cleanup := setupLebrelSyncDB(t)
 	defer cleanup()
 	h := NewDashboardHandler(repo)
-	t.Setenv(auth.LebrelSyncTokenEnv, "the-sync-token")
 
 	first := lebrelSyncPayload(lebrelSyncAccount{email: "a@example.com", cookie: "cookie-a", day: "2026-12-11"})
-	if rec := lebrelSyncPost(t, h, first, "the-sync-token"); rec.Code != http.StatusOK {
+	if rec := lebrelSyncPost(t, h, first); rec.Code != http.StatusOK {
 		t.Fatalf("the first sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 	}
 	conn, err := repo.GetProviderConnectionByID(lebrelSyncDefaultConnectionID)

@@ -251,8 +251,8 @@ class TestPayload(unittest.TestCase):
             sync.build_payload(accounts)
 
 
-class TestTokenlessRun(unittest.TestCase):
-    """No token means the lane is off: one count-only line, exit 0."""
+class TestPasswordlessRun(unittest.TestCase):
+    """No password means the lane is off: one count-only line, exit 0."""
 
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -271,38 +271,26 @@ class TestTokenlessRun(unittest.TestCase):
                 )
             ],
         )
-        self.token = os.path.join(self.dir.name, "token")
 
-    def test_a_missing_token_exits_zero_and_says_nothing_secret(self):
-        out = self.run_job()
+    def test_a_missing_password_exits_zero_and_says_nothing_secret(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AXONROUTER_PASSWORD", None)
+            os.environ.pop("AXONROUTER_GO_PASSWORD", None)
+            out = self.run_job()
         self.assertEqual(out[0], 0)
         self.assertIn("1 active lebrel accounts", out[1])
         self.assertNotIn("session-value", out[1])
         self.assertNotIn("pw", out[1].replace("lebrel", ""))
 
-    def test_a_missing_token_makes_no_call(self):
-        with mock.patch.object(sync, "post_pool") as post:
-            self.run_job()
+    def test_a_missing_password_makes_no_call(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AXONROUTER_PASSWORD", None)
+            os.environ.pop("AXONROUTER_GO_PASSWORD", None)
+            with mock.patch.object(sync, "post_pool") as post:
+                with mock.patch.object(sync, "login") as login:
+                    self.run_job()
             post.assert_not_called()
-
-    def test_a_token_makes_exactly_one_call(self):
-        with open(self.token, "w", encoding="utf-8") as handle:
-            handle.write("the-token\n")
-        with mock.patch.object(sync, "post_pool") as post:
-            post.return_value = {"accounts": 1, "skippedNoSession": 0, "skippedInvalid": 0}
-            out = self.run_job()
-            post.assert_called_once()
-            self.assertEqual(post.call_args.args[1], "the-token")
-            self.assertEqual(out[0], 0)
-            self.assertIn("synced 1 accounts", out[1])
-
-    def test_a_gateway_failure_exits_non_zero(self):
-        with open(self.token, "w", encoding="utf-8") as handle:
-            handle.write("the-token")
-        with mock.patch.object(sync, "post_pool", side_effect=sync.SyncError("boom")):
-            out = self.run_job()
-            self.assertEqual(out[0], 1)
-            self.assertIn("boom", out[1])
+            login.assert_not_called()
 
     def run_job(self):
         """Run the job with the prints captured."""
@@ -315,13 +303,197 @@ class TestTokenlessRun(unittest.TestCase):
                 [
                     "--db",
                     self.db,
-                    "--token-file",
-                    self.token,
                     "--url",
                     "https://example.invalid",
                 ]
             )
         return code, buffer.getvalue()
+
+
+class TestLoginFlow(unittest.TestCase):
+    """The job logs in with the dashboard password and presents the cookie."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.db = os.path.join(self.dir.name, "petanian.db")
+        make_db(
+            self.db,
+            [
+                (
+                    "a@example.com",
+                    "lebrel",
+                    "pw",
+                    "leb_live",
+                    "active",
+                    meta(),
+                )
+            ],
+        )
+
+    def run_job(self):
+        import io
+        import contextlib
+
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            code = sync.main(
+                ["--db", self.db, "--url", "https://example.invalid"]
+            )
+        return code, buffer.getvalue()
+
+    def test_the_password_is_read_from_the_environment(self):
+        with mock.patch.dict(
+            os.environ, {"AXONROUTER_PASSWORD": "the-password"}, clear=False
+        ):
+            os.environ.pop("AXONROUTER_GO_PASSWORD", None)
+            self.assertEqual(sync.read_password(), "the-password")
+
+    def test_the_worker_fleet_spelling_is_read_too(self):
+        with mock.patch.dict(
+            os.environ, {"AXONROUTER_GO_PASSWORD": "the-password"}, clear=False
+        ):
+            os.environ.pop("AXONROUTER_PASSWORD", None)
+            self.assertEqual(sync.read_password(), "the-password")
+
+    def test_the_first_spelling_wins(self):
+        with mock.patch.dict(
+            os.environ,
+            {"AXONROUTER_PASSWORD": "first", "AXONROUTER_GO_PASSWORD": "second"},
+            clear=False,
+        ):
+            self.assertEqual(sync.read_password(), "first")
+
+    def test_a_blank_password_is_no_password(self):
+        # A configuration that holds only whitespace is a blank
+        # configuration, not a secret. The job treats it as "the lane is
+        # off" rather than logging in with a blank password.
+        with mock.patch.dict(
+            os.environ, {"AXONROUTER_PASSWORD": "   "}, clear=False
+        ):
+            os.environ.pop("AXONROUTER_GO_PASSWORD", None)
+            self.assertEqual(sync.read_password(), "")
+
+    def test_a_password_is_taken_verbatim(self):
+        # No trimming: a password is what the operator set, and Petanian's
+        # endpoints module reads it the same way.
+        with mock.patch.dict(
+            os.environ, {"AXONROUTER_PASSWORD": " pad ded "}, clear=False
+        ):
+            os.environ.pop("AXONROUTER_GO_PASSWORD", None)
+            self.assertEqual(sync.read_password(), " pad ded ")
+
+    def test_a_password_makes_exactly_one_login_and_one_post(self):
+        env = {"AXONROUTER_PASSWORD": "the-password"}
+        with mock.patch.dict(os.environ, env, clear=False):
+            with mock.patch.object(sync, "login", return_value="the-session") as login:
+                with mock.patch.object(sync, "post_pool") as post:
+                    post.return_value = {
+                        "accounts": 1,
+                        "skippedNoSession": 0,
+                        "skippedInvalid": 0,
+                    }
+                    out = self.run_job()
+        login.assert_called_once()
+        post.assert_called_once()
+        self.assertEqual(post.call_args.args[1], "the-session")
+        self.assertEqual(out[0], 0)
+        self.assertIn("synced 1 accounts", out[1])
+
+    def test_a_401_costs_one_more_login_and_one_more_post(self):
+        env = {"AXONROUTER_PASSWORD": "the-password"}
+        answers = [sync.SessionExpired("expired"), {"accounts": 1}]
+        with mock.patch.dict(os.environ, env, clear=False):
+            with mock.patch.object(
+                sync, "login", side_effect=["first-session", "second-session"]
+            ) as login:
+                with mock.patch.object(sync, "post_pool", side_effect=answers) as post:
+                    out = self.run_job()
+        self.assertEqual(login.call_count, 2)
+        self.assertEqual(post.call_count, 2)
+        self.assertEqual(post.call_args.args[1], "second-session")
+        self.assertEqual(out[0], 0)
+        self.assertIn("synced 1 accounts", out[1])
+
+    def test_a_second_401_exits_non_zero(self):
+        env = {"AXONROUTER_PASSWORD": "the-password"}
+        with mock.patch.dict(os.environ, env, clear=False):
+            with mock.patch.object(sync, "login", return_value="the-session"):
+                with mock.patch.object(
+                    sync,
+                    "post_pool",
+                    side_effect=sync.SessionExpired("expired"),
+                ):
+                    out = self.run_job()
+        self.assertEqual(out[0], 1)
+        self.assertIn("expired", out[1])
+
+    def test_a_gateway_failure_exits_non_zero(self):
+        env = {"AXONROUTER_PASSWORD": "the-password"}
+        with mock.patch.dict(os.environ, env, clear=False):
+            with mock.patch.object(sync, "login", return_value="the-session"):
+                with mock.patch.object(
+                    sync, "post_pool", side_effect=sync.SyncError("boom")
+                ):
+                    out = self.run_job()
+        self.assertEqual(out[0], 1)
+        self.assertIn("boom", out[1])
+
+    def test_a_login_failure_exits_non_zero(self):
+        env = {"AXONROUTER_PASSWORD": "the-password"}
+        with mock.patch.dict(os.environ, env, clear=False):
+            with mock.patch.object(
+                sync, "login", side_effect=sync.SyncError("no login for you")
+            ):
+                with mock.patch.object(sync, "post_pool") as post:
+                    out = self.run_job()
+        post.assert_not_called()
+        self.assertEqual(out[0], 1)
+        self.assertIn("no login for you", out[1])
+
+
+class TestLogin(unittest.TestCase):
+    """The login request itself: the path, the body and the cookie."""
+
+    def test_the_login_posts_the_password_to_the_login_path(self):
+        captured = {}
+
+        class FakeResponse:
+            headers = {"Set-Cookie": "auth_token=the-session-value; Path=/; HttpOnly"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        def fake_urlopen(request, timeout=None):
+            captured["url"] = request.full_url
+            captured["body"] = request.data.decode("utf-8")
+            captured["headers"] = request.headers
+            return FakeResponse()
+
+        with mock.patch.object(sync.urllib.request, "urlopen", fake_urlopen):
+            token = sync.login("https://example.invalid", "the-password")
+
+        self.assertEqual(captured["url"], "https://example.invalid/api/auth/login")
+        self.assertEqual(json.loads(captured["body"]), {"password": "the-password"})
+        self.assertEqual(token, "the-session-value")
+
+    def test_a_login_without_a_cookie_is_a_clear_error(self):
+        class FakeResponse:
+            headers = {"Set-Cookie": ""}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        with mock.patch.object(sync.urllib.request, "urlopen", lambda *a, **k: FakeResponse()):
+            with self.assertRaises(sync.SyncError) as caught:
+                sync.login("https://example.invalid", "the-password")
+        self.assertIn("auth_token", str(caught.exception))
 
 
 class TestNoSecretsInLogs(unittest.TestCase):

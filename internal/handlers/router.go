@@ -376,6 +376,14 @@ func SetupDashboardRoutes(r chi.Router, repo *db.Repo, chatH *chat.ChatHandler) 
 	// lebrel only: import a pool of session accounts, so the gateway can
 	// serve lebrel.ai without an external bridge process.
 	r.Post("/api/providers/lebrel/import", dashH.HandleLebrelImportConnection)
+	// lebrel only: the machine sync, which replaces the pool of ONE native
+	// connection in place. It sits in the dashboard group, so it is behind
+	// the same gates as the import above: RequireDashboardAuth admits the
+	// session, and RequireOperatorForWrites (the write sweep) refuses an
+	// engine API key. The sync job authenticates with the dashboard
+	// password and presents the session cookie, exactly like Petanian's
+	// other syncs do.
+	r.Post("/api/providers/lebrel/sync", dashH.HandleLebrelSyncConnection)
 	// free-pi only: say which layer refused a request (sign-in limiter, chat
 	// lane limiter, or the gateway parking the connection), with evidence.
 	r.Get("/api/providers/free-pi/diagnose", dashH.HandleFreePiDiagnose)
@@ -809,15 +817,13 @@ func mountOAuthRoutes(r interface {
 //     token-switch / dynamic actions) are NOT exempt and are gated.
 //
 // The Lebrel machine sync (POST /api/providers/lebrel/sync) is NOT on this
-// list either, and that is deliberate. It authenticates with its own
-// credential — the sync token in the x-9r-sync-token header — and it is
-// mounted OUTSIDE the dashboard group, behind its own gate
-// (middleware.RequireLebrelSyncToken). An exemption here would be a
-// path-shaped hole: the dashboard gate admits an engine API key, so the
-// exemption would have to be "this path with a token header", which is a
-// second credential check in the wrong layer. The token reaches exactly
-// one route that way, and the dashboard import next to it
-// (POST /api/providers/lebrel/import) stays operator-only.
+// list either, and that is deliberate. It is a write that puts provider
+// credentials into the gateway, so it must come from an operator-class
+// caller — the dashboard session the sync job logs in with, never an engine
+// API key. It therefore does NOT need an exemption: being inside the
+// dashboard group and NOT being exempt is exactly what makes it
+// operator-only. The import next to it
+// (POST /api/providers/lebrel/import) is gated the same way.
 func operatorWriteExempt(method, path string) bool {
 	if method != http.MethodPost {
 		return false
@@ -1066,25 +1072,6 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 		r.Use(RequireOperatorForWrites(repo, operatorWriteExempt))
 		SetupDashboardRoutes(r, repo, engineChatH)
 	})
-
-	// The Lebrel machine sync: a POST from Petanian's sync job, carrying
-	// the account pool in the body and authenticating with the dedicated
-	// sync token (x-9r-sync-token).
-	//
-	// It sits OUTSIDE the dashboard group on purpose. That group is
-	// governed by RequireOperatorForWrites, whose exemptions are
-	// path-shaped: adding this path to operatorWriteExempt would let
-	// through anything that reached the dashboard gate with the token
-	// header, and the dashboard gate admits an engine API key. The token
-	// exemption belongs here instead, where the route is reachable by
-	// exactly one credential and the sweep does not apply.
-	//
-	// The handler re-checks the token itself as well (see
-	// dashboard.HandleLebrelSyncConnection): the middleware gate is the
-	// router's wiring, and the handler is the authority, so a route
-	// mounted directly in a test still refuses an unauthenticated caller.
-	r.Post("/api/providers/lebrel/sync",
-		middleware.RequireLebrelSyncToken(dashH.HandleLebrelSyncConnection))
 
 	// One OpenCode sync handler serves both the dashboard-group
 	// routes and the public token-authenticated ones, so its token
