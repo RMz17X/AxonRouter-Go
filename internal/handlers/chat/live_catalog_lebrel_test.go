@@ -71,9 +71,14 @@ func TestResolveLiveCatalogLebrel(t *testing.T) {
 	conn := &models.ProviderConnection{ID: "conn-lebrel-live-test"}
 	cd := &shared.ConnectionData{BaseURL: srv.URL + "/v1/chat/completions", APIKey: "bridge-key"}
 
+	// The bridge serves its wire id ("lebrel/<model>"), but the live catalog
+	// publishes it BARE, the way the registry catalogue stores it: the
+	// listing composes "<alias>/<id>", so a prefixed live entry would be
+	// published doubled and would never match the by-id lookup the listing
+	// builds over the live catalogue.
 	got := h.resolveLiveCatalog(context.Background(), conn, cd, providers.LebrelID)
-	if len(got) != 1 || got[0].ID != "lebrel/deepseek-v4.1-flash-uncensored" {
-		t.Fatalf("resolveLiveCatalog(lebrel) = %v, want [lebrel/deepseek-v4.1-flash-uncensored]", idsOf(got))
+	if len(got) != 1 || got[0].ID != "deepseek-v4.1-flash-uncensored" {
+		t.Fatalf("resolveLiveCatalog(lebrel) = %v, want [deepseek-v4.1-flash-uncensored]", idsOf(got))
 	}
 	if gotPath != providers.LebrelModelsPath {
 		t.Errorf("bridge path = %q, want %q", gotPath, providers.LebrelModelsPath)
@@ -81,8 +86,8 @@ func TestResolveLiveCatalogLebrel(t *testing.T) {
 	if gotAuth != "Bearer bridge-key" {
 		t.Errorf("Authorization = %q, want %q", gotAuth, "Bearer bridge-key")
 	}
-	if got[0].Name != "lebrel/deepseek-v4.1-flash-uncensored" {
-		t.Errorf("model Name = %q, want the id", got[0].Name)
+	if got[0].Name != "deepseek-v4.1-flash-uncensored" {
+		t.Errorf("model Name = %q, want the bare id", got[0].Name)
 	}
 
 	// A second call answers from the cache without re-dialling the bridge.
