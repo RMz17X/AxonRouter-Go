@@ -2,7 +2,8 @@ package lebrel
 
 import (
 	"context"
-	json "encoding/json/v2"
+	jsonv2 "encoding/json/v2"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -37,10 +38,10 @@ func AccountFromMap(value any) (Account, bool) {
 				account.Cookies[name] = text
 			}
 		}
-		if turns, ok := typed["turnsUsed"].(int); ok {
+		if turns, ok := jsonNumber(typed["turnsUsed"]); ok {
 			account.TurnsUsed = turns
 		}
-		if turns, ok := typed["turns_used"].(int); ok {
+		if turns, ok := jsonNumber(typed["turns_used"]); ok {
 			account.TurnsUsed = turns
 		}
 		if day, ok := typed["day"].(string); ok {
@@ -61,6 +62,37 @@ func AccountFromMap(value any) (Account, bool) {
 	return Account{}, false
 }
 
+// jsonNumber reads an integer out of a decoded JSON value.
+//
+// The number type in a decoded JSON document depends on how it was decoded:
+// a document that went through encoding/json (or json/v2) into an `any`
+// carries a float64, while a value that was built in Go carries an int. The
+// turn counter lives in a connection row, so it is read through both.
+//
+// Asserting a single type here is what silently drops the counter: the
+// account then looks like it never spent a turn, the gateway hands the same
+// twenty turns out again after a restart, and the upstream answers 402 on
+// the turn the operator was told was free.
+func jsonNumber(value any) (int, bool) {
+	switch typed := value.(type) {
+	case int:
+		return typed, true
+	case int64:
+		return int(typed), true
+	case float64:
+		return int(typed), true
+	case float32:
+		return int(typed), true
+	case json.Number:
+		parsed, err := typed.Int64()
+		if err != nil {
+			return 0, false
+		}
+		return int(parsed), true
+	}
+	return 0, false
+}
+
 // SignIn signs an account in and returns its fresh session cookies.
 //
 // This is the re-login path: a session cookie that went stale is not a dead
@@ -76,7 +108,7 @@ func SignIn(ctx context.Context, client *http.Client, email, password string) (m
 	if client == nil {
 		client = &http.Client{}
 	}
-	payload, err := json.Marshal(map[string]any{
+	payload, err := jsonv2.Marshal(map[string]any{
 		"email":      email,
 		"password":   password,
 		"rememberMe": true,
