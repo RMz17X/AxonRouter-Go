@@ -240,7 +240,7 @@ func ocLoadCatalog(repo *db.Repo, client *http.Client) *ocCatalog {
 				if rootID == "" {
 					continue
 				}
-				add(ocCatalogEntry(alias+"/"+rootID, alias, nil))
+				add(ocCatalogEntry(providers.ComposeModelID(alias, rootID), providers.PublishedAlias(alias), nil))
 			}
 		}
 		return ocNormalizeCatalog(catalog)
@@ -275,14 +275,7 @@ func ocLoadCatalog(repo *db.Repo, client *http.Client) *ocCatalog {
 			rawIDs = ocFetchCompatibleModelIDs(client, providerID, data)
 		}
 		for _, rawID := range rawIDs {
-			id := rawID
-			for _, prefix := range []string{outputAlias, staticAlias, providerID} {
-				if strings.HasPrefix(id, prefix+"/") {
-					id = id[len(prefix)+1:]
-					break
-				}
-			}
-			id = strings.TrimSpace(id)
+			id := providers.BareModelID(providerID, rawID, outputAlias, staticAlias)
 			if id == "" {
 				continue
 			}

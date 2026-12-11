@@ -107,17 +107,22 @@ func (h *ChatHandler) HandleModelsInfo(w http.ResponseWriter, r *http.Request) {
 		writeModelInfoNotFound(w, modelID)
 		return
 	}
-	alias, bareModel := modelID[:slash], modelID[slash+1:]
+	alias, requestedModel := modelID[:slash], modelID[slash+1:]
 	providerID := resolveProviderAlias(alias)
+	// The requested id may carry the provider qualifier more than once
+	// ("lebrel/lebrel/<model>", "lb/lebrel/<model>"), and the catalogue stores
+	// it once ("lebrel/<model>"). Compare and answer in the bare form so every
+	// accepted spelling resolves to the one published id.
+	bareModel := providers.BareModelID(providerID, requestedModel, alias)
 	requestedKind := r.URL.Query().Get("kind")
 
 	// Catalogue lookup (Axon checks the alias key, then the
 	// canonical provider id — GetProviderModels does the same).
 	for _, candidate := range providers.GetProviderModels(alias) {
-		if candidate != bareModel {
+		if providers.BareModelID(providerID, candidate, alias) != bareModel {
 			continue
 		}
-		kind := providers.GetProviderModelKind(alias, bareModel)
+		kind := providers.GetProviderModelKind(alias, candidate)
 		if kind == "" {
 			kind = "llm" // Axon's getModelKind fallback
 		}
@@ -126,10 +131,10 @@ func (h *ChatHandler) HandleModelsInfo(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		info := map[string]any{
-			"id":       alias + "/" + bareModel,
+			"id":       providers.ComposeModelID(providerID, bareModel),
 			"name":     bareModel,
 			"kind":     kind,
-			"owned_by": alias,
+			"owned_by": providers.PublishedAlias(providerID),
 		}
 		if endpoint, ok := axonKindEndpoint[kind]; ok {
 			info["endpoint"] = endpoint

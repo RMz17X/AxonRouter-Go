@@ -93,7 +93,7 @@ func itemsFromModels(out []Item, modelIDs []string, providerAlias string, taken 
 		if id == "" {
 			continue
 		}
-		out = pushItem(out, id, []string{providerAlias + "/" + id}, taken)
+		out = pushItem(out, id, []string{providers.ComposeModelID(providerAlias, id)}, taken)
 	}
 	return out
 }

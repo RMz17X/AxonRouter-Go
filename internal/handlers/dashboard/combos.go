@@ -374,7 +374,7 @@ func (h *DashboardHandler) freeTierComboModels(ctx context.Context) ([]string, e
 			if kind := providers.GetProviderModelKind(providerID, modelID); kind != "" && kind != "llm" {
 				continue
 			}
-			out = append(out, providers.GetProviderAlias(providerID)+"/"+modelID)
+			out = append(out, providers.ComposeModelID(providerID, modelID))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
