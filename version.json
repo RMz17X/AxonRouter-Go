@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.137",
-  "releaseNotes": "v1.10.137: lebrel \u2014 the native pool passes the chat credential gate and unusable rows no longer exhaust the attempt budget (#90, hard); model ids are published once on every surface, no more lb/lebrel doubling (#91, medium); native picture generation with its own 20-per-account daily allowance (#92, medium)."
+  "latestVersion": "1.10.138",
+  "releaseNotes": "v1.10.138: lebrel \u2014 renewed session cookie and dead-account mark persist across restarts and sync merges by freshness (#93, medium); dashboard stats count pool accounts, disabled models actually disabled, live catalogue publishes bare id (#94, medium); production deploy rule: official released image only (#95)."
 }

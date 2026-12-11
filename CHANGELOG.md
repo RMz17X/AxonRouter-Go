@@ -1,5 +1,28 @@
 # Changelog
 
+## [v1.10.138] - 2026-12-11
+
+### Fixed
+
+- **Lebrel: a renewed session survives a restart, and a dead account stays out of the rotation.**
+  A cookie the gateway renewed lived only in the in-memory pool, so a restart — or a pool rebuilt from the stored row — resurrected the stale cookie the upstream had already refused. The session now travels with the turn counters through the same write path: the renewed cookie, the moment it was issued, and the death mark. Every one of them moves forward only, so a write can never carry an older cookie back over a newer one.
+
+  Each account now carries a freshness marker (`sessionUpdatedAt`) and a death mark (`deadAt`). The marker is a timestamp and nothing else — no credential reaches a log line or a response through it. An account whose session the upstream refused and whose renewal failed is marked dead instead of parked: it is no longer a candidate, it is not alive, and it is not counted as connected in the provider stats. It comes back only when a session issued *after* its death mark arrives — the stale cookie that killed it cannot bring it back, and one carrying a fresher cookie means somebody actually re-signed the account in.
+
+  The Petanian sync job sends the Collector's own refresh time (`last_refreshed`) as the marker, and the merge keeps the cookie that was issued last. A sync that carries an older cookie no longer rolls back the renewal the gateway just made.
+
+### lebrel
+- **The provider stats count the pool's accounts, not the connection row.** A native lebrel connection is a POOL — one row carries the session accounts — so `GET /api/providers/stats` reported a single connection where the operator holds twenty, and an account that spent its daily allowance was invisible. Total, connected and exhausted are now derived from the pool's per-account counters for the current UTC day, so a counter that rolled yesterday restores the allowance. Only the counters are read: no account identity, session cookie or password reaches the payload.
+- **A stale lebrel row no longer inflates the totals.** A row that carries neither a native pool nor a bridge URL was left behind by an older shape of the provider and can serve nothing; it used to count as one connection. Bridge rows still count as the one connection they are, and every other provider's stats are unchanged.
+
+### Fixed
+- **The live catalogue publishes the bare model id.** The bridge serves its wire ids (`lebrel/<model>`), but the listing composes the published id from the bare model and looks the live entry up by that same bare id — so a prefixed live entry never matched, and the model was published without its live capabilities. The live catalogue now strips the provider's own qualifier, the way the registry catalogue stores it.
+- **A model disabled in the dashboard stays disabled.** The dashboard stores a disabled model under the id its grid shows, and the grid shows the catalogue id — for a provider whose catalogue carries its own prefix (`lebrel/…`, `fal-ai/…`, `nvidia/…`) that is the prefixed form. The listing looked the gate up by the bare id it composed from the same catalogue entry, so the two never met: turning a Lebrel model off in the dashboard left it served by `/v1/models`. Both spellings are now recorded, so a row written before this and one written now both take effect.
+
+### Docs
+
+- **Production deploy rule (AGENTS.md §9.1).** Production runs only the official GHCR release image with the watchtower enable label; never a locally built, hand-tagged, or pinned image.
+
 ## [v1.10.137] - 2026-12-11
 
 ### lebrel (#90)
