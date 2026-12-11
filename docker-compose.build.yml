@@ -64,11 +64,6 @@ services:
       # (the gateway cannot read its own image reference from inside).
       AXONROUTER_IMAGE: axonrouter-go:local
       SHUTDOWN_GRACE_SECONDS: ${SHUTDOWN_GRACE_SECONDS:-30}
-      # The Lebrel machine-sync credential. EMPTY DISABLES the endpoint
-      # (POST /api/providers/lebrel/sync answers 401 for everyone), so the
-      # staging stack does not get a sync lane by accident. Set it in .env
-      # when staging is meant to receive syncs.
-      AXONROUTER_LEBREL_SYNC_TOKEN: ${AXONROUTER_LEBREL_SYNC_TOKEN:-}
     ports:
       - "${PORT:-3177}:3177"
     volumes:

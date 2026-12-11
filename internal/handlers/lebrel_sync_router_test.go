@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -20,9 +21,9 @@ import (
 // The dashboard package's own tests mount the handler directly, so they
 // cannot see how the route is wired into the router the server actually
 // serves. The wiring is where the security property lives: the sync route
-// has to be reachable by exactly one credential (the sync token) and by
-// nothing else — not an engine API key, not a dashboard session, not the
-// operator's import endpoint next to it.
+// writes provider credentials into the gateway, so it must be reachable by
+// an operator-class caller and by nothing else — not an engine API key,
+// not an anonymous caller.
 //
 // These cases pin that on SetupServerRouter, which is the table production
 // mounts.
@@ -46,6 +47,9 @@ func setupSyncRouterDB(t *testing.T) (*db.Repo, func()) {
 }
 
 // syncRouter boots the production router on a scratch database.
+//
+// The session cookie the cases present is signed with the secret the
+// router's own auth.Secret() resolves, so the cookie is a real one.
 func syncRouter(t *testing.T, repo *db.Repo) chi.Router {
 	t.Helper()
 	t.Setenv("JWT_SECRET", "lebrel-sync-router-test-secret")
@@ -57,15 +61,26 @@ func syncRouter(t *testing.T, repo *db.Repo) chi.Router {
 // lebrelSyncBody is a payload the sync endpoint accepts.
 const lebrelSyncBody = `{"accounts":[{"email":"a@example.com","cookies":{"__Secure-lebrel_identity.session_token":"cookie-a"},"turnsUsed":1,"day":"2026-12-11"}]}`
 
-// The route exists and the token opens it.
-func TestLebrelSyncRouteIsMountedOnTheProductionRouter(t *testing.T) {
+// lebrelSyncSession signs a dashboard session cookie for the router test.
+func lebrelSyncSession(t *testing.T) *http.Cookie {
+	t.Helper()
+	token, err := auth.Sign(auth.Secret(), time.Now())
+	if err != nil {
+		t.Fatalf("sign the session token: %v", err)
+	}
+	return &http.Cookie{Name: auth.CookieName, Value: token}
+}
+
+// The route exists on the production router and an operator session opens
+// it: the sync job logs in with the dashboard password and presents the
+// session cookie, exactly like Petanian's other syncs do.
+func TestLebrelSyncRouteAcceptsAnOperatorSession(t *testing.T) {
 	repo, cleanup := setupSyncRouterDB(t)
 	defer cleanup()
 	r := syncRouter(t, repo)
 
-	t.Setenv(auth.LebrelSyncTokenEnv, "the-sync-token")
 	req := httptest.NewRequest(http.MethodPost, "/api/providers/lebrel/sync", bytes.NewBufferString(lebrelSyncBody))
-	req.Header.Set(auth.LebrelSyncTokenHeader, "the-sync-token")
+	req.AddCookie(lebrelSyncSession(t))
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 
@@ -77,50 +92,45 @@ func TestLebrelSyncRouteIsMountedOnTheProductionRouter(t *testing.T) {
 	}
 }
 
-// The route's credential scoping.
+// The credential scoping.
 //
-// Every way of being an unauthorised caller answers the same flat 401:
-// the token is unset, the header is absent, the header carries a wrong
-// value, the header carries a value of the wrong length, and the caller
-// presents an engine API key instead.
+// Every way of NOT being an operator answers the same flat 401: no
+// credential at all, an engine API key, and a session cookie that is not
+// signed (a forged cookie).
 func TestLebrelSyncRouteRefusesEveryOtherCredential(t *testing.T) {
 	repo, cleanup := setupSyncRouterDB(t)
 	defer cleanup()
 	r := syncRouter(t, repo)
 
+	if err := repo.CreateApiKey("client-key", "the-client-key-value", "the client", ""); err != nil {
+		t.Fatalf("seed an API key: %v", err)
+	}
+
 	tests := []struct {
-		name       string
-		configured string
-		header     string
+		name  string
+		apply func(*http.Request)
 	}{
 		{
-			name:       "the token is unset",
-			configured: "",
-			header:     "the-sync-token",
+			name:  "no credential at all",
+			apply: func(*http.Request) {},
 		},
 		{
-			name:       "the header is absent",
-			configured: "the-sync-token",
-			header:     "",
+			name: "an engine API key",
+			apply: func(req *http.Request) {
+				req.Header.Set("Authorization", "Bearer the-client-key-value")
+			},
 		},
 		{
-			name:       "the header carries a wrong token",
-			configured: "the-sync-token",
-			header:     "not-the-token",
-		},
-		{
-			name:       "the header carries a token of the wrong length",
-			configured: "the-sync-token",
-			header:     "the-sync-token-extra",
+			name: "a forged session cookie",
+			apply: func(req *http.Request) {
+				req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: "not-a-real-session"})
+			},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv(auth.LebrelSyncTokenEnv, tt.configured)
 			req := httptest.NewRequest(http.MethodPost, "/api/providers/lebrel/sync", bytes.NewBufferString(lebrelSyncBody))
-			if tt.header != "" {
-				req.Header.Set(auth.LebrelSyncTokenHeader, tt.header)
-			}
+			tt.apply(req)
 			rec := httptest.NewRecorder()
 			r.ServeHTTP(rec, req)
 			if rec.Code != http.StatusUnauthorized {
@@ -130,16 +140,13 @@ func TestLebrelSyncRouteRefusesEveryOtherCredential(t *testing.T) {
 	}
 }
 
-// An engine API key is the LOWEST-trust principal in the system: it exists
-// for spending on the data plane. It must not reach the endpoint that
-// writes provider credentials, even though it reaches the dashboard group
-// (the dashboard's own gate admits it).
-func TestLebrelSyncRouteRefusesAnEngineAPIKey(t *testing.T) {
+// A refused sync must not touch the database: a credential that was
+// refused but still wrote the pool would be a write door, not a gate.
+func TestLebrelSyncRefusalWritesNothing(t *testing.T) {
 	repo, cleanup := setupSyncRouterDB(t)
 	defer cleanup()
 	r := syncRouter(t, repo)
 
-	t.Setenv(auth.LebrelSyncTokenEnv, "the-sync-token")
 	if err := repo.CreateApiKey("client-key", "the-client-key-value", "the client", ""); err != nil {
 		t.Fatalf("seed an API key: %v", err)
 	}
@@ -150,19 +157,29 @@ func TestLebrelSyncRouteRefusesAnEngineAPIKey(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401: %s", rec.Code, rec.Body.String())
 	}
+	conn, err := repo.GetProviderConnectionByID("lebrel-petanian-sync")
+	if err != nil {
+		t.Fatalf("read the connection: %v", err)
+	}
+	if conn != nil {
+		t.Fatal("a refused sync created a connection")
+	}
 }
 
-// The sync token must not open a DIFFERENT write. The dashboard's
+// The sync credential must not open a DIFFERENT write. The dashboard's
 // connections write is the one that would put a credential of the
-// caller's choosing into the gateway, so the token has to leave it shut.
-func TestLebrelSyncTokenDoesNotOpenOtherWrites(t *testing.T) {
+// caller's choosing into the gateway, so the session that opened the
+// sync has to leave it shut for an engine key.
+func TestLebrelSyncCredentialDoesNotOpenOtherWrites(t *testing.T) {
 	repo, cleanup := setupSyncRouterDB(t)
 	defer cleanup()
 	r := syncRouter(t, repo)
 
-	t.Setenv(auth.LebrelSyncTokenEnv, "the-sync-token")
+	if err := repo.CreateApiKey("client-key", "the-client-key-value", "the client", ""); err != nil {
+		t.Fatalf("seed an API key: %v", err)
+	}
 	req := httptest.NewRequest(http.MethodPost, "/api/connections", strings.NewReader(`{}`))
-	req.Header.Set(auth.LebrelSyncTokenHeader, "the-sync-token")
+	req.Header.Set("Authorization", "Bearer the-client-key-value")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
@@ -170,36 +187,36 @@ func TestLebrelSyncTokenDoesNotOpenOtherWrites(t *testing.T) {
 	}
 }
 
-// The operator's import next to the sync stays operator-only. A sync token
-// must not reach it, and an engine API key must not either.
+// The operator's import next to the sync stays operator-only. An engine
+// API key must not reach it.
 func TestLebrelImportStaysOperatorOnly(t *testing.T) {
 	repo, cleanup := setupSyncRouterDB(t)
 	defer cleanup()
 	r := syncRouter(t, repo)
 
-	t.Setenv(auth.LebrelSyncTokenEnv, "the-sync-token")
+	if err := repo.CreateApiKey("client-key", "the-client-key-value", "the client", ""); err != nil {
+		t.Fatalf("seed an API key: %v", err)
+	}
 	body := `{"accounts":"{\"email\":\"a@example.com\",\"cookies\":{\"__Secure-lebrel_identity.session_token\":\"cookie-a\"}}"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/providers/lebrel/import", strings.NewReader(body))
-	req.Header.Set(auth.LebrelSyncTokenHeader, "the-sync-token")
+	req.Header.Set("Authorization", "Bearer the-client-key-value")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	if rec.Code == http.StatusOK {
-		t.Fatal("the sync token reached the operator-only import")
+		t.Fatal("an engine API key reached the operator-only import")
 	}
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("the import answered HTTP %d, want 401: %s", rec.Code, rec.Body.String())
 	}
 }
 
-// The sync token must not open the import on a route the token header
-// could be replayed into either: the token is scoped to ONE method and
-// ONE path.
-func TestLebrelSyncTokenIsScopedToOneMethodAndPath(t *testing.T) {
+// The sync is scoped to ONE method and ONE path: the session cookie that
+// opened it must not open a sibling spelling of the same write.
+func TestLebrelSyncIsScopedToOneMethodAndPath(t *testing.T) {
 	repo, cleanup := setupSyncRouterDB(t)
 	defer cleanup()
 	r := syncRouter(t, repo)
 
-	t.Setenv(auth.LebrelSyncTokenEnv, "the-sync-token")
 	cases := []struct {
 		method string
 		path   string
@@ -207,17 +224,16 @@ func TestLebrelSyncTokenIsScopedToOneMethodAndPath(t *testing.T) {
 		{http.MethodGet, "/api/providers/lebrel/sync"},
 		{http.MethodPut, "/api/providers/lebrel/sync"},
 		{http.MethodDelete, "/api/providers/lebrel/sync"},
-		{http.MethodPost, "/api/providers/lebrel/import"},
 		{http.MethodPost, "/api/providers/lebrel"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
 			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(lebrelSyncBody))
-			req.Header.Set(auth.LebrelSyncTokenHeader, "the-sync-token")
+			req.AddCookie(lebrelSyncSession(t))
 			rec := httptest.NewRecorder()
 			r.ServeHTTP(rec, req)
 			if rec.Code == http.StatusOK {
-				t.Fatalf("the sync token opened %s %s", tc.method, tc.path)
+				t.Fatalf("the sync credential opened %s %s", tc.method, tc.path)
 			}
 		})
 	}
@@ -231,9 +247,8 @@ func TestLebrelSyncRouteDoesNotEchoTheCredentials(t *testing.T) {
 	defer cleanup()
 	r := syncRouter(t, repo)
 
-	t.Setenv(auth.LebrelSyncTokenEnv, "the-sync-token")
 	req := httptest.NewRequest(http.MethodPost, "/api/providers/lebrel/sync", bytes.NewBufferString(lebrelSyncBody))
-	req.Header.Set(auth.LebrelSyncTokenHeader, "the-sync-token")
+	req.AddCookie(lebrelSyncSession(t))
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

@@ -9,7 +9,6 @@ import (
 
 	json "encoding/json/v2"
 
-	"axonrouter/proxy/internal/auth"
 	"axonrouter/proxy/internal/handlerutil"
 	"axonrouter/proxy/internal/lebrel"
 	"axonrouter/proxy/internal/middleware"
@@ -35,14 +34,14 @@ import (
 //     gateway's own spend must never be undone by a sync), and an account
 //     that disappeared from the payload disappears from the pool.
 //
-// The gate is separate from the operator gate on purpose. The dashboard
-// import (POST /api/providers/lebrel/import) is a human action and stays
-// operator-only: an engine API key cannot write a provider credential into
-// the gateway. This endpoint is a machine action with its own credential —
-// AXONROUTER_LEBREL_SYNC_TOKEN, presented in the x-9r-sync-token header —
-// and it is the ONLY write that credential can reach. The token is unset by
-// default, which disables the endpoint entirely (401, see
-// auth.ValidLebrelSyncToken).
+// The gate is the dashboard's, not one of its own. The dashboard import
+// (POST /api/providers/lebrel/import) is a human action; this one is a
+// machine action, but it writes provider credentials into the gateway
+// exactly like the import does, so it takes the same credential: an
+// operator session, obtained by logging in with the dashboard password.
+// The sync job does exactly what Petanian's other syncs do —
+// POST /api/auth/login, keep the auth_token cookie, present it here — and
+// an engine API key is refused (the dashboard group's write sweep).
 //
 // POST /api/providers/lebrel/sync
 type lebrelSyncRequest struct {
@@ -85,20 +84,12 @@ const lebrelSyncTimeout = 30 * time.Second
 
 // HandleLebrelSyncConnection handles POST /api/providers/lebrel/sync.
 //
-// The credential is checked HERE, in the handler, and not only in the
-// middleware: the handler is the authority, because the middleware's
-// exemptions are path-shaped. A request without a valid sync token is
-// refused here even on an install where the dashboard itself is open, so
-// "the token is unset" always means "the endpoint is unreachable" and never
-// "the endpoint is open".
+// The credential is the dashboard session, checked by the gates the route
+// sits behind (RequireDashboardAuth + RequireOperatorForWrites). The
+// handler itself does not re-check it: the write sweep's job is the
+// router's wiring, and a second, hand-rolled credential check in the
+// handler would be a second source of truth for the same gate.
 func (h *DashboardHandler) HandleLebrelSyncConnection(w http.ResponseWriter, r *http.Request) {
-	if !auth.ValidLebrelSyncToken(r.Header.Get(auth.LebrelSyncTokenHeader)) {
-		handlerutil.WriteJSON(w, http.StatusUnauthorized, map[string]any{
-			"error": "Unauthorized",
-		})
-		return
-	}
-
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, lebrelSyncMaxBodySize))
 	if err != nil {
 		middleware.WriteBodyReadError(w, r, err)
