@@ -4,10 +4,15 @@
 Petanian's Collector keeps the lebrel.ai session accounts in its SQLite
 database and refreshes them (new cookie, fresh free-allowance reading). The
 gateway cannot see that database, so this job reads it READ-ONLY and POSTs
-the pool to the gateway's machine-sync endpoint:
+the pool to the gateway's sync endpoint:
 
     POST https://axon.hijitoko.com/api/providers/lebrel/sync
-    x-9r-sync-token: <the shared token>
+    Cookie: auth_token=<the session from POST /api/auth/login>
+
+The authentication is the dashboard password path, exactly like Petanian's
+other syncs use (hub/axon_client.py, scripts/sync_accounts_to_axon.py):
+log in with POST /api/auth/login, keep the auth_token cookie, present it
+on the sync POST, and log in again once if the gateway answers 401.
 
 The job is deliberately dull:
 
@@ -19,10 +24,10 @@ The job is deliberately dull:
   * Nothing secret is ever logged. The log lines carry counts and reasons;
     a cookie, a password and the API key stay in the payload and in the
     database.
-  * Without a token the job logs ONE count-only line and exits 0. A missing
-    token means "the operator has not turned the lane on yet", not "the sync
-    is broken", and a job that fails every fifteen minutes for a reason
-    nobody asked for is a job that gets ignored.
+  * Without a password the job logs ONE count-only line and exits 0. A
+    missing password means "the operator has not turned the lane on yet",
+    not "the sync is broken", and a job that fails every fifteen minutes
+    for a reason nobody asked for is a job that gets ignored.
 
 The counter mapping deserves a word, because it is the one place where the
 two systems' clocks have to agree.
@@ -48,12 +53,11 @@ Two failure modes are avoided on purpose:
     count.
 
 Usage:
-    lebrel-petanian-sync.py [--url URL] [--db PATH] [--token-file PATH]
-                            [--dry-run]
+    lebrel-petanian-sync.py [--url URL] [--db PATH] [--dry-run]
 
 Environment:
     AXONROUTER_URL            gateway base URL (default https://axon.hijitoko.com)
-    AXONROUTER_LEBREL_SYNC_TOKEN_FILE   token file (default ~/.config/lebrel-sync/token)
+    AXONROUTER_PASSWORD        dashboard password (or AXONROUTER_GO_PASSWORD)
     LEBREL_SYNC_URL           full override for the sync URL (wins over --url)
 """
 
@@ -77,12 +81,11 @@ DEFAULT_URL = "https://axon.hijitoko.com"
 #: The sync endpoint, relative to the base URL.
 SYNC_PATH = "/api/providers/lebrel/sync"
 
-#: The header the token travels in.
-TOKEN_HEADER = "x-9r-sync-token"
+#: The login endpoint, relative to the base URL.
+LOGIN_PATH = "/api/auth/login"
 
-#: The default token file. The operator writes the shared token there; the
-#: job never writes it and never creates it.
-DEFAULT_TOKEN_FILE = os.path.expanduser("~/.config/lebrel-sync/token")
+#: The session cookie the login answers with.
+SESSION_COOKIE_NAME = "auth_token"
 
 #: The connection the gateway's sync endpoint maintains.
 CONNECTION_ID = "lebrel-petanian-sync"
@@ -118,9 +121,23 @@ FALLBACK_TURNS_PER_DAY = 20
 #: job refuses it locally with a clear reason instead of a 413.
 MAX_BODY_BYTES = 1 << 20
 
+#: The password environment variables, in the order they are read. The
+#: second spelling is what the Petanian worker fleet uses; both name the
+#: same dashboard password.
+PASSWORD_ENV_VARS = ("AXONROUTER_PASSWORD", "AXONROUTER_GO_PASSWORD")
+
 
 class SyncError(RuntimeError):
     """A failure the operator can act on. The message never carries a secret."""
+
+
+class SessionExpired(SyncError):
+    """The gateway refused the session cookie.
+
+    A separate class because it is the one answer that another login can
+    fix: the caller logs in once more and retries the POST, exactly like
+    Petanian's other syncs do.
+    """
 
 
 # ── the source ────────────────────────────────────────────────────────────
@@ -269,19 +286,55 @@ def _turns_used(meta: dict) -> int:
 # ── the destination ───────────────────────────────────────────────────────
 
 
-def read_token(path: str) -> str:
-    """Read the shared sync token, or an empty string when there is none.
+def read_password() -> str:
+    """The dashboard password, or an empty string when there is none.
 
-    A missing file is not an error: the operator has not turned the lane on
-    yet. The caller decides what to do about it.
+    The two spellings are the same password: AXONROUTER_PASSWORD is what
+    the collector fleet uses, AXONROUTER_GO_PASSWORD is what the worker
+    fleet's endpoints module reads. A missing password is not an error: the
+    operator has not turned the lane on yet, and the caller decides what to
+    do about it.
     """
+    for name in PASSWORD_ENV_VARS:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return ""
+
+
+def login(base: str, password: str, timeout: float = 30.0) -> str:
+    """Log in with the dashboard password and return the auth_token cookie.
+
+    The request mirrors hub/axon_client.py: POST /api/auth/login with a
+    JSON body, and read the auth_token out of the Set-Cookie header. The
+    cookie value is a session token; it is never logged.
+    """
+    request = urllib.request.Request(
+        base.rstrip("/") + LOGIN_PATH,
+        data=json.dumps({"password": password}).encode("utf-8"),
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "axonrouter-lebrel-petanian-sync/1",
+        },
+    )
     try:
-        with open(path, "r", encoding="utf-8") as handle:
-            return handle.read().strip()
-    except FileNotFoundError:
-        return ""
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            cookie_header = response.headers.get("Set-Cookie", "")
+    except urllib.error.HTTPError as exc:
+        detail = _safe_snippet(exc.read())
+        raise SyncError(f"the gateway refused the login with HTTP {exc.code}: {detail}") from exc
+    except urllib.error.URLError as exc:
+        raise SyncError(f"could not reach the gateway: {exc.reason}") from exc
     except OSError as exc:
-        raise SyncError(f"could not read the token file: {exc}") from exc
+        raise SyncError(f"could not reach the gateway: {exc}") from exc
+
+    for part in cookie_header.split(";"):
+        part = part.strip()
+        if part.startswith(SESSION_COOKIE_NAME + "="):
+            return part[len(SESSION_COOKIE_NAME) + 1:]
+    raise SyncError("the gateway login did not return an auth_token cookie")
 
 
 def build_payload(accounts: list[dict]) -> bytes:
@@ -299,11 +352,15 @@ def build_payload(accounts: list[dict]) -> bytes:
     return body
 
 
-def post_pool(url: str, token: str, body: bytes, timeout: float = 60.0) -> dict:
+def post_pool(url: str, session: str, body: bytes, timeout: float = 60.0) -> dict:
     """POST the pool to the gateway and return its answer.
 
     The gateway's answer carries counts only, so it is safe to log in
     part. The request body is never logged.
+
+    A 401 is raised as SessionExpired rather than a plain SyncError: it
+    is the one answer that a fresh login can fix, and the caller uses it
+    to log in once more.
     """
     request = urllib.request.Request(
         url,
@@ -311,7 +368,7 @@ def post_pool(url: str, token: str, body: bytes, timeout: float = 60.0) -> dict:
         method="POST",
         headers={
             "Content-Type": "application/json",
-            TOKEN_HEADER: token,
+            "Cookie": f"{SESSION_COOKIE_NAME}={session}",
             "User-Agent": "axonrouter-lebrel-petanian-sync/1",
         },
     )
@@ -321,6 +378,10 @@ def post_pool(url: str, token: str, body: bytes, timeout: float = 60.0) -> dict:
             status = response.status
     except urllib.error.HTTPError as exc:
         raw = exc.read()
+        if exc.code == 401:
+            raise SessionExpired(
+                f"the gateway answered HTTP 401: {_safe_snippet(raw)}"
+            ) from exc
         raise SyncError(f"the gateway answered HTTP {exc.code}: {_safe_snippet(raw)}")
     except urllib.error.URLError as exc:
         raise SyncError(f"could not reach the gateway: {exc.reason}") from exc
@@ -360,12 +421,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--url", default=os.environ.get("AXONROUTER_URL", DEFAULT_URL))
     parser.add_argument("--db", default=DEFAULT_DB)
     parser.add_argument(
-        "--token-file",
-        default=os.environ.get(
-            "AXONROUTER_LEBREL_SYNC_TOKEN_FILE", DEFAULT_TOKEN_FILE
-        ),
-    )
-    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="read the pool and report the counts without calling the gateway",
@@ -397,17 +452,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    try:
-        token = read_token(args.token_file)
-    except SyncError as exc:
-        print(f"lebrel-sync: {exc}", flush=True)
-        return 1
-
-    if not token:
-        # No token: the lane is off. One count-only line, exit 0.
+    password = read_password()
+    if not password:
+        # No password: the lane is off. One count-only line, exit 0.
         print(
             f"lebrel-sync: {len(accounts)} active lebrel accounts with a session "
-            "cookie in the collector database; no sync token configured, nothing sent",
+            "cookie in the collector database; no dashboard password configured, "
+            "nothing sent",
             flush=True,
         )
         return 0
@@ -426,9 +477,31 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    url = os.environ.get("LEBREL_SYNC_URL") or (args.url.rstrip("/") + SYNC_PATH)
+    base = args.url.rstrip("/")
+    url = os.environ.get("LEBREL_SYNC_URL") or (base + SYNC_PATH)
+
+    # Log in, then sync. A 401 on the sync costs ONE more login: the
+    # session expired between the login and the write, and a second
+    # attempt with a fresh session is the whole remedy.
     try:
-        answer = post_pool(url, token, body)
+        session = login(base, password)
+    except SyncError as exc:
+        print(f"lebrel-sync: {exc}", flush=True)
+        return 1
+
+    try:
+        answer = post_pool(url, session, body)
+    except SessionExpired:
+        try:
+            session = login(base, password)
+        except SyncError as exc:
+            print(f"lebrel-sync: {exc}", flush=True)
+            return 1
+        try:
+            answer = post_pool(url, session, body)
+        except SyncError as exc:
+            print(f"lebrel-sync: {exc}", flush=True)
+            return 1
     except SyncError as exc:
         print(f"lebrel-sync: {exc}", flush=True)
         return 1
@@ -446,4 +519,14 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    # One clean line, never a traceback. A systemd job that dies with a
+    # stack trace is a job whose log nobody reads; the operator wants the
+    # reason in one line, and the reason never carries a secret (the
+    # messages in this script are written for that).
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except BaseException as exc:  # noqa: BLE001 — the point is to catch them all
+        print(f"lebrel-sync: unexpected failure: {exc}", flush=True)
+        raise SystemExit(1)
