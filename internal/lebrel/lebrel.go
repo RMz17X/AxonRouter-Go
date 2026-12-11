@@ -149,7 +149,15 @@ func (e *UpstreamError) Error() string {
 func (e *UpstreamError) Is(target error) bool {
 	switch target {
 	case ErrModelNotAllowed:
-		return e.StatusCode == http.StatusNotFound && isModelRefusal(e.Code, e.Message, string(e.Body))
+		// The refusal is recognized by its TEXT, not by its status.
+		//
+		// lebrel.ai answers `model_not_allowed` with HTTP 400 for a model
+		// the free endpoint does not carry, so a status gate here would
+		// never match. The bridge checks the text before the status for
+		// the same reason, and then reports the refusal as a 404 — a
+		// model failure, so a router parks the model instead of failing
+		// every request and locking every account in the pool.
+		return isModelRefusal(e.Code, e.Message, string(e.Body))
 	case ErrSessionExpired:
 		return e.StatusCode == http.StatusUnauthorized || e.StatusCode == http.StatusForbidden ||
 			isSessionExpiry(e.Code, e.Message, string(e.Body))
@@ -191,20 +199,44 @@ func isSessionExpiry(code, message, body string) bool {
 // unauthenticated request is answered by the upstream with a refusal, and
 // sending an empty Cookie header would look like a malformed request rather
 // than a missing session.
+//
+// EVERY session cookie goes on the wire, joined with "; ". A hand-built
+// Cookie header replaces the jar rather than merging with it, so sending
+// only the first matching name silently drops the others — and the upstream
+// authorises the encrypted endpoint with more than one cookie.
 func sessionCookieHeader(cookies map[string]string) string {
-	if value := sessionCookieValue(cookies); value != "" {
-		for _, name := range sessionCookieNames {
-			if cookies[name] != "" {
-				return name + "=" + cookies[name]
-			}
-		}
-		for name, v := range cookies {
-			if strings.Contains(name, "session_token") && v != "" {
-				return name + "=" + v
-			}
+	if sessionCookieValue(cookies) == "" {
+		return ""
+	}
+	parts := make([]string, 0, len(cookies))
+	for _, name := range sessionCookieNames {
+		if value := cookies[name]; value != "" {
+			parts = append(parts, name+"="+value)
 		}
 	}
-	return ""
+	// A session cookie under a name the upstream may use later: the
+	// session token's value is the one that decides whether the request
+	// is authenticated, so a mapping carrying one under another name
+	// still counts as having a session.
+	for name, value := range cookies {
+		if value == "" || !strings.Contains(name, "session_token") {
+			continue
+		}
+		if !containsString(parts, name+"="+value) {
+			parts = append(parts, name+"="+value)
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
+// containsString reports whether parts holds the exact entry.
+func containsString(parts []string, entry string) bool {
+	for _, part := range parts {
+		if part == entry {
+			return true
+		}
+	}
+	return false
 }
 
 // sessionCookieValue extracts the session cookie value from a mapping.
