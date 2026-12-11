@@ -96,12 +96,14 @@ func (h *DashboardHandler) HandleLebrelImportConnection(w http.ResponseWriter, r
 	encoded := make([]any, 0, len(usable))
 	for _, account := range usable {
 		encoded = append(encoded, map[string]any{
-			"email":     account.Email,
-			"password":  account.Password,
-			"cookies":   account.Cookies,
-			"apiKey":    account.APIKey,
-			"turnsUsed": account.TurnsUsed,
-			"day":       account.Day,
+			"email":      account.Email,
+			"password":   account.Password,
+			"cookies":    account.Cookies,
+			"apiKey":     account.APIKey,
+			"turnsUsed":  account.TurnsUsed,
+			"day":        account.Day,
+			"imagesUsed": account.ImagesUsed,
+			"imageDay":   account.ImageDay,
 		})
 	}
 	dataMap := map[string]any{
