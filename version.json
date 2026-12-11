@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.134",
-  "releaseNotes": "v1.10.134: lebrel — the native lane: the gateway holds the session accounts itself and talks to lebrel.ai directly, no bridge process needed (#87, medium)."
+  "latestVersion": "1.10.135",
+  "releaseNotes": "v1.10.135: lebrel \u2014 the account pool syncs itself from Petanian's Collector database via a token-gated machine endpoint; no manual paste, no bridge file (#88, medium)."
 }

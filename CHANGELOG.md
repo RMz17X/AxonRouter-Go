@@ -1,5 +1,11 @@
 # Changelog
 
+## [v1.10.135] - 2026-12-11
+
+### lebrel (#88)
+
+- **The lebrel account pool now syncs itself from Petanian.** The accounts are created and refreshed by Petanian's Collector, whose database the gateway cannot see, so until now the pool had to be pasted into the dashboard by hand and every refresh meant another paste. `POST /api/providers/lebrel/sync` closes that gap: a machine endpoint with a credential of its own (`AXONROUTER_LEBREL_SYNC_TOKEN`, presented in the `x-9r-sync-token` header, compared in constant time) that is the only write that credential reaches. The endpoint is closed until a token is provisioned — an unset token matches nothing at all, not even an empty header, so a missing configuration is a disabled lane rather than an open write door. The route sits outside the dashboard group behind its own gate, so the token opens exactly one method and path: not the dashboard, not the other provider writes, and not the operator's own lebrel import, which stays operator-only; an engine API key is refused here too. The sync maintains one native connection (`lebrel-petanian-sync`) in place: credentials are always the incoming ones (Petanian's cookies are the freshest), but turn counters merge rather than replace — same UTC day the higher count wins, a newer day wins outright, and the live pool's in-flight turn is folded in — so the gateway's own spend survives a sync. An account that disappeared from the payload disappears from the pool, and the answer carries counts only, never a credential. `scripts/lebrel-petanian-sync.py` is the other half: a stdlib-only job that reads the Collector's SQLite database read-only and POSTs the pool, logging counts and reasons and never a secret; without a token it logs one count-only line and exits 0. The counter mapping files the allowance under the day before the upstream's reset moment (midnight UTC is the end of the window), so today's allowance is never filed under tomorrow. The compose stacks pass the token through as an optional variable, empty by default, and `.env.example` documents it.
+
 ## [v1.10.134] - 2026-12-11
 
 ### lebrel (#87)
