@@ -192,6 +192,14 @@ def read_lebrel_accounts(conn: sqlite3.Connection) -> list[dict]:
                 "apiKey": api_key or "",
                 "turnsUsed": _turns_used(meta),
                 "day": _counter_day(meta),
+                # The picture allowance is metered separately upstream, and
+                # the Collector's metadata carries no reading of it. The
+                # gateway therefore keeps its own picture counter: the sync
+                # sends 0 spent pictures and the merge rule (newest day
+                # wins, highest count on that day) leaves the gateway's
+                # own count in place.
+                "imagesUsed": _images_used(meta),
+                "imageDay": _counter_day(meta),
             }
         )
     accounts.sort(key=lambda account: account["email"])
@@ -259,6 +267,20 @@ def _counter_day(meta: dict) -> str:
         return ""
     window_end = resets_at - dt.timedelta(seconds=1)
     return window_end.strftime("%Y-%m-%d")
+
+
+def _images_used(meta: dict) -> int:
+    """How many pictures of the day's allowance are spent.
+
+    The upstream meters pictures separately from chat turns (20/day each),
+    and the Collector's account metadata carries NO reading of the picture
+    allowance — only the chat one. A source without a reading yields 0
+    spent pictures: understating the spend costs one refusal from the
+    upstream, while overstating it takes a working account out of the
+    picture rotation. The gateway's merge rule keeps the higher count on
+    the newer day, so its own counter survives the sync.
+    """
+    return 0
 
 
 def _turns_used(meta: dict) -> int:

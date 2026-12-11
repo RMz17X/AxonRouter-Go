@@ -211,6 +211,13 @@ class TestReadAccounts(unittest.TestCase):
         self.assertEqual(accounts["b@example.com"]["turnsUsed"], 5)
         self.assertEqual(accounts["b@example.com"]["day"], "2026-12-10")
 
+    def test_the_picture_counter_is_zero_because_the_source_has_no_reading(self):
+        # The upstream meters pictures separately and the Collector's
+        # metadata carries no reading of the picture allowance, so the sync
+        # reports 0 spent pictures and the gateway keeps its own count.
+        accounts = {a["email"]: a for a in self.read()}
+        self.assertEqual(accounts["b@example.com"]["imagesUsed"], 0)
+        self.assertEqual(accounts["b@example.com"]["imageDay"], "2026-12-10")
     def test_the_session_cookie_is_carried(self):
         accounts = {a["email"]: a for a in self.read()}
         self.assertEqual(
