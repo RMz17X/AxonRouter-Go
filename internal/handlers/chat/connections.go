@@ -20,6 +20,7 @@ import (
 	"axonrouter/proxy/internal/models"
 	"axonrouter/proxy/internal/providers"
 	internalproxy "axonrouter/proxy/internal/proxy"
+	"axonrouter/proxy/internal/proxy/executor"
 	"axonrouter/proxy/internal/proxy/oauth"
 	"axonrouter/proxy/internal/proxy/smart"
 	"axonrouter/proxy/internal/speedlayer"
@@ -729,10 +730,13 @@ func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionDat
 	if providers.ResolveAlias(provider) == providers.CroliID && (connData == nil || connData.BaseURL == "") {
 		return nil, fmt.Errorf("croli connection needs the bridge URL (set the bridge address, e.g. http://127.0.0.1:8088, on the connection)")
 	}
-	// The lebrel bridge is the same shape: the operator runs it, and the
-	// connection carries its address.
-	if providers.ResolveAlias(provider) == providers.LebrelID && (connData == nil || connData.BaseURL == "") {
-		return nil, fmt.Errorf("lebrel connection needs the bridge URL (set the bridge address, e.g. http://127.0.0.1:8897, on the connection)")
+	// The lebrel provider has two shapes. A native connection carries
+	// session accounts and the gateway talks to lebrel.ai itself, so it
+	// needs no bridge URL. A bridge connection is the same shape as croli:
+	// the operator runs it, and the connection carries its address.
+	if providers.ResolveAlias(provider) == providers.LebrelID && (connData == nil || connData.BaseURL == "") &&
+		!executor.NativeLebrelEnabled(connData.ProviderSpecificData) {
+		return nil, fmt.Errorf("lebrel connection needs the bridge URL (set the bridge address, e.g. http://127.0.0.1:8897, on the connection) or a set of session accounts")
 	}
 
 	if connData != nil && connData.BaseURL != "" {
