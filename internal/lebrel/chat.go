@@ -26,7 +26,13 @@ type ChatResult struct {
 //
 // This is the only path that spends the free daily allowance: the API key
 // path on api.lebrel.ai requires prepaid credit.
+//
+// The messages are folded here, not by the caller: the upstream answers 400
+// on a `system` role, so a turn that carried one would be refused. Folding
+// at the edge of the wire is the only place the rule cannot be bypassed by
+// a caller that forgets it.
 func (c *Client) Chat(ctx context.Context, cookies map[string]string, messages []Message, model string, maxTokens int) (*ChatResult, error) {
+	messages = NormalizeMessages(messages)
 	if len(messages) == 0 {
 		return nil, fmt.Errorf("lebrel: a chat turn needs at least one message")
 	}

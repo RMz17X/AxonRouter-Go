@@ -97,3 +97,27 @@ func TestNormalizeOpenAIMessagesFoldsTheRoles(t *testing.T) {
 		})
 	}
 }
+
+// The folding must not happen twice.
+//
+// The messages are folded on the way out of the request builder and again
+// on the way onto the wire, so the second pass has to be a no-op on an
+// already-folded list: a folded instruction must not be folded a second
+// time into the next turn.
+func TestNormalizeMessagesIsIdempotent(t *testing.T) {
+	raw := []Message{
+		{Role: "system", Content: "rules"},
+		{Role: "user", Content: "first"},
+		{Role: "assistant", Content: "answer"},
+	}
+	once := NormalizeMessages(raw)
+	twice := NormalizeMessages(once)
+	if len(once) != len(twice) {
+		t.Fatalf("the second pass changed the length: %d then %d", len(once), len(twice))
+	}
+	for i := range once {
+		if once[i] != twice[i] {
+			t.Errorf("message %d = %+v after the second pass, want %+v", i, twice[i], once[i])
+		}
+	}
+}
