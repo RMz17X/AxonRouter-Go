@@ -721,6 +721,18 @@ func (h *ChatHandler) GetProviderConfig(provider string, connData *ConnectionDat
 	return h.getProviderConfig(provider, connData)
 }
 
+// lebrelNativeConnData reports whether a connection carries lebrel.ai
+// session accounts, which is what makes it the native lane.
+//
+// The check is nil-safe on purpose: a connection that was never loaded has
+// no data at all, and the guard that reads it must not panic on it.
+func lebrelNativeConnData(connData *ConnectionData) bool {
+	if connData == nil {
+		return false
+	}
+	return executor.NativeLebrelEnabled(connData.ProviderSpecificData)
+}
+
 func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionData) (*providers.ProviderConfig, error) {
 	var baseCfg *providers.ProviderConfig
 
@@ -734,8 +746,8 @@ func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionDat
 	// session accounts and the gateway talks to lebrel.ai itself, so it
 	// needs no bridge URL. A bridge connection is the same shape as croli:
 	// the operator runs it, and the connection carries its address.
-	if providers.ResolveAlias(provider) == providers.LebrelID && (connData == nil || connData.BaseURL == "") &&
-		!executor.NativeLebrelEnabled(connData.ProviderSpecificData) {
+	if providers.ResolveAlias(provider) == providers.LebrelID && !lebrelNativeConnData(connData) &&
+		(connData == nil || connData.BaseURL == "") {
 		return nil, fmt.Errorf("lebrel connection needs the bridge URL (set the bridge address, e.g. http://127.0.0.1:8897, on the connection) or a set of session accounts")
 	}
 

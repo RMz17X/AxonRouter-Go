@@ -56,10 +56,17 @@ const (
 	FreeAllowancePath = "/api/account/free-allowance"
 )
 
+// SessionCookieName is the upstream's session cookie name.
+//
+// The account's session lives in this cookie; without it the account cannot
+// spend the free allowance, because the inference key alone answers
+// 402 insufficient_quota.
+const SessionCookieName = "__Secure-lebrel_identity.session_token"
+
 // sessionCookieNames are the upstream's session cookie names, in the order
 // they are preferred.
 var sessionCookieNames = []string{
-	"__Secure-lebrel_identity.session_token",
+	SessionCookieName,
 	"lebrel_identity.session_token",
 }
 

@@ -92,8 +92,12 @@ func TestResolveLiveCatalogLebrel(t *testing.T) {
 	}
 }
 
-// A lebrel connection without a bridge URL has no upstream to dial: the
-// honest failure is that sentence, not a dial to an empty host.
+// A lebrel connection with neither a bridge URL nor a session account has
+// no upstream to dial: the honest failure is that sentence, not a dial to an
+// empty host.
+//
+// A connection that DOES carry session accounts is the native lane: the
+// gateway talks to lebrel.ai itself, so it needs no bridge URL.
 func TestLebrelConnectionNeedsBridgeURL(t *testing.T) {
 	h := NewChatHandler(nil)
 	if _, err := h.getProviderConfig(providers.LebrelID, nil); err == nil {
@@ -101,5 +105,13 @@ func TestLebrelConnectionNeedsBridgeURL(t *testing.T) {
 	}
 	if _, err := h.getProviderConfig(providers.LebrelAlias, nil); err == nil {
 		t.Error("the lb alias must reach the same guard")
+	}
+	native := &ConnectionData{
+		ProviderSpecificData: map[string]any{
+			"lebrelAccounts": []any{map[string]any{"email": "a@example.com"}},
+		},
+	}
+	if _, err := h.getProviderConfig(providers.LebrelID, native); err != nil {
+		t.Errorf("a native lebrel connection must not need a bridge URL: %v", err)
 	}
 }
