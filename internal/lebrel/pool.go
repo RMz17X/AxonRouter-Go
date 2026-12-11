@@ -25,6 +25,12 @@ type Pool struct {
 	// the allowance is spread over the pool instead of always hitting the
 	// first account.
 	cursor int
+	// imageCursor is the round-robin position of the picture lane. It is
+	// separate from cursor so a picture request and a chat turn do not
+	// advance each other's rotation: the two allowances are independent,
+	// and interleaving them would make one lane's traffic decide where the
+	// other lane starts.
+	imageCursor int
 	// now is the clock the pool reads. It is a field so the tests can
 	// pin the day boundary instead of waiting for it.
 	now func() time.Time
@@ -32,10 +38,19 @@ type Pool struct {
 
 // accountState is the runtime state of one account.
 type accountState struct {
-	// lockedUntil is the epoch second the account becomes usable again.
+	// lockedUntil is the epoch second the account becomes usable again
+	// for chat.
 	lockedUntil time.Time
-	// lastError is the last error seen for the account, for diagnostics.
+	// lastError is the last chat error seen for the account, for
+	// diagnostics.
 	lastError string
+	// imageLockedUntil parks the account for the picture lane ONLY. A
+	// picture lock must not take the account out of chat: the upstream
+	// meters the two allowances separately, so an account with no
+	// pictures left still serves its full chat allowance.
+	imageLockedUntil time.Time
+	// lastImageError is the last picture error seen for the account.
+	lastImageError string
 }
 
 // PoolOption customises a Pool.
@@ -197,6 +212,70 @@ func (p *Pool) NoteTurn(email string, now time.Time) {
 	}
 }
 
+// ImageCandidates returns the accounts that can serve a picture right now, in
+// the picture lane's own round-robin order.
+//
+// An account qualifies when it has pictures left today and is not parked for
+// the picture lane. The chat allowance is deliberately NOT consulted: the two
+// allowances are metered separately upstream, so an account that spent its 20
+// chat turns may still have 20 pictures, and the image lane must be able to
+// reach it.
+func (p *Pool) ImageCandidates(now time.Time) []Account {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.accounts) == 0 {
+		return nil
+	}
+	// Roll the counters at the day boundary so the allowance comes back.
+	for i := range p.accounts {
+		p.accounts[i].RollDay(now)
+	}
+	usable := make([]int, 0, len(p.accounts))
+	for i := range p.accounts {
+		if p.accounts[i].ImagesExhausted(now) {
+			continue
+		}
+		if st := p.state[p.accounts[i].Email]; st != nil && now.Before(st.imageLockedUntil) {
+			continue
+		}
+		usable = append(usable, i)
+	}
+	if len(usable) == 0 {
+		return nil
+	}
+	start := p.imageCursor % len(p.accounts)
+	p.imageCursor = (start + 1) % len(p.accounts)
+	out := make([]Account, 0, len(usable))
+	for offset := 0; offset < len(p.accounts); offset++ {
+		idx := (start + offset) % len(p.accounts)
+		for _, candidate := range usable {
+			if candidate == idx {
+				out = append(out, p.accounts[idx])
+				break
+			}
+		}
+	}
+	return out
+}
+
+// NoteImage counts one spent picture against an account.
+func (p *Pool) NoteImage(email string, now time.Time) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i := range p.accounts {
+		if p.accounts[i].Email == email {
+			p.accounts[i].NoteImage(now)
+			return
+		}
+	}
+}
+
 // Lock parks an account for a while.
 //
 // A lock is per account: it says "this account cannot serve for now", which
@@ -228,6 +307,57 @@ func (p *Pool) Unlock(email string) {
 	defer p.mu.Unlock()
 	if st := p.state[email]; st != nil {
 		st.lockedUntil = time.Time{}
+	}
+}
+
+// LockImage parks an account for the picture lane only.
+//
+// It is the picture lane's Lock: a picture exhaustion says nothing about the
+// chat allowance, so the account keeps serving chat while it waits for the
+// daily reset. Using the chat Lock here would take a whole account out of
+// service for a failure its chat turns did not cause.
+func (p *Pool) LockImage(email, reason string, until time.Time) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	st := p.state[email]
+	if st == nil {
+		st = &accountState{}
+		p.state[email] = st
+	}
+	st.imageLockedUntil = until
+	if len(reason) > 160 {
+		reason = reason[:160]
+	}
+	st.lastImageError = reason
+}
+
+// UnlockImage drops an account's picture-lane lock.
+func (p *Pool) UnlockImage(email string) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if st := p.state[email]; st != nil {
+		st.imageLockedUntil = time.Time{}
+	}
+}
+
+// UnlockAllImages drops every picture-lane lock.
+//
+// It is the image lane's UnlockAll: an upstream-wide failure parks no account,
+// because the accounts did not cause it.
+func (p *Pool) UnlockAllImages() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, st := range p.state {
+		st.imageLockedUntil = time.Time{}
 	}
 }
 
@@ -266,6 +396,8 @@ func (p *Pool) UpdateSession(email string, cookies map[string]string) bool {
 		if st := p.state[email]; st != nil {
 			st.lockedUntil = time.Time{}
 			st.lastError = ""
+			st.imageLockedUntil = time.Time{}
+			st.lastImageError = ""
 		}
 		return true
 	}

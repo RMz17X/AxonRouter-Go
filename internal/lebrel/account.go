@@ -9,9 +9,20 @@ import (
 	"time"
 )
 
-// TurnsPerDay is the free allowance: 20 chat turns per account per day,
+// TurnsPerDay is the free chat allowance: 20 chat turns per account per day,
 // reset at 00:00 UTC.
 const TurnsPerDay = 20
+
+// ImagesPerDay is the free picture allowance: 20 pictures per account per day,
+// reset at 00:00 UTC.
+//
+// It is a SEPARATE allowance from the chat turns. The upstream reports them as
+// two independent counters on the account (`account.images.left` and
+// `account.chat.free.left`), and spending one does not move the other: a pool
+// account with no pictures left can still serve its full 20 chat turns, and
+// the reverse. That is why the image lane has its own counter, its own day and
+// its own rotation instead of reusing the chat ones.
+const ImagesPerDay = 20
 
 // Account is one lebrel.ai session account.
 //
@@ -32,11 +43,20 @@ type Account struct {
 	// dashboard shows it, but the free path does not use it: an inference
 	// key only spends prepaid credit.
 	APIKey string `json:"apiKey,omitempty"`
-	// TurnsUsed is how many turns this account spent today.
+	// TurnsUsed is how many chat turns this account spent today.
 	TurnsUsed int `json:"turnsUsed,omitempty"`
 	// Day is the UTC day (YYYY-MM-DD) the turn counter belongs to. A
 	// different day resets the counter.
 	Day string `json:"day,omitempty"`
+	// ImagesUsed is how many pictures this account generated today. It is
+	// a different allowance from TurnsUsed: the upstream meters chat and
+	// pictures separately, so one counter being spent says nothing about
+	// the other.
+	ImagesUsed int `json:"imagesUsed,omitempty"`
+	// ImageDay is the UTC day (YYYY-MM-DD) the image counter belongs to.
+	// It is tracked separately from Day so the two allowances roll
+	// independently, but both reset on the same 00:00 UTC boundary.
+	ImageDay string `json:"imageDay,omitempty"`
 }
 
 // SessionCookie returns the account's session cookie value, or an empty
@@ -70,22 +90,52 @@ func (a *Account) Exhausted(now time.Time) bool {
 	return a.Remaining(now) <= 0
 }
 
-// RollDay resets the turn counter when the UTC day changed.
+// RollDay resets the counters when the UTC day changed.
 //
 // The allowance resets at 00:00 UTC, so the day boundary is the UTC day, not
-// the local one.
+// the local one. The chat and picture counters roll independently — each has
+// its own day field — but on the same boundary, because the upstream resets
+// both at midnight UTC.
 func (a *Account) RollDay(now time.Time) {
 	today := now.UTC().Format("2006-01-02")
 	if a.Day != today {
 		a.Day = today
 		a.TurnsUsed = 0
 	}
+	if a.ImageDay != today {
+		a.ImageDay = today
+		a.ImagesUsed = 0
+	}
 }
 
-// NoteTurn counts one spent turn against the account.
+// NoteTurn counts one spent chat turn against the account.
 func (a *Account) NoteTurn(now time.Time) {
 	a.RollDay(now)
 	a.TurnsUsed++
+}
+
+// ImagesRemaining returns how many pictures the account has left today.
+func (a *Account) ImagesRemaining(now time.Time) int {
+	a.RollDay(now)
+	if a.ImagesUsed >= ImagesPerDay {
+		return 0
+	}
+	return ImagesPerDay - a.ImagesUsed
+}
+
+// ImagesExhausted reports whether the account has spent its daily picture
+// allowance.
+//
+// It is a separate answer from Exhausted: the two allowances are metered
+// separately upstream, so an account out of pictures can still serve chat.
+func (a *Account) ImagesExhausted(now time.Time) bool {
+	return a.ImagesRemaining(now) <= 0
+}
+
+// NoteImage counts one spent picture against the account.
+func (a *Account) NoteImage(now time.Time) {
+	a.RollDay(now)
+	a.ImagesUsed++
 }
 
 // ErrNoSession is returned when an account carries no session cookie.
@@ -109,12 +159,14 @@ func ParseAccountsJSONL(data []byte) ([]Account, error) {
 			continue
 		}
 		var raw struct {
-			Email     string            `json:"email"`
-			Password  string            `json:"password"`
-			Cookies   map[string]string `json:"cookies"`
-			APIKey    string            `json:"api_key"`
-			TurnsUsed int               `json:"turns_used"`
-			Day       string            `json:"day"`
+			Email      string            `json:"email"`
+			Password   string            `json:"password"`
+			Cookies    map[string]string `json:"cookies"`
+			APIKey     string            `json:"api_key"`
+			TurnsUsed  int               `json:"turns_used"`
+			Day        string            `json:"day"`
+			ImagesUsed int               `json:"images_used"`
+			ImageDay   string            `json:"image_day"`
 		}
 		if err := json.Unmarshal([]byte(trimmed), &raw); err != nil {
 			// A malformed line is skipped rather than fatal: the pool is
@@ -126,12 +178,14 @@ func ParseAccountsJSONL(data []byte) ([]Account, error) {
 			continue
 		}
 		accounts = append(accounts, Account{
-			Email:     email,
-			Password:  raw.Password,
-			Cookies:   raw.Cookies,
-			APIKey:    raw.APIKey,
-			TurnsUsed: raw.TurnsUsed,
-			Day:       raw.Day,
+			Email:      email,
+			Password:   raw.Password,
+			Cookies:    raw.Cookies,
+			APIKey:     raw.APIKey,
+			TurnsUsed:  raw.TurnsUsed,
+			Day:        raw.Day,
+			ImagesUsed: raw.ImagesUsed,
+			ImageDay:   raw.ImageDay,
 		})
 	}
 	return accounts, nil
@@ -145,12 +199,14 @@ func MarshalAccountsJSONL(accounts []Account) ([]byte, error) {
 	var out strings.Builder
 	for _, account := range accounts {
 		encoded, err := json.Marshal(map[string]any{
-			"email":      account.Email,
-			"password":   account.Password,
-			"cookies":    account.Cookies,
-			"api_key":    account.APIKey,
-			"turns_used": account.TurnsUsed,
-			"day":        account.Day,
+			"email":       account.Email,
+			"password":    account.Password,
+			"cookies":     account.Cookies,
+			"api_key":     account.APIKey,
+			"turns_used":  account.TurnsUsed,
+			"day":         account.Day,
+			"images_used": account.ImagesUsed,
+			"image_day":   account.ImageDay,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("lebrel: encode an account: %w", err)
