@@ -702,6 +702,24 @@ Rules:
   `COMPOSE_PROJECT_NAME=axonrouter-go`, so the stack keeps the same network
   and `appdata` volume as the running staging container.
 
+
+### 9.1 Production Deploy — official path only (owner's order, 2026-12-11)
+
+Production (`axon.hijitoko.com`, DewaCloud env `axonrouter-go`) runs ONLY the
+official released image: `ghcr.io/rmz17x/axonrouter-go:latest`, published by CI
+from a `v*` release tag, with the watchtower enable label
+(`com.centurylinklabs.watchtower.enable: "true"`) so watchtower auto-pulls
+every release.
+
+- NEVER deploy a locally built, hand-tagged, or pinned image to production
+  (no `axonrouter-go:<custom-tag>`, no `watchtower.pin`, no removing the
+  enable label). A pinned local image silently leaves production behind
+  every release — this happened 2026-12-11 (`axonrouter-go:lebrel-fix`,
+  watchtower scanned 0 containers, v1.10.137 never pulled).
+- A production fix goes through the official path: PR → merge → release tag
+  → CI image → watchtower pull. No exceptions for urgency; cut a release.
+- Local/custom images are for staging (hijilaptop) only, per section 9.
+
 ## 10. Pull Requests & Releases — the AxonGate Law (owner's order, 2026-11-28)
 
 This repository follows the same pull-request and release law as AxonGate.
