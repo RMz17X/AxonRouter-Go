@@ -1,11 +1,13 @@
 package executor
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
 	"axonrouter/proxy/internal/lebrel"
 	"axonrouter/proxy/internal/log"
+	"axonrouter/proxy/internal/proxy"
 )
 
 // The instruction the retry carries.
@@ -79,8 +81,14 @@ type lebrelTurnFunc func(messages []lebrel.Message) (*lebrelNativeChat, error)
 //
 // The retry never costs the client its answer: a retry that fails leaves the
 // original answer as the answer.
-func lebrelRunWithReprompt(run lebrelTurnFunc, messages []lebrel.Message, tools []deepSeekToolSpec) (*lebrelNativeChat, error) {
-	return lebrelRunWithRepromptAllowed(run, messages, tools, true)
+//
+// The request's first-byte budget is checked before the retry starts. The two
+// turns are sequential, so a narration that arrived at the end of the budget
+// window would have the retry start against an expired deadline: it would
+// fail immediately and turn a turn that had already produced an answer into a
+// timeout. With the budget gone, the original answer is what the client gets.
+func lebrelRunWithReprompt(ctx context.Context, run lebrelTurnFunc, messages []lebrel.Message, tools []deepSeekToolSpec) (*lebrelNativeChat, error) {
+	return lebrelRunWithRepromptAllowed(ctx, run, messages, tools, true)
 }
 
 // lebrelRunWithRepromptAllowed is lebrelRunWithReprompt with the client's
@@ -90,7 +98,7 @@ func lebrelRunWithReprompt(run lebrelTurnFunc, messages []lebrel.Message, tools 
 // declared tools with tool_choice "none" wanted the declarations ignored:
 // reprompting such a request spends a second turn of the account's daily
 // allowance and then hands the client a call it explicitly refused.
-func lebrelRunWithRepromptAllowed(run lebrelTurnFunc, messages []lebrel.Message, tools []deepSeekToolSpec,
+func lebrelRunWithRepromptAllowed(ctx context.Context, run lebrelTurnFunc, messages []lebrel.Message, tools []deepSeekToolSpec,
 	allowsCall bool) (*lebrelNativeChat, error) {
 	first, err := run(messages)
 	if err != nil {
@@ -112,6 +120,13 @@ func lebrelRunWithRepromptAllowed(run lebrelTurnFunc, messages []lebrel.Message,
 	// is told which one it committed.
 	empty := strings.TrimSpace(prose) == ""
 
+	// Nothing left to wait for: the retry would start against an expired
+	// deadline and fail immediately, so the original answer is what the
+	// client gets.
+	if proxy.FirstByteBudgetSpent(ctx) {
+		return first, nil
+	}
+
 	// The retry: the same conversation, plus the instruction the first
 	// answer ignored.
 	retryMessages := make([]lebrel.Message, 0, len(messages)+1)
@@ -125,7 +140,7 @@ func lebrelRunWithRepromptAllowed(run lebrelTurnFunc, messages []lebrel.Message,
 		// The retry failed — the pool ran out of turns, the upstream
 		// refused the account. The original answer is still an answer, so
 		// the client gets it.
-		log.Warn("lebrel", "the narration retry failed", "error", err)
+		log.WarnCtx(ctx, "lebrel", "the narration retry failed", "error", err)
 		return first, nil
 	}
 	if retry == nil {

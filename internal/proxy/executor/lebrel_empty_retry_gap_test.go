@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -43,7 +44,7 @@ func TestLebrelToolChoiceNoneForbidsTheRetry(t *testing.T) {
 		turns++
 		return &lebrelNativeChat{text: ""}, nil
 	}
-	chat, err := lebrelRunWithRepromptAllowed(run, messages, tools, false)
+	chat, err := lebrelRunWithRepromptAllowed(context.Background(), run, messages, tools, false)
 	if err != nil {
 		t.Fatalf("lebrelRunWithRepromptAllowed() error = %v", err)
 	}
@@ -71,7 +72,7 @@ func TestLebrelRetryThatAnswersInProseIsKept(t *testing.T) {
 		}
 		return &lebrelNativeChat{text: "The entry point is cmd/axonrouter/main.go."}, nil
 	}
-	chat, err := lebrelRunWithRepromptAllowed(run, messages, tools, true)
+	chat, err := lebrelRunWithRepromptAllowed(context.Background(), run, messages, tools, true)
 	if err != nil {
 		t.Fatalf("lebrelRunWithRepromptAllowed() error = %v", err)
 	}
@@ -96,7 +97,7 @@ func TestLebrelRetryThatPromisesAgainKeepsTheFirstAnswer(t *testing.T) {
 		}
 		return &lebrelNativeChat{text: "I'll start by mapping the repository."}, nil
 	}
-	chat, err := lebrelRunWithRepromptAllowed(run, messages, tools, true)
+	chat, err := lebrelRunWithRepromptAllowed(context.Background(), run, messages, tools, true)
 	if err != nil {
 		t.Fatalf("lebrelRunWithRepromptAllowed() error = %v", err)
 	}
@@ -143,7 +144,7 @@ func TestLebrelEmptyAnswerIsRepromptedWithTheEmptyInstruction(t *testing.T) {
 		}
 		return &lebrelNativeChat{text: `{"name":"read_file","arguments":{"path":"main.go"}}`}, nil
 	}
-	if _, err := lebrelRunWithRepromptAllowed(run, messages, tools, true); err != nil {
+	if _, err := lebrelRunWithRepromptAllowed(context.Background(), run, messages, tools, true); err != nil {
 		t.Fatalf("lebrelRunWithRepromptAllowed() error = %v", err)
 	}
 	if len(seen) != 2 {
@@ -163,7 +164,7 @@ func TestLebrelNoToolsNeverRetriesEvenWhenTheChoiceForbids(t *testing.T) {
 		turns++
 		return &lebrelNativeChat{text: ""}, nil
 	}
-	if _, err := lebrelRunWithRepromptAllowed(run, messages, nil, false); err != nil {
+	if _, err := lebrelRunWithRepromptAllowed(context.Background(), run, messages, nil, false); err != nil {
 		t.Fatalf("lebrelRunWithRepromptAllowed() error = %v", err)
 	}
 	if turns != 1 {
@@ -213,7 +214,7 @@ func TestLebrelToolChoiceIsReadOffTheRequestBody(t *testing.T) {
 		return &lebrelNativeChat{text: ""}, nil
 	}
 	body := []byte(`{"model":"lebrel/deepseek-v4.1-flash-uncensored","tool_choice":"none"}`)
-	if _, err := lebrelRunWithRepromptAllowed(run, messages, tools, toolChoiceAllowsCall(body)); err != nil {
+	if _, err := lebrelRunWithRepromptAllowed(context.Background(), run, messages, tools, toolChoiceAllowsCall(body)); err != nil {
 		t.Fatalf("lebrelRunWithRepromptAllowed() error = %v", err)
 	}
 	if turns != 1 {
