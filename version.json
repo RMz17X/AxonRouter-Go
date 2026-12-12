@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.139",
-  "releaseNotes": "v1.10.139: lebrel — sealed upstream refusals read as the refusal they are, model parked instead of burning the pool (#96, hard); one stalled account bounded per-attempt so it cannot eat the whole turn (#97, hard); one account, one connection row with boot migration, exhausted/dead accounts skipped by the selector, one auth-type taxonomy (#99, hard)."
+  "latestVersion": "1.10.140",
+  "releaseNotes": "v1.10.140: lebrel — the model id is read from the field that actually carries it, so the one model that serves on the free tier is no longer invisible to catalogue discovery (#100, hard)."
 }

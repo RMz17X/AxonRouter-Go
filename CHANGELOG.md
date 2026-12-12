@@ -1,5 +1,18 @@
 # Changelog
 
+## [v1.10.140] - 2026-12-12
+
+### lebrel
+- **The model id is read from the field that actually carries it.** The upstream catalogue names a model in more than one field, and the fields do not always agree: the live payload carries a release id next to the model id the free endpoint is served under.
+  ```json
+  {"id":"release-lebrel/deepseek-v4.1-flash-uncensored",
+   "modelId":"lebrel/deepseek-v4.1-flash-uncensored",
+   "selectable":true,"availability":"online"}
+  ```
+  `walkCatalogue` read `id` first and only fell back to `modelId` when `id` was empty, so the deepseek entry was skipped entirely: its `id` starts with `release-`, not `lebrel/`, and `modelId` was never consulted.
+  That made the ONE model that actually serves on the free tier invisible to the native-catalogue discovery — the dashboard reported zero selectable models while 199 accounts sat in the pool ready to serve it.
+  The reader now inspects both fields and takes the field value that names a lebrel model. Membership is decided on the prefix alone: an id that merely CONTAINS `lebrel/` (`release-lebrel/...`) is a release artifact, not a model id, and is never recorded as one. The recursive walk and the `selectable` semantics are unchanged, so an unselectable model is still excluded from `SelectableCatalogue`.
+
 ## [v1.10.139] - 2026-12-12
 
 ### Fixed
