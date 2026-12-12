@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.138",
+  "latestVersion": "1.10.139",
   "releaseNotes": "v1.10.138: lebrel \u2014 renewed session cookie and dead-account mark persist across restarts and sync merges by freshness (#93, medium); dashboard stats count pool accounts, disabled models actually disabled, live catalogue publishes bare id (#94, medium); production deploy rule: official released image only (#95)."
 }

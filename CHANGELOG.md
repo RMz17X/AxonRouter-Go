@@ -1,5 +1,23 @@
 # Changelog
 
+## [v1.10.139] - 2026-12-12
+
+### Fixed
+- **Lebrel: one stalled account can no longer eat the whole turn.**
+  The native Lebrel lane rotates over the account pool: take the accounts that can serve, try them round-robin, stop at the first that answers. Each attempt had **no bound of its own** — the loop called the upstream with the request's context, so one attempt could wait for the whole request.
+  The gateway's first-byte deadline (90 s) is absolute for the request, so a single account that accepted the connection and then went quiet consumed the entire budget. Measured on the production pool (133 accounts) on 2026-12-11: two of four turns through the `lebrel-free` combo died at exactly 90 s with `first_byte_timeout`, while 130 healthy accounts sat unused. The direct model path was unaffected — it has a single connection and no rotation.
+  `lebrelAccountTimeout()` resolves the per-account wait: `LEBREL_ACCOUNT_TIMEOUT_MS` when it holds a positive number, otherwise the default **25 s** — comfortably inside the 90 s first-byte deadline, so several accounts can be tried inside one request. A typo falls back to the default instead of silently disabling the bound.
+  `lebrelChatAttempt()` runs one attempt under its own deadline. When the attempt's deadline runs out while the request is still alive, the error names the account that timed out and wraps `context.DeadlineExceeded`, so the rotation can tell "this account stalled" from "the request died". `lebrelSignIn()` bounds the session renewal by the same amount: the sign-in is part of the account's attempt and may not outlast it.
+  The loop itself is unchanged otherwise: the timed-out account is parked for 60 s by the existing transient-failure lock, and the next candidate is tried.
+
+### Fixed
+- **Lebrel: a refusal the upstream sealed is read as the refusal it is.**
+  lebrel.ai seals its error bodies with the same transport it seals its answers with: a refusal arrives as an encrypted chunk stream with the response nonce in the `Ehbp-Response-Nonce` header. The native lane read that body as ciphertext, so the refusal's own words were invisible.
+  That matters because the upstream answers `model_not_allowed` with HTTP 400 for a model the free endpoint does not carry — and that text is the only evidence that the MODEL is at fault, not the account. Read as ciphertext, the refusal looked like an ordinary 400: the account rotation moved on to the next account and the whole pool was burned before the first-byte deadline (90 s) turned the turn into a 504.
+  Measured on the production pool (133 accounts) on 2026-12-12: `lebrel/deepseek-v4.1-flash-uncensored` answered HTTP 200 in 5 s, while `lebrel/glm-5.3-flash-uncensored` and `lebrel/qwen3.8-27b-uncensored` each cost 90 s and answered 504 — the upstream's own catalogue marks both `selectable: false` and `availability: paused`.
+  `lebrelOpenErrorBody()` now opens the error body with the session that sealed the request, so the code and message the error carries are the upstream's own. The body travels as plaintext too, because the consumers that decide whose fault a failure is read the BODY, not the code. When the body cannot be opened — the nonce is missing, the ciphertext is damaged — the raw body is kept: an unreadable refusal is still a refusal.
+  With the refusal readable, `ErrModelNotAllowed` matches again: the native lane stops at the first account instead of spending the pool, and the router parks the MODEL rather than the accounts.
+
 ## [v1.10.138] - 2026-12-11
 
 ### Fixed
