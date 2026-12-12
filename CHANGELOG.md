@@ -1,5 +1,13 @@
 # Changelog
 
+## [v1.10.143] - 2026-12-12
+
+### Fixed
+- **No narration-only tool replies.** Agentic clients end the turn on a
+  prose-only reply, so lebrel/deepseek sessions still stopped after
+  "I'll start by mapping the repo" even with tool-call recovery live.
+  The tool prompt now requires the call in the same reply.
+
 ## [v1.10.142] - 2026-12-12
 
 ### Fixed

@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.142",
+  "latestVersion": "1.10.143",
   "releaseNotes": "v1.10.140: lebrel — the model id is read from the field that actually carries it, so the one model that serves on the free tier is no longer invisible to catalogue discovery (#100, hard)."
 }
