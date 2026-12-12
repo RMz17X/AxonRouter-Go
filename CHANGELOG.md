@@ -1,5 +1,22 @@
 # Changelog
 
+## [v1.10.141] - 2026-12-12
+
+### Fixed
+- **Streaming always ends with finish_reason.** In the Claude-to-OpenAI
+  translation branch, a terminal-looking upstream event (message_delta /
+  message_stop) marked the stream finished even when translation dropped
+  its finish_reason chunk, so strict clients aborted with "stream ended
+  without finish_reason". The gateway now tracks whether a translated
+  finish_reason chunk actually reached the client and synthesizes one when
+  it did not, including before a bare [DONE].
+- **Lebrel tool calling.** The native lane ignored declared tools, so the
+  model answered with raw DSML markup as content and agentic clients ended
+  the turn after one sentence. Declared tools now fold into the prompt via
+  the existing DeepSeek convention, DSML invokes convert to OpenAI
+  tool_calls with finish_reason "tool_calls" in streaming and
+  non-streaming replies, and DSML markup is stripped from prose.
+
 ## [v1.10.140] - 2026-12-12
 
 ### lebrel
