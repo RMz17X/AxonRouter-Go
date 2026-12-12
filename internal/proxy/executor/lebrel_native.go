@@ -666,8 +666,9 @@ type lebrelChatChoice struct {
 
 // lebrelChatMsg is the assistant's message.
 type lebrelChatMsg struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role      string           `json:"role"`
+	Content   string           `json:"content"`
+	ToolCalls []map[string]any `json:"tool_calls,omitempty"`
 }
 
 // openAIMessagesFromBody reads the message array out of an OpenAI chat

@@ -25,15 +25,23 @@ func lebrelStreamFrame(id string, created int64, model string, delta map[string]
 // The upstream answers in one decrypted blob, so the stream carries the
 // whole reply in a single delta rather than faking a token stream. That is
 // the bridge's behaviour, and it is the honest one.
-func writeLebrelStream(w http.ResponseWriter, req *Request, chat *lebrelNativeChat, model string) error {
+func writeLebrelStream(w http.ResponseWriter, req *Request, chat *lebrelNativeChat, model string, tools []deepSeekToolSpec) error {
 	flusher := proxy.WriteSSEHeaders(w)
 	id := "chatcmpl-" + lebrelRandomID()
 	created := time.Now().Unix()
+	prose, calls := lebrelToolCalls(chat.text, tools)
 	frames := []map[string]any{
 		lebrelStreamFrame(id, created, model, map[string]any{"role": "assistant", "content": ""}, nil),
-		lebrelStreamFrame(id, created, model, map[string]any{"content": chat.text}, nil),
-		lebrelStreamFrame(id, created, model, map[string]any{}, "stop"),
 	}
+	if prose != "" {
+		frames = append(frames, lebrelStreamFrame(id, created, model, map[string]any{"content": prose}, nil))
+	}
+	finish := "stop"
+	if len(calls) > 0 {
+		frames = append(frames, lebrelStreamFrame(id, created, model, map[string]any{"tool_calls": calls}, nil))
+		finish = "tool_calls"
+	}
+	frames = append(frames, lebrelStreamFrame(id, created, model, map[string]any{}, finish))
 	for _, frame := range frames {
 		encoded, err := json.Marshal(frame)
 		if err != nil {

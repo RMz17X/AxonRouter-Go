@@ -65,6 +65,8 @@ func forwardLebrelNative(w http.ResponseWriter, req *Request) error {
 		}
 	}
 	maxTokens := lebrel.MaxTokensFromBody(req.Body)
+	tools := lebrelToolsFromBody(req.Body)
+	messages = lebrelInjectTools(messages, tools)
 
 	pool := lebrelPoolFor(req.ConnectionID, accounts)
 	chat, err := lebrelNativeRun(req.Ctx, req.Client, req, pool, accounts, messages, model, maxTokens)
@@ -75,9 +77,9 @@ func forwardLebrelNative(w http.ResponseWriter, req *Request) error {
 		req.ResponseBuf.Write([]byte(chat.text))
 	}
 	if req.IsStream {
-		return writeLebrelStream(w, req, chat, model)
+		return writeLebrelStream(w, req, chat, model, tools)
 	}
-	return writeLebrelJSON(w, req, chat, model)
+	return writeLebrelJSON(w, req, chat, model, tools)
 }
 
 // lebrelUpstreamError maps a native failure onto the status the client
@@ -131,7 +133,12 @@ func lebrelTruncate(text string, limit int) string {
 //
 // The shape is the bridge's: a chat.completion with one choice and zeroed
 // usage counters, exactly what the bridge published.
-func writeLebrelJSON(w http.ResponseWriter, req *Request, chat *lebrelNativeChat, model string) error {
+func writeLebrelJSON(w http.ResponseWriter, req *Request, chat *lebrelNativeChat, model string, tools []deepSeekToolSpec) error {
+	prose, calls := lebrelToolCalls(chat.text, tools)
+	finish := "stop"
+	if len(calls) > 0 {
+		finish = "tool_calls"
+	}
 	payload := lebrelChatCompletion{
 		ID:      "chatcmpl-" + lebrelRandomID(),
 		Object:  "chat.completion",
@@ -139,8 +146,8 @@ func writeLebrelJSON(w http.ResponseWriter, req *Request, chat *lebrelNativeChat
 		Model:   model,
 		Choices: []lebrelChatChoice{{
 			Index:        0,
-			Message:      lebrelChatMsg{Role: "assistant", Content: chat.text},
-			FinishReason: "stop",
+			Message:      lebrelChatMsg{Role: "assistant", Content: prose, ToolCalls: calls},
+			FinishReason: finish,
 		}},
 		Usage: map[string]int{"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
 	}
