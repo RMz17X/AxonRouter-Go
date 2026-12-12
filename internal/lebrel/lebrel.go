@@ -78,6 +78,13 @@ var sessionCookieNames = []string{
 const UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
 	"(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
+// ModelPrefix is the namespace the upstream serves its free models under.
+//
+// Every model id the upstream publishes for the free tier starts with it.
+// An id that merely CONTAINS it ("release-lebrel/…") is a release
+// artifact, not a model id, so membership is decided on the prefix alone.
+const ModelPrefix = "lebrel/"
+
 // The models the upstream serves on the free endpoint.
 //
 // The free tier publishes no model list over the web endpoint, and the
