@@ -1,5 +1,16 @@
 # Changelog
 
+## [v1.10.146] - 2026-12-13
+
+### Fixed
+- **Lebrel multi-turn tool results (PR #110, hard).** Assistant tool
+  calls and tool results fold into prompt text; previously the call was
+  dropped into an empty message upstream refused with 400, ending every
+  agentic session after the first tool call.
+- **Narration detector precision (PR #107, #109, medium).** Delivered
+  answers no longer trigger the reprompt; promise-then-delivery in one
+  sentence is recognized.
+
 ## [v1.10.145] - 2026-12-13
 
 ### Fixed
