@@ -60,6 +60,10 @@ func TestToolNarrationOnlyLeavesRealAnswersAlone(t *testing.T) {
 		// turn, so the promise was only the preamble of that answer.
 		"I'll check the API. It returns 200.",
 		"I'll check the logs. The build passes.",
+		// A delivery in the SAME sentence as the promise, behind a
+		// separator: "it names two providers" asserts a finding, and
+		// "names" is the verb the model actually closes with.
+		"I'll read the config; it names two providers.",
 		// A delivery in the SAME sentence as the promise.
 		"I'll check the API and it returns 200.",
 		"I'll read the config to confirm the port is 3177.",
@@ -162,6 +166,14 @@ func TestToolNarrationOnlyCatchesRealPromises(t *testing.T) {
 		"Retrieving the record to see what it holds.",
 		// A code fence in front of the promise.
 		"```\nI'll read the entry point.\n```",
+		// A promise whose verb is ALSO a claim verb ("list", "make", "need",
+		// "return"). The action verb is consumed as the action, so the
+		// promise is not read as a delivery.
+		"I'll make the call.",
+		"I'll need the config first.",
+		"I'll provide the summary.",
+		"I'll return the list of files.",
+		"I'll pass the credentials to the client.",
 		// A promise whose purpose clause names a claim verb: the purpose
 		// carries no finding, so it is still a promise.
 		"I'll search for the upstream's model list to confirm it.",
