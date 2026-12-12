@@ -176,11 +176,11 @@ func NormalizeModel(model string) string {
 		return ""
 	}
 	for {
-		rest, ok := strings.CutPrefix(trimmed, "lebrel/")
+		rest, ok := strings.CutPrefix(trimmed, ModelPrefix)
 		if !ok || rest == "" {
 			break
 		}
 		trimmed = rest
 	}
-	return "lebrel/" + trimmed
+	return ModelPrefix + trimmed
 }

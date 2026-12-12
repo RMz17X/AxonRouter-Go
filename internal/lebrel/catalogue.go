@@ -52,8 +52,8 @@ func (c *Client) FetchCatalogue(ctx context.Context) (map[string]bool, error) {
 // shape answers an empty list — which looks exactly like "the upstream
 // carries nothing" and leaves the provider page showing a stale list.
 //
-// Every dict whose id starts with "lebrel/" is collected, wherever it
-// sits in the document.
+// Every dict that names a lebrel model is collected, wherever it sits in
+// the document.
 func parseCatalogue(body []byte) map[string]bool {
 	var payload any
 	if err := json.Unmarshal(body, &payload); err != nil {
@@ -73,16 +73,7 @@ func parseCatalogue(body []byte) map[string]bool {
 func walkCatalogue(node any, found map[string]bool) {
 	switch typed := node.(type) {
 	case map[string]any:
-		id := ""
-		if value, ok := typed["id"].(string); ok {
-			id = strings.TrimSpace(value)
-		}
-		if id == "" {
-			if value, ok := typed["modelId"].(string); ok {
-				id = strings.TrimSpace(value)
-			}
-		}
-		if id != "" && strings.HasPrefix(id, "lebrel/") {
+		if id := catalogueModelID(typed); id != "" {
 			selectable, _ := typed["selectable"].(bool)
 			found[id] = selectable
 		}
@@ -94,6 +85,33 @@ func walkCatalogue(node any, found map[string]bool) {
 			walkCatalogue(item, found)
 		}
 	}
+}
+
+// catalogueModelID returns the lebrel model id a catalogue entry names.
+//
+// The upstream names a model in more than one field, and the fields do not
+// always agree: an entry can carry a release id next to the model id the
+// free endpoint is served under (`release-lebrel/deepseek-…` beside
+// `lebrel/deepseek-…`). Reading the first field and giving up when it does
+// not start with "lebrel/" lost the model that actually serves, because the
+// release id shadowed the real one.
+//
+// Only an id that STARTS with "lebrel/" is ours: one that merely contains
+// it ("release-lebrel/…") is a release artifact, not a model id. Both
+// candidate fields are therefore inspected, and the first one carrying a
+// lebrel id wins.
+func catalogueModelID(entry map[string]any) string {
+	for _, field := range []string{"id", "modelId"} {
+		value, ok := entry[field].(string)
+		if !ok {
+			continue
+		}
+		trimmed := strings.TrimSpace(value)
+		if strings.HasPrefix(trimmed, ModelPrefix) {
+			return trimmed
+		}
+	}
+	return ""
 }
 
 // SelectableCatalogue returns the free-tier models the upstream currently
