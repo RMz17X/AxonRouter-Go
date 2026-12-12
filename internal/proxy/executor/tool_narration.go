@@ -233,6 +233,42 @@ func toolNarrationDigits(text string) bool {
 	return true
 }
 
+// toolNarrationDelivers reports whether the text after a promise states a
+// finding.
+//
+// A claim counts only when it is NOT the tail of a purpose phrase. "I'll
+// search for the model list to confirm it" promises: the "confirm" names
+// the purpose, and "it" carries no finding. "I'll read the config to confirm
+// the port is 3177" delivered: the purpose is followed by the port.
+//
+// So a purpose phrase is cut off before the claim is looked for, and what
+// remains has to assert a state on its own.
+func toolNarrationDelivers(text string) bool {
+	rest := text
+	if idx := toolNarrationPurpose.FindStringIndex(rest); idx != nil {
+		// The purpose phrase and its own verb are not a finding. The text
+		// after them is: "the port is 3177" is, "it" is not.
+		rest = rest[idx[1]:]
+		if idx := toolNarrationPurposeVerb.FindStringIndex(rest); idx != nil {
+			rest = rest[idx[1]:]
+		}
+	}
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return false
+	}
+	return toolNarrationClaim.MatchString(rest)
+}
+
+// toolNarrationPurposeVerb matches the verb of a purpose phrase.
+//
+// "to confirm it" — the "confirm" is the purpose's verb, not a finding.
+var toolNarrationPurposeVerb = regexp.MustCompile(
+	`(?i)^\b(?:understand|see|find|check|read|locate|determine|learn|inspect|` +
+		`explore|map|orient|gather|collect|trace|survey|audit|review|identify|` +
+		`open|run|execute|fetch|query|list|search|build|test|verify|confirm|` +
+		`figure|know)\b`)
+
 // toolNarrationOnly reports whether an answer with no tool call in it is a
 // promise rather than an answer.
 //
@@ -264,7 +300,14 @@ func toolNarrationOnly(prose string) bool {
 
 	stripped := toolNarrationStripLeadIn(head)
 	if match := toolNarrationPromiseFrame.FindStringIndex(stripped); match != nil {
-		if toolNarrationActionFollows(stripped[match[1]:]) {
+		after := stripped[match[1]:]
+		// A delivery can follow the promise IN THE SAME SENTENCE: "I'll
+		// check the API and it returns 200." answered in this turn, and so
+		// did "I'll read the config to confirm the port is 3177."
+		if toolNarrationDelivers(after) {
+			return false
+		}
+		if toolNarrationActionFollows(after) {
 			return true
 		}
 	}

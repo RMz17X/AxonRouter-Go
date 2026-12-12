@@ -82,6 +82,24 @@ func TestToolNarrationOnlyLeavesRealAnswersAlone(t *testing.T) {
 		// A very short delivered answer.
 		"Done.",
 		"Understood.",
+		// A delivery in the SAME sentence as the promise: the model answered
+		// in this turn, so the promise was only its preamble.
+		"I'll check the API and it returns 200.",
+		"I'll read the config to confirm the port is 3177.",
+		// A promise whose purpose clause names a claim verb: the purpose is
+		// not a finding.
+		// A report of what the model did, with a tool name in it.
+		"The read_file tool returned the file contents.",
+		// A refusal that names an action.
+		"I cannot run commands in this environment.",
+		// A plan for the USER, in the imperative.
+		"Run `make web-build`, then set DATABASE_URL, then start the gateway.",
+		// An answer that mentions a promise in a quote.
+		"The docs say \"I'll check the logs\" is what the model replies.",
+		// A very short answer that names an action.
+		"Checked.",
+		// A delivered answer that opens with "Let" but is not a promise.
+		"Let me correct myself: the port is 3177, not 3000.",
 	}
 	for _, answer := range answers {
 		if toolNarrationOnly(answer) {
@@ -126,6 +144,9 @@ func TestToolNarrationOnlyCatchesRealPromises(t *testing.T) {
 		"Starting by orienting myself in the repository.",
 		// A promise whose purpose clause names the action.
 		"I'll read the config to confirm the port.",
+		// A promise whose purpose clause names a claim verb: "to confirm
+		// IT" promises, because "it" carries no finding.
+		"I'll search for the upstream's model list to confirm it.",
 	}
 	for _, promise := range promises {
 		if !toolNarrationOnly(promise) {
