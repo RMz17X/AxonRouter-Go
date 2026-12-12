@@ -1,5 +1,15 @@
 # Changelog
 
+## [v1.10.148] - 2026-12-13
+
+### Fixed
+- **Lebrel request refusal + Responses dialect (PR #112).** A request
+  the upstream refuses (`agent_request_failed`) no longer walks the
+  whole account pool burning a daily turn per account; rotation stops
+  and the client gets the upstream's code. The lane also reads the
+  Responses dialect (`input`, function_call/function_call_output)
+  instead of reporting an empty conversation.
+
 ## [v1.10.147] - 2026-12-13
 
 ### Fixed
