@@ -22,6 +22,7 @@ import (
 	"axonrouter/proxy/internal/config"
 	"axonrouter/proxy/internal/db"
 	"axonrouter/proxy/internal/handlerutil"
+	"axonrouter/proxy/internal/providers"
 	"axonrouter/proxy/internal/proxy"
 	"axonrouter/proxy/internal/thinking"
 )
@@ -865,7 +866,11 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 				name = EXCLUDED.name, email = EXCLUDED.email, priority = EXCLUDED.priority,
 				isActive = EXCLUDED.isActive, data = EXCLUDED.data, createdAt = EXCLUDED.createdAt,
 				updatedAt = EXCLUDED.updatedAt`,
-			c["id"], c["provider"], stringDefault(c["authType"], "oauth"), stringDefault(c["name"], nil),
+			// A restored row without an authType is an OAuth grant by default:
+			// the backup carries the credential, and the refresh path is the
+			// only one that can renew it. The kind constant keeps the
+			// vocabulary in one place.
+			c["id"], c["provider"], stringDefault(c["authType"], providers.AuthTypeOAuth), stringDefault(c["name"], nil),
 			stringDefault(c["email"], nil), c["priority"], boolToInt(c["isActive"]), data,
 			stringDefault(c["createdAt"], nowISO()), stringDefault(c["updatedAt"], nowISO()),
 		); err != nil {

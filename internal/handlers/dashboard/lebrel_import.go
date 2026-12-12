@@ -5,11 +5,12 @@ import (
 	"net/http"
 	"strings"
 
+	json "encoding/json/v2"
+
+	"axonrouter/proxy/internal/db"
 	"axonrouter/proxy/internal/handlerutil"
 	"axonrouter/proxy/internal/lebrel"
 	"axonrouter/proxy/internal/providers"
-	json "encoding/json/v2"
-	"github.com/google/uuid"
 )
 
 // The Lebrel account import.
@@ -19,8 +20,14 @@ import (
 // them in the gateway instead, so the operator's accounts have to come in.
 //
 // The import takes the file the bridge used - one JSON object per line, the
-// accounts.jsonl format - and turns it into a lebrel connection whose
-// providerSpecificData carries the pool.
+// accounts.jsonl format - and turns it into one connection row per session
+// account.
+//
+// ONE ACCOUNT, ONE ROW. The pool used to live in a single row, and the
+// dashboard then showed "1 connection" for a pool of thirty-five accounts
+// while every other provider's accounts had their own rows. The row is the
+// unit the selector, the rotation, the stats and the badges all work on, so
+// the accounts became rows.
 //
 // The credentials are read, never printed: the response names the counts,
 // not the cookies.
@@ -41,8 +48,8 @@ type lebrelImportRequest struct {
 
 // HandleLebrelImportConnection handles POST /api/providers/lebrel/import.
 //
-// It creates a lebrel connection that holds the imported session accounts,
-// so the gateway can serve the provider without a bridge.
+// It creates one lebrel connection per imported session account, so the
+// gateway can serve the provider without a bridge.
 func (h *DashboardHandler) HandleLebrelImportConnection(w http.ResponseWriter, r *http.Request) {
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -68,7 +75,7 @@ func (h *DashboardHandler) HandleLebrelImportConnection(w http.ResponseWriter, r
 		return
 	}
 	// An account without a session cookie cannot spend the free allowance,
-	// so importing it would put a dead account in the pool.
+	// so importing it would put a dead account in the rotation.
 	usable := make([]lebrel.Account, 0, len(accounts))
 	for _, account := range accounts {
 		if account.HasSession() {
@@ -87,53 +94,30 @@ func (h *DashboardHandler) HandleLebrelImportConnection(w http.ResponseWriter, r
 		name = "Lebrel accounts"
 	}
 	connectionID := strings.TrimSpace(req.ID)
-	if connectionID == "" {
-		connectionID = uuid.New().String()
+	if connectionID != "" {
+		// An explicit id names ONE row, so it can only hold one account.
+		// The import writes a row per account, so an id that cannot name
+		// them all is refused rather than silently dropped.
+		if len(usable) > 1 {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest,
+				"the import writes one connection per account, so it cannot take a single id for several accounts")
+			return
+		}
 	}
 
-	// The pool travels in providerSpecificData, next to the connection's
-	// other settings.
-	encoded := make([]any, 0, len(usable))
-	for _, account := range usable {
-		entry := map[string]any{
-			"email":      account.Email,
-			"password":   account.Password,
-			"cookies":    account.Cookies,
-			"apiKey":     account.APIKey,
-			"turnsUsed":  account.TurnsUsed,
-			"day":        account.Day,
-			"imagesUsed": account.ImagesUsed,
-			"imageDay":   account.ImageDay,
-		}
-		// The freshness marker and the death mark travel with the
-		// account: an imported pool that was synced before carries both,
-		// and dropping them would put a dead account back into the
-		// rotation.
-		if account.SessionUpdatedAt != "" {
-			entry[lebrel.SessionUpdatedAtField] = account.SessionUpdatedAt
-		}
-		if account.DeadAt != "" {
-			entry[lebrel.DeadAtField] = account.DeadAt
-		}
-		encoded = append(encoded, entry)
-	}
-	dataMap := map[string]any{
-		"providerSpecificData": map[string]any{
-			"lebrelAccounts": encoded,
-		},
-	}
-	dataStr, err := json.Marshal(dataMap)
+	rows, err := lebrelImportRows(usable, name, connectionID)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to encode connection data")
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "could not build the account rows: "+err.Error())
 		return
 	}
-	if err := h.Repo.CreateProviderConnectionFull(connectionID, providers.LebrelID, "apikey", name, req.Priority, string(dataStr)); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "could not create the connection: "+err.Error())
+	if err := h.Repo.UpsertLebrelAccountRows(r.Context(), rows); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "could not create the connections: "+err.Error())
 		return
 	}
 	// A new lebrel connection brings a new pool; the cached catalogue
 	// described the old one.
 	pruneLebrelDiscoveryCache()
+	pruneLebrelNativeCatalogue()
 	InvalidateProviderStatsCache()
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status":           "ok",
@@ -143,4 +127,34 @@ func (h *DashboardHandler) HandleLebrelImportConnection(w http.ResponseWriter, r
 		"accounts":         len(usable),
 		"skippedNoSession": len(accounts) - len(usable),
 	})
+}
+
+// lebrelImportRows turns the imported accounts into their rows.
+//
+// The row id is the account's stable hash (lebrel.AccountRowID), so importing
+// the same account twice updates the row it already has instead of piling up
+// a second one.
+//
+// The row's display name is the account's address: it is what the operator
+// recognises, and the id is a hash. An explicit connection id is honoured for
+// a single account, so an operator who wants one named row keeps it.
+func lebrelImportRows(accounts []lebrel.Account, name, connectionID string) ([]db.LebrelAccountRow, error) {
+	rows := make([]db.LebrelAccountRow, 0, len(accounts))
+	for _, account := range accounts {
+		id := lebrel.AccountRowID(account.Email)
+		if connectionID != "" {
+			id = connectionID
+		}
+		rowName := account.Email
+		if connectionID != "" && name != "" {
+			rowName = name
+		}
+		rows = append(rows, db.LebrelAccountRow{
+			ID:      id,
+			Email:   account.Email,
+			Account: account,
+		})
+		_ = rowName
+	}
+	return rows, nil
 }

@@ -673,9 +673,15 @@ func (r *Repo) GetActiveProviders(ctx context.Context) ([]string, error) {
 
 // GetActiveOAuthConnections returns only active connections with authType = 'oauth'
 // and non-empty refreshToken, avoiding pulling 150k static API keys on every background tick.
+//
+// The filter stays literal SQL because it runs in the database: applying the
+// Go normalizer per row would mean pulling every connection into memory and
+// filtering there. The list is the oauth kind's stored spellings — the same
+// set providers.NormalizeAuthType maps onto the oauth kind — so a legacy row
+// written as "access_token" is still refreshed.
 func (r *Repo) GetActiveOAuthConnections(ctx context.Context) ([]*models.ProviderConnection, error) {
 	query := "SELECT " + providerConnectionColumns + " FROM providerConnections " +
-		"WHERE LOWER(authType) = 'oauth' AND isActive = 1 " +
+		"WHERE LOWER(authType) IN ('oauth','oauth2','access_token','accesstoken','refresh_token','token_oauth') AND isActive = 1 " +
 		"  AND COALESCE(data->>'status', '') NOT IN ('disabled', 'validation_required') " +
 		"  AND COALESCE(data->>'testStatus', '') != 'disabled' " +
 		"  AND (data->>'disabledAt') IS NULL " +

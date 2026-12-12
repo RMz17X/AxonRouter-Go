@@ -1,4 +1,5 @@
 import { api, getAuthHeaders, type ProviderConnection } from '../../api/client'
+import { normalizeAuthType, type AuthTypeKind } from '../../lib/authTypes'
 import { parseCustomModelsResponse, parseDisabledModelsMap } from '../../lib/customModels'
 import { getModelCaps, getModelKind } from '../../lib/models'
 import { PROVIDER_CATALOG, PROVIDER_CATALOG_MAP, type ProviderCatalogItem } from '../../lib/providers'
@@ -140,7 +141,7 @@ export function getProviderGlyph(
 export function getProviderStats(
   connections: ProviderConnection[],
   providerId: string,
-  authTypes?: string[],
+  authTypes?: AuthTypeKind[],
   summaryStats?: Record<string, Record<string, { total?: number; connected?: number; error?: number; allDisabled?: boolean; lastError?: string; states?: Record<string, number> }>>
 ): ProviderStats {
   if (summaryStats && Object.keys(summaryStats).length > 0) {
@@ -163,7 +164,10 @@ export function getProviderStats(
     let states: Record<string, number> | undefined
 
     for (const [aType, stat] of Object.entries(provStats)) {
-      if (authTypes && authTypes.length > 0 && !authTypes.includes(aType)) {
+      // The server buckets by the taxonomy kind; normalizing both sides keeps
+      // a bucket spelled the old way ('cookie', 'api_key') comparable with a
+      // section list that only knows the four kinds.
+      if (authTypes && authTypes.length > 0 && !authTypes.includes(normalizeAuthType(aType))) {
         continue
       }
       hasEntries = true
@@ -204,7 +208,9 @@ export function getProviderStats(
   const list = connections.filter((c) => {
     if (c.provider !== providerId) return false
     if (authTypes && authTypes.length > 0) {
-      return authTypes.includes(c.authType)
+      // The stored spelling is normalized too: a row written by an older
+      // build ('cookie', 'token') is the same kind as the section's 'sessions'.
+      return authTypes.includes(normalizeAuthType(c.authType))
     }
     return true
   })
@@ -224,8 +230,8 @@ export function getProviderStats(
 }
 
 
-// providerAuthTypes returns the stored authType values a provider's card has to
-// count, given the types its section is about.
+// providerAuthTypes returns the auth-type kinds a provider's card has to
+// count, given the kinds its section is about.
 //
 // The card used to be handed one fixed list per section — ['apikey','api_key']
 // for the providers the API Key section renders — and a credential stored under
@@ -235,21 +241,20 @@ export function getProviderStats(
 // read "No connections" and the detail page listed it. The types the catalog
 // declares are added to the section's list rather than replacing it, so this can
 // only widen what a card counts — no provider that used to match stops matching.
+//
+// Everything is compared as a taxonomy KIND, never as a raw spelling: the
+// section says 'sessions' and the row says 'cookie', and those are the same
+// credential. Comparing the raw strings is what made a stored 'cookie' row
+// invisible to a list that said 'sessions'.
 export function providerAuthTypes(
   item: Pick<ProviderCatalogItem, 'authType' | 'authModes'> | undefined,
-  sectionTypes: string[]
-): string[] {
-  // The registry is not consistent about which spelling it declares, and both
-  // name the same credential, so the pair always travels together — normalized
-  // first, because the sections already pass both.
-  const types = sectionTypes.flatMap((type) =>
-    type === 'apikey' || type === 'api_key' ? ['apikey', 'api_key'] : [type]
-  )
-  const widened = [...new Set(types)]
+  sectionTypes: AuthTypeKind[]
+): AuthTypeKind[] {
+  const widened = new Set<AuthTypeKind>(sectionTypes)
   for (const declared of [item?.authType, ...(item?.authModes ?? [])]) {
-    if (declared && !widened.includes(declared)) widened.push(declared)
+    if (declared) widened.add(normalizeAuthType(declared))
   }
-  return widened
+  return [...widened]
 }
 
 

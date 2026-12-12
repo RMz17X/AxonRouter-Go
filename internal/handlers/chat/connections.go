@@ -458,6 +458,24 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 				if !codexAccountServesModel(c, model) {
 					continue
 				}
+				// A lebrel session account that spent its daily allowance, or
+				// that the upstream refused, must not be selected: it can
+				// answer nothing until the 00:00 UTC reset, or until a sync
+				// brings a fresher session.
+				//
+				// This is the same admission rule the pool applied
+				// (lebrel.Pool.Candidates): an account out of turns, dead or
+				// locked is not a candidate. The row carries the same facts
+				// the pool carried, so the selector can make the same
+				// decision without the pool — and the account comes back on
+				// its own when the UTC day rolls over.
+				if until, blocked := lebrelAccountBlockedUntil(c, now); blocked {
+					inCooldown = append(inCooldown, c)
+					if cooldownUntil.IsZero() || until.Before(cooldownUntil) {
+						cooldownUntil = until
+					}
+					continue
+				}
 				// Per-model lock and quota cache first: an account parked for
 				// this model carries no cooldown to shorten, so it must not enter
 				// the forced pool either (h.connectionModelBlocked).
@@ -611,6 +629,14 @@ func (h *ChatHandler) pinnedConnectionIneligible(conn *models.ProviderConnection
 	}
 	if until, ok := db.ConnectionBlockedUntil(conn.Data); ok && until.After(time.Now()) {
 		return true, "account cooldown until " + until.UTC().Format(time.RFC3339)
+	}
+	// A lebrel session account that spent its daily allowance, or that the
+	// upstream refused, cannot serve the request: the allowance resets at
+	// 00:00 UTC and a dead account needs a sync with a fresher session. A
+	// pin does not override that — the account would answer with a refusal
+	// the client cannot act on.
+	if until, blocked := lebrelAccountBlockedUntil(conn, time.Now()); blocked {
+		return true, "lebrel account unavailable until " + until.UTC().Format(time.RFC3339)
 	}
 	if model == "" {
 		return false, ""

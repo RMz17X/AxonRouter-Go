@@ -21,6 +21,7 @@
     newResetCreditIdempotencyKey,
   } from '../lib/codexResetCredit'
   import { PROVIDER_CATALOG } from '../lib/providers'
+  import { authTypeLabelFor, normalizeAuthType } from '../lib/authTypes'
   import { copyToClipboard } from '../lib/clipboard'
   import { emailPrivacy, formatEmailLabel } from '../lib/privacy'
   import { notifications } from '../lib/notifications'
@@ -424,7 +425,11 @@
   function kiroMethodLabel(conn: ProviderConnectionLike): string {
     const m = (conn.providerSpecificData as Record<string, unknown> | undefined)?.authMethod as string | undefined
     if (m && KIRO_METHOD_LABELS[m]) return KIRO_METHOD_LABELS[m]
-    return conn.authType === 'api_key' ? 'API Key' : 'OAuth'
+    // The fallback reads the taxonomy instead of inverting one spelling
+    // against another: the old `authType === 'api_key' ? 'API Key' : 'OAuth'`
+    // called a session account "OAuth" and an API key stored as 'apikey'
+    // "OAuth" too.
+    return authTypeLabelFor(conn.authType)
   }
 
   function kiroRegion(conn: ProviderConnectionLike): string {
@@ -1935,7 +1940,7 @@
                   {/if}
                 {/if}
 
-                {#if (conn.provider === 'claude' || conn.provider === 'codex') && conn.authType === 'oauth'}
+                {#if (conn.provider === 'claude' || conn.provider === 'codex') && normalizeAuthType(conn.authType) === 'oauth'}
                   {@const isAutoPingActive = autoPingMaps[conn.provider]?.[conn.id] === true}
                   {@const hasSchedule =
                     (autoPingSchedules[conn.provider]?.[conn.id] as { enabled?: boolean } | undefined)

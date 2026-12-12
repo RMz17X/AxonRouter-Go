@@ -135,8 +135,15 @@ describe('providers & media separation', () => {
       )
     }
     const grokWeb = PROVIDER_CATALOG.find((p) => p.id === 'grok-web')
-    assert.strictEqual(grokWeb?.authType, 'cookie')
+    // The registry declares the taxonomy kind now: the web-login providers
+    // carry a browser session, so they say 'sessions' rather than the old
+    // 'cookie' / 'token' spellings.
+    assert.strictEqual(grokWeb?.authType, 'sessions')
     assert.ok(grokWeb?.authHint)
+    const lebrel = PROVIDER_CATALOG.find((p) => p.id === 'lebrel')
+    // Lebrel's native lane holds session accounts, so it is a session
+    // provider too — not the API key it used to declare.
+    assert.strictEqual(lebrel?.authType, 'sessions')
     const openai = PROVIDER_CATALOG.find((p) => p.id === 'openai')
     assert.strictEqual(openai?.notice?.apiKeyUrl, 'https://platform.openai.com/api-keys')
   })

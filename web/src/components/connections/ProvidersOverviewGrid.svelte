@@ -3,6 +3,7 @@
   import type { ProviderConnection, ProviderNode } from '../../api/client'
   import Button from '../../lib/ui/Button.svelte'
   import { PROVIDER_CATALOG, isChatProvider } from '../../lib/providers'
+  import type { AuthTypeKind } from '../../lib/authTypes'
   import ProviderCard from './ProviderCard.svelte'
   import { getProviderStats, matchesFilter, matchesSearch, providerAuthTypes } from './types'
 
@@ -34,6 +35,15 @@
 
   const APIKEY_INITIAL_VISIBLE = 20
 
+  // The kinds each section counts, as taxonomy kinds rather than stored
+  // spellings. The API Key section also renders the web-login providers
+  // (the webCookie category), and those hold a session credential, so
+  // 'sessions' belongs in its list: a lebrel or deepseek-web account stored
+  // as 'cookie' or 'sessions' has to be counted here, or its tile reads
+  // "No connections" beside a live account.
+  const OAUTH_SECTION_TYPES: AuthTypeKind[] = ['oauth']
+  const APIKEY_SECTION_TYPES: AuthTypeKind[] = ['apikey', 'sessions']
+
   // 1. Custom Providers
   let customNodes = $derived(
     providerNodes
@@ -44,8 +54,8 @@
   // 2. OAuth Providers
   let oauthProviders = $derived(
     PROVIDER_CATALOG
-      .filter((p) => isChatProvider(p) && !p.hidden && p.category === 'oauth' && matchesSearch(p.name, searchQuery, p.id, p.alias) && matchesFilter(getProviderStats(connections, p.id, providerAuthTypes(p, ['oauth']), providerStats), statusFilter))
-      .map((p) => ({ ...p, stats: getProviderStats(connections, p.id, providerAuthTypes(p, ['oauth']), providerStats) }))
+      .filter((p) => isChatProvider(p) && !p.hidden && p.category === 'oauth' && matchesSearch(p.name, searchQuery, p.id, p.alias) && matchesFilter(getProviderStats(connections, p.id, providerAuthTypes(p, OAUTH_SECTION_TYPES), providerStats), statusFilter))
+      .map((p) => ({ ...p, stats: getProviderStats(connections, p.id, providerAuthTypes(p, OAUTH_SECTION_TYPES), providerStats) }))
       .sort((a, b) => (b.stats.connected > 0 ? 1 : 0) - (a.stats.connected > 0 ? 1 : 0) || a.name.localeCompare(b.name))
   )
 
@@ -60,8 +70,8 @@
   // 4. API Key Providers
   let apikeyProviders = $derived(
     PROVIDER_CATALOG
-      .filter((p) => isChatProvider(p) && !p.hidden && (p.category === 'apikey' || p.category === 'webCookie') && matchesSearch(p.name, searchQuery, p.id, p.alias) && matchesFilter(getProviderStats(connections, p.id, providerAuthTypes(p, ['apikey', 'api_key']), providerStats), statusFilter))
-      .map((p) => ({ ...p, stats: getProviderStats(connections, p.id, providerAuthTypes(p, ['apikey', 'api_key']), providerStats) }))
+      .filter((p) => isChatProvider(p) && !p.hidden && (p.category === 'apikey' || p.category === 'webCookie') && matchesSearch(p.name, searchQuery, p.id, p.alias) && matchesFilter(getProviderStats(connections, p.id, providerAuthTypes(p, APIKEY_SECTION_TYPES), providerStats), statusFilter))
+      .map((p) => ({ ...p, stats: getProviderStats(connections, p.id, providerAuthTypes(p, APIKEY_SECTION_TYPES), providerStats) }))
       .sort((a, b) => (b.stats.connected > 0 ? 1 : 0) - (a.stats.connected > 0 ? 1 : 0) || a.name.localeCompare(b.name))
   )
 

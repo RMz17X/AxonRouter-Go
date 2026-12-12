@@ -425,7 +425,13 @@ func (h *DashboardHandler) testSingleConnection(ctx context.Context, conn *model
 		}
 	}
 
-	if conn.AuthType == "apikey" || conn.AuthType == "cookie" || conn.AuthType == "compatible" || conn.AuthType == "none" || (conn != nil && providers.KnownProviders[providers.ResolveAlias(conn.Provider)].NoAuth) {
+	// Every kind other than oauth takes the API-key probe: apikey, sessions
+	// and free alike. The old condition listed the literals "apikey",
+	// "cookie", "compatible" and "none" — "cookie" is the sessions kind
+	// today, and a session credential is probed as a credential, not as a
+	// grant. Only oauth goes down the refresh-and-probe path.
+	kind := providers.NormalizeAuthType(conn.AuthType)
+	if kind != providers.AuthTypeOAuth || (conn != nil && providers.KnownProviders[providers.ResolveAlias(conn.Provider)].NoAuth) {
 		return h.probeAPIKeyConnection(ctx, conn, data, raw, client)
 	}
 	out := h.probeOAuthConnection(ctx, conn, data, client)
@@ -462,7 +468,7 @@ func (h *DashboardHandler) testSingleConnection(ctx context.Context, conn *model
 				}
 				return probeOutcome{message: msg, verificationUrl: freshURL}
 			}
-		} else if conn.AuthType == "oauth" {
+		} else if providers.NormalizeAuthType(conn.AuthType) == providers.AuthTypeOAuth {
 			if pingErr := schedule.PingConnection(ctx, h.Chat, conn.Provider, conn.ID); pingErr != nil {
 				var ue *proxy.UpstreamError
 				if errors.As(pingErr, &ue) && ue != nil && len(ue.Body) > 0 {
@@ -599,7 +605,15 @@ func probeProxyURL(ctx context.Context, proxyURLStr string) error {
 // provider-specific api-key probes. Providers in the registry are delegated to
 // validateProviderKey (the shared probe matrix) with the connection's client.
 func (h *DashboardHandler) probeAPIKeyConnection(ctx context.Context, conn *models.ProviderConnection, data connectionProbeData, raw map[string]any, client *http.Client) probeOutcome {
-	if conn.AuthType == "compatible" || strings.HasPrefix(conn.Provider, "openai-compatible-") || strings.HasPrefix(conn.Provider, "anthropic-compatible-") {
+	// The old half of this condition compared the stored authType against
+	// the literal "compatible". That spelling normalizes to the apikey kind,
+	// so a normalized check alone would send EVERY api-key row down the
+	// compatible-endpoint probe — a behaviour change, not a migration. What
+	// the check actually asks is "is this a custom compatible endpoint",
+	// which is a property of the provider id, so the provider-based check
+	// answers it. The legacy literal stays as an extra term for a row whose
+	// provider id is not prefixed but whose authType says "compatible".
+	if providers.IsCustomCompatible(providers.ResolveAlias(conn.Provider)) || conn.AuthType == "compatible" {
 		return h.probeCompatibleConnection(ctx, conn, data, raw, client)
 	}
 	if psdStr(data.ProviderSpecificData, "baseUrl") != "" || psdStr(raw, "baseUrl") != "" || psdStr(raw, "baseURL") != "" {

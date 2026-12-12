@@ -6,6 +6,7 @@ import (
 
 	"axonrouter/proxy/internal/codexquota"
 	"axonrouter/proxy/internal/handlerutil"
+	"axonrouter/proxy/internal/providers"
 	"github.com/google/uuid"
 )
 
@@ -50,7 +51,9 @@ func (h *DashboardHandler) resolveAxonCodexTarget(w http.ResponseWriter, r *http
 			"Codex reset credits are only available for Codex connections.")
 		return axonCodexTarget{}, false
 	}
-	if conn.AuthType != "oauth" && conn.AuthType != "access_token" {
+	// "oauth" and "access_token" are the same kind: both spellings are the
+	// OAuth grant, so the normalized check covers the legacy rows too.
+	if providers.NormalizeAuthType(conn.AuthType) != providers.AuthTypeOAuth {
 		writePlainError(w, http.StatusBadRequest,
 			"Codex reset credits require an OAuth or access-token connection.")
 		return axonCodexTarget{}, false

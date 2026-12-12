@@ -3,6 +3,7 @@ package providers
 import (
 	"net/http"
 	"strings"
+	"time"
 )
 
 // The Lebrel bridge's failure vocabulary. Every branch is provider-scoped:
@@ -65,6 +66,27 @@ var (
 	}
 )
 
+// lebrelDailyResetCooldownMs is how long a lebrel account stays parked
+// after it spent its daily allowance.
+//
+// The upstream resets the chat and picture allowances at 00:00 UTC, so the
+// park runs to the next UTC midnight. The instant is computed rather than
+// guessed: a fixed "one hour" park made the account come back at the wrong
+// time — either before the reset, where it burned a turn on a refusal, or
+// long after it, where the operator's pool looked smaller than it was.
+//
+// The value is capped at 24h so a clock skew cannot park an account for
+// days; the account comes back the next day either way.
+func lebrelDailyResetCooldownMs() int {
+	now := time.Now().UTC()
+	reset := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).Add(24 * time.Hour)
+	ms := reset.Sub(now).Milliseconds()
+	if ms < 0 {
+		ms = 24 * 60 * 60 * 1000
+	}
+	return int(ms)
+}
+
 // classifyLebrel answers the bridge's verdicts before the generic rules.
 func classifyLebrel(statusCode int, lowerError, provider string) (ErrorClassification, bool) {
 	if ResolveAlias(provider) != LebrelID {
@@ -91,15 +113,25 @@ func classifyLebrel(statusCode int, lowerError, provider string) (ErrorClassific
 		}
 	}
 
-	// Every account is out of turns until the daily reset. Park the model,
-	// not the accounts: they come back at 00:00 UTC.
+	// Every account is out of turns until the daily reset. Park the ACCOUNT,
+	// not the model.
+	//
+	// The account is a row now — one session account per connection — and
+	// the allowance resets at 00:00 UTC, so the park runs to the next UTC
+	// midnight and not to "now plus an hour". The old one-hour park was a
+	// guess that made the account come back at the wrong time: it either
+	// stayed out of rotation after the reset, or it came back before the
+	// reset and burned a turn on a refusal.
+	//
+	// The MODEL is not parked: the free endpoint still serves it, and every
+	// other account in the pool can answer with it.
 	if statusCode == http.StatusBadGateway {
 		for _, marker := range lebrelExhaustedMarkers {
 			if strings.Contains(lowerError, marker) {
 				return ErrorClassification{
 					ShouldFallback: true,
-					ModelScoped:    true,
-					CooldownMs:     60 * 60 * 1000,
+					Exhausted:      true,
+					CooldownMs:     lebrelDailyResetCooldownMs(),
 				}, true
 			}
 		}

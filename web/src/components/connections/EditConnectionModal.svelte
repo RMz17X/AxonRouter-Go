@@ -14,6 +14,7 @@
     type CredentialCheck
   } from './credential'
   import { bridgeUrlPayload, bridgeUrlSeed } from './bridgeUrl'
+  import { normalizeAuthType } from '../../lib/authTypes'
   import {
     emailPrivacy,
     formatEmailLabel,
@@ -101,7 +102,9 @@
   let keyError = $state<string | null>(null)
   let isCheckingKey = $state(false)
 
-  const isOAuth = $derived(connection.authType === 'oauth')
+  // The taxonomy decides, not a raw spelling: a row stored as 'oauth' and a
+  // row stored as 'access_token' are the same kind, and both are OAuth.
+  const isOAuth = $derived(normalizeAuthType(connection.authType) === 'oauth')
 
   // The self-hosted bridges (croli, lebrel): the bridge URL is the
   // connection's upstream identity, and the modal is the only place it can be

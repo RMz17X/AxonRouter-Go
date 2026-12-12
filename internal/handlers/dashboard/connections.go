@@ -254,7 +254,11 @@ func isUsageEligibleConnection(c *models.ProviderConnection) bool {
 	if !strSliceContains(usageSupportedProviders, c.Provider) {
 		return false
 	}
-	return c.AuthType == "oauth" || strSliceContains(usageApikeyProviders, c.Provider)
+	// Normalized, not literal: the OAuth grant was stored as "oauth",
+	// "access_token" or "refresh_token" depending on the build that wrote
+	// the row, and all three are the oauth kind.
+	return providers.NormalizeAuthType(c.AuthType) == providers.AuthTypeOAuth ||
+		strSliceContains(usageApikeyProviders, c.Provider)
 }
 
 var (
@@ -498,6 +502,21 @@ func sanitizeProviderConnection(c *models.ProviderConnection) map[string]any {
 				out[f] = v
 			}
 		}
+		// A lebrel session account row carries the account's non-secret
+		// facts under its own key: how much of today's allowance is spent,
+		// when the session was issued, whether the account is dead, and
+		// when the allowance comes back.
+		//
+		// The summary is rendered from the account, so the credential fields
+		// (the session cookie, the password, the inference key) are never
+		// read into it. The allow-list below names the summary's own fields
+		// one by one rather than copying the account map, so a future field
+		// on the account cannot leak by being added to the map.
+		if summary, ok := lebrelRowSummary(psd); ok {
+			for field, value := range summary {
+				out[field] = value
+			}
+		}
 		if len(out) > 0 {
 			safe["providerSpecificData"] = out
 		}
@@ -536,9 +555,62 @@ func sanitizeProviderConnection(c *models.ProviderConnection) map[string]any {
 func decorateEffectiveStatus(safe map[string]any, c *models.ProviderConnection, lastError string) {
 	testStatus, _ := safe["testStatus"].(string)
 	effective := providers.EffectiveStatusWithError(c.IsActive, testStatus, providers.HasActiveCooldown(c.Data), lastError)
+	// A lebrel session account carries its own verdict: an account that
+	// spent its daily allowance is out of turns until the 00:00 UTC reset,
+	// and an account the upstream refused is dead until a sync brings a
+	// fresher session. Neither is written to the row's testStatus, so the
+	// status engine cannot see them — without this the dashboard reported a
+	// spent account as "active" and counted it as connected.
+	//
+	// The verdict comes from the ACCOUNT, and it is expressed in the
+	// canonical vocabulary (quota_exhausted / unavailable), so the badge and
+	// the health strip read it like every other connection's verdict.
+	if effective == providers.StatusActive {
+		if verdict, ok := lebrelAccountStatus(c); ok {
+			effective = verdict
+		}
+	}
 	safe["effectiveStatus"] = effective
 	safe["isEffectivelyActive"] = providers.IsEffectivelyActiveWithError(c.IsActive, testStatus, providers.HasActiveCooldown(c.Data), lastError)
+	// The lebrel account verdict is a verdict about the ACCOUNT, so it also
+	// decides whether the row counts as usable. Without this the row would
+	// report effectiveStatus "quota_exhausted" and isEffectivelyActive true
+	// at the same time — the two fields would contradict each other, and the
+	// "N of M active" counter would count a spent account as active.
+	if effective == providers.StatusActive || effective == providers.StatusQuotaExhausted || effective == providers.StatusUnavailable {
+		if verdict, ok := lebrelAccountStatus(c); ok && verdict != providers.StatusActive {
+			safe["isEffectivelyActive"] = false
+		}
+	}
 	safe["statusVariant"] = providers.StatusVariant(c.IsActive, effective)
+}
+
+// lebrelAccountStatus resolves the effective status of a lebrel session
+// account row.
+//
+// It reports false for every row that is not a native lebrel account row, so
+// no other provider's verdict is touched.
+//
+// The verdict is in the canonical vocabulary:
+//
+//   - an account that spent its daily chat allowance: quota_exhausted. The
+//     allowance resets at 00:00 UTC, so a lapsed timer does not refill it —
+//     the same reasoning the status engine applies to a spent credit.
+//   - a DEAD account: unavailable. The session was refused and could not be
+//     renewed, so the account cannot serve until a human or a sync brings
+//     a working session.
+func lebrelAccountStatus(c *models.ProviderConnection) (string, bool) {
+	account, ok := lebrelRowAccount(c)
+	if !ok {
+		return "", false
+	}
+	if account.IsDead() {
+		return providers.StatusUnavailable, true
+	}
+	if account.Exhausted(time.Now()) {
+		return providers.StatusQuotaExhausted, true
+	}
+	return providers.StatusActive, true
 }
 
 func isFatalAccountDisableError(msg string) bool {
@@ -726,7 +798,12 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 		req.ID = uuid.New().String()
 	}
 	if req.AuthType == "" {
-		req.AuthType = "apikey"
+		// A create that names no auth type stores the taxonomy's apikey
+		// kind: the credential it carries is a pasted key. The READ side
+		// maps an empty stored value to "free", because that is what a
+		// row written before this default existed actually carries — the
+		// no-auth providers.
+		req.AuthType = providers.AuthTypeAPIKey
 	}
 	name := req.Name
 	if name == "" {
@@ -833,7 +910,7 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 	// "change the key behind this name" passes an id or an explicit overwrite;
 	// everyone else gets a typed 409 naming the row that would have been
 	// replaced. #4311
-	if !explicitID && req.AuthType == "apikey" && name != "" {
+	if !explicitID && req.AuthType == providers.AuthTypeAPIKey && name != "" {
 		existing, err := h.Repo.GetProviderConnectionByName(req.Provider, req.AuthType, name)
 		if err != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())

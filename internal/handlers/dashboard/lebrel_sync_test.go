@@ -103,22 +103,23 @@ func TestLebrelSyncRefusalWritesNothing(t *testing.T) {
 	h := NewDashboardHandler(repo)
 
 	// A malformed payload is refused by the handler itself, before any
-	// write: the connection must not exist afterwards.
+	// write: no account row may exist afterwards.
 	rec := lebrelSyncPost(t, h, `{"accounts":`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", rec.Code)
 	}
-	conn, err := repo.GetProviderConnectionByID(lebrelSyncDefaultConnectionID)
+	conns, err := repo.GetProviderConnections("lebrel", false)
 	if err != nil {
-		t.Fatalf("read the connection: %v", err)
+		t.Fatalf("list the lebrel connections: %v", err)
 	}
-	if conn != nil {
-		t.Fatal("a refused sync created a connection")
+	if len(conns) != 0 {
+		t.Fatalf("a refused sync created %d lebrel connections", len(conns))
 	}
 }
 
-// The sync maintains ONE connection. A second run replaces the pool in
-// place: the same connection id, one row, and no duplicate.
+// The sync maintains ONE ROW PER ACCOUNT. A second run replaces the pool in
+// place: the same rows, no duplicates, and an account that left the payload
+// takes its row with it.
 func TestLebrelSyncReplacesThePoolInPlace(t *testing.T) {
 	repo, cleanup := setupLebrelSyncDB(t)
 	defer cleanup()
@@ -144,24 +145,30 @@ func TestLebrelSyncReplacesThePoolInPlace(t *testing.T) {
 		t.Fatalf("the second sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// One connection, not two.
+	// One row per account: the two of the second payload, not three.
 	conns, err := repo.GetProviderConnections("lebrel", false)
 	if err != nil {
 		t.Fatalf("list the lebrel connections: %v", err)
 	}
-	if len(conns) != 1 {
-		t.Fatalf("the sync left %d lebrel connections, want 1", len(conns))
+	if len(conns) != 2 {
+		t.Fatalf("the sync left %d lebrel connections, want 2 (one per account)", len(conns))
 	}
-	if conns[0].ID != lebrelSyncDefaultConnectionID {
-		t.Errorf("the connection id = %q, want %q", conns[0].ID, lebrelSyncDefaultConnectionID)
+
+	// Every row carries the taxonomy's session kind, never "apikey": the
+	// credential is a browser session, and the row must not read as a key.
+	for _, conn := range conns {
+		if conn.AuthType != "sessions" {
+			t.Errorf("the row %q has authType %q, want %q", conn.ID, conn.AuthType, "sessions")
+		}
 	}
 
 	// The pool is the second payload's: the survivor with its FRESH
 	// cookie, the newcomer, and not the account that disappeared.
-	accounts := lebrelSyncStoredAccounts(conns[0])
 	found := map[string]lebrel.Account{}
-	for _, account := range accounts {
-		found[account.Email] = account
+	for _, conn := range conns {
+		for _, account := range lebrelSyncStoredAccounts(conn) {
+			found[account.Email] = account
+		}
 	}
 	if len(found) != 2 {
 		t.Fatalf("the pool holds %d accounts, want 2: %v", len(found), found)
@@ -243,13 +250,13 @@ func TestLebrelSyncNeverMovesTheTurnCounterBack(t *testing.T) {
 				t.Fatalf("the second sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 			}
 
-			conn, err := repo.GetProviderConnectionByID(lebrelSyncDefaultConnectionID)
+			conn, err := repo.GetProviderConnectionByID(lebrel.AccountRowID("a@example.com"))
 			if err != nil || conn == nil {
 				t.Fatalf("read the synced connection: %v", err)
 			}
 			accounts := lebrelSyncStoredAccounts(conn)
 			if len(accounts) != 1 {
-				t.Fatalf("the pool holds %d accounts, want 1", len(accounts))
+				t.Fatalf("the row holds %d accounts, want 1", len(accounts))
 			}
 			if accounts[0].TurnsUsed != tt.wantUsed {
 				t.Errorf("turnsUsed = %d, want %d", accounts[0].TurnsUsed, tt.wantUsed)
@@ -397,7 +404,7 @@ func TestLebrelSyncAcceptsBothAccountShapes(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("the sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 			}
-			conn, err := repo.GetProviderConnectionByID(lebrelSyncDefaultConnectionID)
+			conn, err := repo.GetProviderConnectionByID(lebrel.AccountRowID("a@example.com"))
 			if err != nil || conn == nil {
 				t.Fatalf("read the synced connection: %v", err)
 			}
@@ -435,7 +442,7 @@ func TestLebrelSyncProducesANativeConnection(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("the sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 	}
-	conn, err := repo.GetProviderConnectionByID(lebrelSyncDefaultConnectionID)
+	conn, err := repo.GetProviderConnectionByID(lebrel.AccountRowID("a@example.com"))
 	if err != nil || conn == nil {
 		t.Fatalf("read the synced connection: %v", err)
 	}
@@ -549,7 +556,7 @@ func TestLebrelSyncStoredAccountsReadsTheNativeShape(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("the sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 	}
-	conn, err := repo.GetProviderConnectionByID(lebrelSyncDefaultConnectionID)
+	conn, err := repo.GetProviderConnectionByID(lebrel.AccountRowID("a@example.com"))
 	if err != nil || conn == nil {
 		t.Fatalf("read the synced connection: %v", err)
 	}
@@ -560,20 +567,39 @@ func TestLebrelSyncStoredAccountsReadsTheNativeShape(t *testing.T) {
 	psd, _ := raw["providerSpecificData"].(map[string]any)
 	accounts, err := executor.LebrelAccountsFromConnData(psd)
 	if err != nil {
-		t.Fatalf("read the pool back the way the chat path does: %v", err)
+		t.Fatalf("read the row back the way the chat path does: %v", err)
 	}
-	if len(accounts) != 2 {
-		t.Fatalf("the pool read back %d accounts, want 2", len(accounts))
+	if len(accounts) != 1 {
+		t.Fatalf("the row read back %d accounts, want 1", len(accounts))
 	}
-	byEmail := map[string]lebrel.Account{}
-	for _, account := range accounts {
-		byEmail[account.Email] = account
+	if got := accounts[0].TurnsUsed; got != 2 {
+		t.Errorf("turnsUsed = %d, want 2", got)
 	}
-	if got := byEmail["b@example.com"].TurnsUsed; got != 5 {
+	if got := accounts[0].SessionCookie(); got != "cookie-a" {
+		t.Errorf("the session cookie = %q, want %q", got, "cookie-a")
+	}
+
+	// The other account has its own row, with its own counter and cookie.
+	other, err := repo.GetProviderConnectionByID(lebrel.AccountRowID("b@example.com"))
+	if err != nil || other == nil {
+		t.Fatalf("read the second account's row: %v", err)
+	}
+	var otherRaw map[string]any
+	if err := json.Unmarshal([]byte(other.Data), &otherRaw); err != nil {
+		t.Fatalf("decode the second account's data: %v", err)
+	}
+	otherPsd, _ := otherRaw["providerSpecificData"].(map[string]any)
+	otherAccounts, err := executor.LebrelAccountsFromConnData(otherPsd)
+	if err != nil {
+		t.Fatalf("read the second account's row back: %v", err)
+	}
+	if len(otherAccounts) != 1 {
+		t.Fatalf("the second row read back %d accounts, want 1", len(otherAccounts))
+	}
+	if got := otherAccounts[0].TurnsUsed; got != 5 {
 		t.Errorf("turnsUsed = %d, want 5", got)
 	}
-	bAccount := byEmail["b@example.com"]
-	if got := bAccount.SessionCookie(); got != "cookie-b" {
+	if got := otherAccounts[0].SessionCookie(); got != "cookie-b" {
 		t.Errorf("the session cookie = %q, want %q", got, "cookie-b")
 	}
 }
@@ -590,7 +616,7 @@ func TestLebrelSyncInvalidatesTheExecutorsPoolFingerprint(t *testing.T) {
 	if rec := lebrelSyncPost(t, h, first); rec.Code != http.StatusOK {
 		t.Fatalf("the first sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 	}
-	conn, err := repo.GetProviderConnectionByID(lebrelSyncDefaultConnectionID)
+	conn, err := repo.GetProviderConnectionByID(lebrel.AccountRowID("a@example.com"))
 	if err != nil || conn == nil {
 		t.Fatalf("read the synced connection: %v", err)
 	}
@@ -606,7 +632,7 @@ func TestLebrelSyncInvalidatesTheExecutorsPoolFingerprint(t *testing.T) {
 	// The executor builds its pool from the connection's accounts, so a
 	// pool built before the sync and one built after it differ — that is
 	// what makes the executor pick up the fresh cookies.
-	if executor.LebrelPoolSnapshot(lebrelSyncDefaultConnectionID) != nil {
+	if executor.LebrelPoolSnapshot(lebrel.AccountRowID("a@example.com")) != nil {
 		t.Fatal("the connection has a live pool before anything served a turn on it")
 	}
 	_ = accounts

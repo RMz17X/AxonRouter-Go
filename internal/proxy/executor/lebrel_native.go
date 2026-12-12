@@ -498,7 +498,7 @@ func lebrelNativeRun(ctx context.Context, client *http.Client, req *Request, poo
 	if len(candidates) == 0 {
 		return nil, lebrel.ErrAccountExhausted
 	}
-	upstream := lebrel.NewClient(lebrel.WithHTTPClient(client))
+	upstream := lebrelNewUpstreamClient(client)
 	accountTimeout := lebrelAccountTimeout()
 	lastErr := error(nil)
 	for _, account := range candidates {
