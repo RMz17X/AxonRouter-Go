@@ -99,7 +99,11 @@ var toolNarrationAction = regexp.MustCompile(
 		`retriev(?:e|ing|ed)|pars(?:e|ing|ed)|grab(?:bing)?|` +
 		`execut(?:e|ing|ed)|count(?:ing|ed|s)?|compar(?:e|ing|ed)|` +
 		`analy[sz](?:e|ing|ed)|print(?:ing|ed)?|deploy(?:ing|ed)?|` +
-		`compil(?:e|ing|ed)|verif(?:y|ying|ied)` +
+		`compil(?:e|ing|ed)|verif(?:y|ying|ied)|` +
+		`mak(?:e|ing)|tak(?:e|ing)|includ(?:e|ing)|ne(?:ed|eding)|` +
+		`provid(?:e|ing)|support(?:ing|ed)?|handl(?:e|ing)|` +
+		`return(?:ing|ed|s)?|pass(?:ing|ed)?|giv(?:e|ing)|` +
+		`work(?:ing|s)?|get(?:ting)?` +
 		`)\b`)
 
 // toolNarrationStartBy matches "start by" and "begin by".
@@ -182,12 +186,19 @@ var toolNarrationPurpose = regexp.MustCompile(
 // reading it as a delivery would leave a plan unretried — which is the
 // failure this whole mechanism exists to fix.
 var toolNarrationClaim = regexp.MustCompile(
-	`(?i)\b(?:is|are|was|were|has|have|had|contains?|returns?|shows?|means?|` +
-		`works?|needs?|requires?|lists?|provides?|supports?|handles?|` +
-		`makes?|takes?|gives?|yields?|reveals?|passes?|failed|` +
-		`costs?|depends?|includes?|consists?|exists?|happens?|` +
-		`found|confirmed|reported|succeeded|discovered|detected|` +
-		`counted|verified|passed|turned\s+up|exposes?)\b`)
+	`(?i)\b(?:is|are|was|were|has|have|had|` +
+		`contains?|contained|returns?|returned|show(?:s|ed)?|means?|meant|` +
+		`works?|worked|needs?|needed|requires?|required|lists?|listed|` +
+		`provides?|provided|supports?|supported|handles?|handled|` +
+		`makes?|made|takes?|took|gives?|gave|yields?|yielded|` +
+		`reveals?|revealed|passes?|passed|fails?|failed|costs?|depends?|` +
+		`includes?|included|consists?|consisted|exists?|existed|` +
+		`happens?|happened|exposes?|exposed|turn(?:s|ed)?\s+up|` +
+		`found|confirm(?:s|ed)?|report(?:s|ed)?|succeed(?:s|ed)?|` +
+		`discover(?:s|ed)?|detect(?:s|ed)?|count(?:ed|s)?|` +
+		`verif(?:y|ied|ies)|match(?:es|ed)?|nam(?:e|es|ed)|` +
+		`not(?:e|es|ed)|observ(?:e|es|ed)|spott(?:ed|s)?|` +
+		`identif(?:y|ied|ies)|got|turned\s+up)\b`)
 
 // toolNarrationLeadIns are the openings that are not part of the promise.
 //
@@ -312,7 +323,41 @@ func toolNarrationClauseAsserts(clause string) bool {
 	if subject == "" {
 		return false
 	}
-	return !toolNarrationSubordinate.MatchString(subject)
+	if toolNarrationSubordinate.MatchString(subject) {
+		return false
+	}
+	// A clause that announces an INTENTION is not a delivery: "Then I'll
+	// report what I find" is another promise, and the plan was announced
+	// instead of answered.
+	return !toolNarrationPromisesHere(clause)
+}
+
+// toolNarrationPromisesHere reports whether the clause announces an
+// intention.
+//
+// A transition word can sit in front of the frame ("Then I'll report"), so
+// it is looked past.
+func toolNarrationPromisesHere(clause string) bool {
+	rest := strings.TrimSpace(clause)
+	for _, lead := range toolNarrationTransitionWords {
+		if !strings.HasPrefix(strings.ToLower(rest), lead) {
+			continue
+		}
+		// The lead-in must end at a word boundary: "then" is one, "thence"
+		// is not.
+		tail := rest[len(lead):]
+		if tail != "" && tail[0] != ' ' && tail[0] != ',' {
+			continue
+		}
+		rest = strings.TrimSpace(tail)
+	}
+	return toolNarrationPromiseFrame.MatchString(rest)
+}
+
+// toolNarrationTransitionWords are the words that can open a second clause.
+var toolNarrationTransitionWords = []string{
+	"then", "after that", "afterwards", "next", "finally", "secondly",
+	"lastly", "also",
 }
 
 // toolNarrationPurposeVerb matches the verb of a purpose phrase.
@@ -349,7 +394,11 @@ func toolNarrationOnly(prose string) bool {
 	head, rest := toolNarrationSplitFirstSentence(toolNarrationStripPrefix(trimmed))
 	// A statement after the promise means the model answered in this turn:
 	// "I'll check the API. It returns 200." delivered the answer.
-	if rest != "" && toolNarrationClaim.MatchString(rest) {
+	//
+	// Another PROMISE after it is not a statement: "I'll check the logs.
+	// Then I'll report what I find" is a plan, and it announced the plan
+	// instead of answering.
+	if rest != "" && !toolNarrationPromisesHere(rest) && toolNarrationClaim.MatchString(rest) {
 		return false
 	}
 
