@@ -1,5 +1,15 @@
 # Changelog
 
+## [v1.10.142] - 2026-12-12
+
+### Fixed
+- **Lebrel tool calls, JSON dialect.** v1.10.141 recovered DSML invokes,
+  but a production probe showed the live model answering in the
+  JSON-object convention ({"name":"bash","arguments":{...}}) as plain
+  content with finish_reason stop, so agentic clients still ended the
+  turn. Recovery now covers both dialects and strips the raw call text
+  from prose.
+
 ## [v1.10.141] - 2026-12-12
 
 ### Fixed
