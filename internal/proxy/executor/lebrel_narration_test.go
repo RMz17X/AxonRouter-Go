@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -65,7 +66,7 @@ func TestLebrelNarrationOnlyTriggersOneRetryAndReturnsTheCalls(t *testing.T) {
 		return &lebrelNativeChat{text: `{"name":"read_file","arguments":{"path":"main.go"}}`}, nil
 	}
 
-	chat, err := lebrelRunWithReprompt(run, messages, tools)
+	chat, err := lebrelRunWithReprompt(context.Background(), run, messages, tools)
 	if err != nil {
 		t.Fatalf("lebrelRunWithReprompt() error = %v", err)
 	}
@@ -109,7 +110,7 @@ func TestLebrelFinalAnswerWithToolsIsNotRetried(t *testing.T) {
 		return &lebrelNativeChat{text: "The answer is 4. The router adds the two integers and returns the sum."}, nil
 	}
 
-	chat, err := lebrelRunWithReprompt(run, messages, tools)
+	chat, err := lebrelRunWithReprompt(context.Background(), run, messages, tools)
 	if err != nil {
 		t.Fatalf("lebrelRunWithReprompt() error = %v", err)
 	}
@@ -135,7 +136,7 @@ func TestLebrelNarrationRetryThatNarratesAgainReturnsTheOriginal(t *testing.T) {
 		return &lebrelNativeChat{text: "Let me check the repository structure first."}, nil
 	}
 
-	chat, err := lebrelRunWithReprompt(run, messages, tools)
+	chat, err := lebrelRunWithReprompt(context.Background(), run, messages, tools)
 	if err != nil {
 		t.Fatalf("lebrelRunWithReprompt() error = %v", err)
 	}
@@ -160,7 +161,7 @@ func TestLebrelRequestWithoutToolsNeverRetries(t *testing.T) {
 		return &lebrelNativeChat{text: "I'll start by orienting myself in the repository."}, nil
 	}
 
-	chat, err := lebrelRunWithReprompt(run, messages, nil)
+	chat, err := lebrelRunWithReprompt(context.Background(), run, messages, nil)
 	if err != nil {
 		t.Fatalf("lebrelRunWithReprompt() error = %v", err)
 	}
@@ -183,7 +184,7 @@ func TestLebrelAnswerWithACallIsNotRetried(t *testing.T) {
 		return &lebrelNativeChat{text: `{"name":"read_file","arguments":{"path":"main.go"}}`}, nil
 	}
 
-	if _, err := lebrelRunWithReprompt(run, messages, tools); err != nil {
+	if _, err := lebrelRunWithReprompt(context.Background(), run, messages, tools); err != nil {
 		t.Fatalf("lebrelRunWithReprompt() error = %v", err)
 	}
 	if turns != 1 {
@@ -209,7 +210,7 @@ func TestLebrelNarrationRetryFailureReturnsTheOriginal(t *testing.T) {
 		return nil, lebrel.ErrAccountExhausted
 	}
 
-	chat, err := lebrelRunWithReprompt(run, messages, tools)
+	chat, err := lebrelRunWithReprompt(context.Background(), run, messages, tools)
 	if err != nil {
 		t.Fatalf("lebrelRunWithReprompt() error = %v, want the original answer", err)
 	}
@@ -232,7 +233,7 @@ func TestLebrelFirstTurnFailureIsReported(t *testing.T) {
 		return nil, lebrel.ErrAccountExhausted
 	}
 
-	if _, err := lebrelRunWithReprompt(run, messages, tools); !errors.Is(err, lebrel.ErrAccountExhausted) {
+	if _, err := lebrelRunWithReprompt(context.Background(), run, messages, tools); !errors.Is(err, lebrel.ErrAccountExhausted) {
 		t.Fatalf("lebrelRunWithReprompt() error = %v, want ErrAccountExhausted", err)
 	}
 	if turns != 1 {
@@ -259,7 +260,7 @@ func TestLebrelNarrationRetryOnAnEmptyPoolReturnsTheOriginal(t *testing.T) {
 		return nil, lebrel.ErrAccountExhausted
 	}
 
-	chat, err := lebrelRunWithReprompt(run, messages, tools)
+	chat, err := lebrelRunWithReprompt(context.Background(), run, messages, tools)
 	if err != nil {
 		t.Fatalf("lebrelRunWithReprompt() error = %v, want the original answer", err)
 	}

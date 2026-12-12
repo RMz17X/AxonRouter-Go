@@ -28,56 +28,62 @@ import (
 // than as a protocol parameter. The retry itself is the caller's business,
 // because only the caller knows what a second turn costs.
 //
-// The detector is deliberately narrow, because a retry pushes the model
-// towards a call:
+// A false positive is the expensive mistake here. It spends a second turn of
+// the account's daily allowance, and — because a retry that produces a call
+// REPLACES the answer — it can also throw away a delivered answer. So the
+// detector is built to be precise:
 //
-//   - the answer must name no declared tool at all (a call is never
-//     retried);
-//   - the answer must PROMISE an action rather than report one. The tense
-//     is what separates the two: "I'll check the logs" is a promise,
-//     "I checked the logs and found three errors" is a report, and the
-//     second one is a finished answer that must reach the client as it is;
-//   - the promise must be an action a tool performs. "Let me explain how
-//     the router picks an account" promises to TALK, not to act, and a
-//     retry there would push the model into a call the request never
-//     needed.
-//
-// A plain answer of a few words — "42", "yes" — names no action and is never
-// retried: those turns are ordinary chat, and a retry there would spend a
-// second turn of the account's daily allowance for nothing.
+//   - the promise must OPEN the answer, after any lead-in ("Okay, I'll
+//     check…");
+//   - the verb that follows the promise frame must BE the action. "I'll
+//     check the logs" acts; "I'll mention that the build passes" talks, and
+//     the second one is a finished answer that must reach the client as it
+//     is;
+//   - nothing after the promise may state a finding. A promise followed by
+//     "It returns 200" delivered the answer in the same turn;
+//   - a plain answer of a few words ("42", "yes") names no action and is
+//     never retried: those turns are ordinary chat.
 
 // toolNarrationShortLimit is the "sane threshold" for prose length.
 //
-// Below it, a promise anywhere in the answer counts: a short answer that
-// promises an action is announcing that action, not delivering it. Above it,
-// only a promise in the OPENING clause counts — a long answer that mentions
-// an action halfway through has already delivered something, and the client
-// is better served by that answer than by a second turn of the allowance.
+// Past it the answer has DELIVERED something: a page of findings is the
+// answer the client is waiting for, whatever it opens with, and a second turn
+// of the allowance would buy nothing.
 const toolNarrationShortLimit = 320
 
-// toolNarrationPromiseStart matches a promise at the START of a clause.
+// toolNarrationPromiseFrame matches a first-person promise frame and captures
+// the text that follows it.
 //
 // The frames are the ones that promise rather than report: "I'll", "I will",
-// "I'm going to", "I need to", "I should", "Let me", "Let's", "Allow me
-// to". The apostrophe is matched in both spellings: a model that writes
-// "I’ll" with a typographic quote is still promising.
-var toolNarrationPromiseStart = regexp.MustCompile(
-	`(?i)^(?:i(?:['’]ll| will|['’]m going to| am going to| need to| should| have to| plan to|['’]d like to)|` +
-		`let(?:['’]s| me)|allow me to|going to)\b`)
+// "I'm going to", "I need to", "I should", "I have to", "Let me", "Let's",
+// "Allow me to". The apostrophe is matched in both spellings: a model that
+// writes "I’ll" with a typographic quote is still promising.
+//
+// The frame is what the answer OPENS with. A promise in the middle of an
+// answer follows a delivered statement, so the answer has already begun.
+var toolNarrationPromiseFrame = regexp.MustCompile(
+	`(?i)^(?:i(?:['’]ll| will|['’]m going to| am going to| need to| should| have to| plan to|['’]d like to|['’]m about to)|` +
+		`we(?:['’]ll| will| need to| should| have to| are going to)|` +
+		`let(?:['’]s| us| me)|allow me to|going to)\b[\s,:]*`)
 
-// toolNarrationAction matches an action a tool performs.
+// toolNarrationAction matches an action a tool performs, at the START of the
+// text.
 //
 // The verbs are the ones that reach the environment — read, search, run,
 // list — and the ones that would NOT make a promise count are deliberately
-// absent: "explain", "summarize" and "answer" are what a finished reply
-// does, and a promise to explain is not a promise to call a tool.
+// absent: "explain", "summarize", "mention" and "report" are what a finished
+// reply does, and a promise to explain is not a promise to call a tool.
 //
 // The suffix alternatives are spelled out because English drops the silent
 // e before -ing ("explor" + "ing"), and a pattern that does not spell that
 // out misses exactly the gerund forms the narration uses most: "I'll start
 // by mapping the repository".
+//
+// Every entry carries its own suffix, and none of them may match bare: the
+// bare "us" is a pronoun, not the verb "use", and a detector that reads "I'll
+// tell us about it" as an action would retry a finished answer.
 var toolNarrationAction = regexp.MustCompile(
-	`(?i)\b(?:` +
+	`(?i)^(?:` +
 		`check(?:ing|ed|s)?|look(?:ing|ed|s)?|read(?:ing|s)?|fetch(?:ing|ed)?|` +
 		`run(?:ning|s)?|search(?:ing|ed|s)?|explor(?:e|ing|ed)|examin(?:e|ing|ed)|` +
 		`inspect(?:ing|ed)?|grep(?:ping)?|list(?:ing|ed)?|open(?:ing|ed)?|` +
@@ -90,8 +96,21 @@ var toolNarrationAction = regexp.MustCompile(
 		`orient(?:ing|ed)?|survey(?:ing|ed)?|prob(?:e|ing|ed)|locat(?:e|ing|ed)|` +
 		`trac(?:e|ing|ed)|gather(?:ing|ed)?|collect(?:ing|ed)?|load(?:ing|ed)?|` +
 		`sav(?:e|ing|ed)|send(?:ing|s)?|post(?:ing|ed)?|investigat(?:e|ing|ed)|` +
-		`retriev(?:e|ing|ed)|pars(?:e|ing|ed)|grab(?:bing)?|start(?:ing)?|begin(?:ning)?` +
+		`retriev(?:e|ing|ed)|pars(?:e|ing|ed)|grab(?:bing)?` +
 		`)\b`)
+
+// toolNarrationStartBy matches "start by" and "begin by".
+//
+// The action of "I'll start by orienting myself" is the verb AFTER the "by",
+// not the "start" itself.
+var toolNarrationStartBy = regexp.MustCompile(`(?i)^(?:start|begin)\s+by\s+(.*)$`)
+
+// toolNarrationStartVerb matches a bare "start" or "begin".
+//
+// It is ambiguous on its own: "I'll start reading the file" acts, "I'll start
+// by explaining" talks, and "I'll start the server" is a third thing again.
+// So the verb after it decides.
+var toolNarrationStartVerb = regexp.MustCompile(`(?i)^(?:start|begin)\b`)
 
 // toolNarrationGerund matches an answer that opens on the action itself.
 //
@@ -99,9 +118,14 @@ var toolNarrationAction = regexp.MustCompile(
 // all, and it is the shape the observed production failure takes when the
 // model drops the first person.
 //
-// The trailing "now" is what separates a promise from a report: "Mapping the
-// repository now" is an action about to happen, "Reading the logs shows three
-// errors" is a gerund SUBJECT carrying a delivered finding.
+// The gerund must be the WHOLE clause: a gerund that is the SUBJECT of a
+// sentence carries the finding, and the sentence delivered it. "Reading the
+// logs shows three errors" reported; "Reading the logs, to understand the
+// failure" promised.
+//
+// So the clause after the gerund may only be a purpose ("to understand…",
+// "so I know…") or nothing at all. A main verb after it — "shows", "yields",
+// "reveals" — means the answer was delivered, and the lane must not retry it.
 var toolNarrationGerund = regexp.MustCompile(
 	`(?i)^(?:ok(?:ay)?,?\s+|now,?\s+|so,?\s+|alright,?\s+|` +
 		`(?:first|then|next|finally),?\s+)*` +
@@ -111,7 +135,51 @@ var toolNarrationGerund = regexp.MustCompile(
 		`installing|building|testing|using|calling|invoking|querying|` +
 		`digging|walking|reviewing|auditing|mapping|orienting|surveying|probing|` +
 		`locating|tracing|gathering|collecting|loading|saving|sending|posting|` +
-		`investigating|starting|beginning)\b[^.!?]*\bnow\b`)
+		`investigating|starting|beginning)\b`)
+
+// toolNarrationMainVerb matches the verb of a sentence whose subject is the
+// gerund.
+//
+// "Reading the logs SHOWS three errors" delivered its finding: the gerund is
+// the subject and the sentence has a main verb. A gerund that is the WHOLE
+// clause has no main verb, and it is the promise.
+var toolNarrationMainVerb = regexp.MustCompile(
+	`(?i)\b(?:shows?|showed|yields?|yielded|reveals?|revealed|finds?|found|` +
+		`turn(?:s|ed)?\s+up|com(?:e|es|ed)\s+up|means?|meant|proves?|proved|confirms?|` +
+		`confirmed|contains?|contained|gives?|gave|tells?|told|returns?|` +
+		`returned|reports?|reported|indicates?|indicated|says?|said|` +
+		`suggests?|suggested|seems?|appeared|appears?|looks?|looked|` +
+		`pass(?:es|ed)?|worked?|works?|land(?:s|ed)?|ended?|finished?|` +
+		`came|came\s+up|survives?|survived|failed?|succeeded?)\b`)
+
+// toolNarrationPurpose matches a purpose clause.
+//
+// "to understand the routing", "so I know where the handlers live": the
+// gerund is the whole clause and the purpose says what it is FOR.
+var toolNarrationPurpose = regexp.MustCompile(
+	`(?i)\b(?:to\s+(?:understand|see|find|check|read|locate|determine|learn|` +
+		`inspect|explore|map|orient|gather|collect|trace|survey|audit|review|` +
+		`identify|locate|inspect|open|run|execute|fetch|query|list|search|` +
+		`build|test|verify|confirm|understand|figure|see|know|understand)|` +
+		`so\s+(?:I|we)\s+(?:can|could|will|would|know|see|find|understand)|` +
+		`in\s+order\s+to|because\s+of\s+(?:the|my|our))\b`)
+
+// toolNarrationClaim matches a statement that something IS the case.
+//
+// It is what a delivery looks like: a sentence that says what was found,
+// what is true, or what a thing contains. Its presence after the promise
+// means the model answered in the same turn, and the promise was only the
+// preamble of that answer.
+//
+// The list is verbs that ASSERT a state. A verb of REPORTING is not one:
+// "Then I'll report what I find" is another intention, not a delivery, and
+// reading it as a delivery would leave a plan unretried — which is the
+// failure this whole mechanism exists to fix.
+var toolNarrationClaim = regexp.MustCompile(
+	`(?i)\b(?:is|are|was|were|has|have|had|contains?|returns?|shows?|means?|` +
+		`works?|needs?|requires?|lists?|provides?|supports?|handles?|` +
+		`makes?|takes?|gives?|yields?|reveals?|passes?|failed|` +
+		`costs?|depends?|includes?|consists?|exists?|happens?)\b`)
 
 // toolNarrationLeadIns are the openings that are not part of the promise.
 //
@@ -141,40 +209,95 @@ func toolNarrationOnly(prose string) bool {
 	if len(trimmed) > toolNarrationShortLimit {
 		return false
 	}
-	// The promise opens the answer: that is what a preamble is. "I'll check
-	// the logs" is one, and "The build passes. I will run the suite next" is
-	// not — the promise there follows a delivered statement, so the answer
-	// has already begun.
-	head := toolNarrationHead(trimmed)
-	if toolNarrationPromiseStart.MatchString(head) && toolNarrationAction.MatchString(head) {
-		return true
+
+	head, rest := toolNarrationSplitFirstSentence(trimmed)
+	// A statement after the promise means the model answered in this turn:
+	// "I'll check the API. It returns 200." delivered the answer.
+	if rest != "" && toolNarrationClaim.MatchString(rest) {
+		return false
+	}
+
+	stripped := toolNarrationStripLeadIn(head)
+	if match := toolNarrationPromiseFrame.FindStringIndex(stripped); match != nil {
+		if toolNarrationActionFollows(stripped[match[1]:]) {
+			return true
+		}
 	}
 	// The action stated in the first person, without the promise frame.
-	return toolNarrationGerund.MatchString(trimmed)
+	return toolNarrationGerundPromise(stripped)
 }
 
-// toolNarrationHead returns the opening clause of an answer.
+// toolNarrationGerundPromise reports whether an answer that opens on a
+// gerund is a promise rather than a delivery.
 //
-// The first sentence, with the lead-in words stripped. Only a period followed
-// by a space ends a clause: an exclamation mark inside one ("Sure! Let me
-// check…") is not the end of the thought, and splitting on it would hide the
-// promise behind the lead-in.
-func toolNarrationHead(text string) string {
-	head := text
-	if len(head) > toolNarrationShortLimit {
-		head = head[:toolNarrationShortLimit]
+// A gerund that is the SUBJECT of a sentence carries the finding: the
+// sentence has a main verb, and it delivered. A gerund that is the WHOLE
+// clause is the promise, and it usually carries a purpose ("to understand
+// the routing") or the model's own intent ("myself", "by orienting").
+func toolNarrationGerundPromise(text string) bool {
+	if !toolNarrationGerund.MatchString(text) {
+		return false
 	}
+	// A purpose clause, or the model's own intent, makes it a promise. It is
+	// checked FIRST because a purpose clause carries its own verb ("to FIND
+	// the router"), and a bare verb scan would read that as the sentence's
+	// main verb and mistake the promise for a delivery.
+	if toolNarrationPurpose.MatchString(text) ||
+		strings.Contains(strings.ToLower(text), "myself") ||
+		toolNarrationStartBy.MatchString(text) {
+		return true
+	}
+	// A main verb after the gerund means the sentence delivered its
+	// finding: "Reading the logs shows three errors" reported.
+	return !toolNarrationMainVerb.MatchString(text)
+}
+
+// toolNarrationActionFollows reports whether the text right after a promise
+// frame names the action.
+//
+// The verb has to be THERE, not somewhere later in the sentence. "I'll check
+// the logs" acts; "I'll mention that the build passes" does not, and the
+// second one is a finished answer.
+func toolNarrationActionFollows(text string) bool {
+	rest := strings.TrimSpace(text)
+	if rest == "" {
+		return false
+	}
+	// "start by X": the action is X.
+	if match := toolNarrationStartBy.FindStringSubmatch(rest); match != nil {
+		return toolNarrationAction.MatchString(strings.TrimSpace(match[1]))
+	}
+	// A bare "start" or "begin" needs the verb after it to decide: "I'll
+	// start reading the file" acts, "I'll start by explaining" does not.
+	if toolNarrationStartVerb.MatchString(rest) {
+		idx := strings.IndexByte(rest, ' ')
+		if idx < 0 {
+			return false
+		}
+		return toolNarrationAction.MatchString(strings.TrimSpace(rest[idx+1:]))
+	}
+	return toolNarrationAction.MatchString(rest)
+}
+
+// toolNarrationSplitFirstSentence splits an answer into its first sentence
+// and the rest.
+//
+// Only a period followed by a space ends a sentence: an exclamation mark
+// inside one ("Sure! Let me check…") is not the end of the thought, and
+// splitting on it would hide the promise behind the lead-in.
+func toolNarrationSplitFirstSentence(text string) (head, rest string) {
+	head = text
 	if idx := strings.Index(head, ". "); idx >= 0 {
-		head = head[:idx]
+		return head[:idx], strings.TrimSpace(head[idx+2:])
 	}
 	if idx := strings.IndexByte(head, '\n'); idx >= 0 {
-		head = head[:idx]
+		return head[:idx], strings.TrimSpace(head[idx+1:])
 	}
-	return toolNarrationStripLeadIn(head)
+	return head, ""
 }
 
-// toolNarrationStripLeadIn removes the opening words that are not part of the
-// promise.
+// toolNarrationStripLeadIn removes the opening words that are not part of
+// the promise.
 func toolNarrationStripLeadIn(text string) string {
 	trimmed := strings.TrimSpace(text)
 	for {

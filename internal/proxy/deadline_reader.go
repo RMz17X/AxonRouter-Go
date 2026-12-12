@@ -119,6 +119,28 @@ func deadlineFromContext(ctx context.Context) (time.Time, bool) {
 // handler set.
 type firstByteDeadlineKey struct{}
 
+// FirstByteBudgetSpent reports whether the request's first-byte budget is
+// already gone.
+//
+// It is the same instant the handler's own budget uses, read from the same
+// context value, so a caller inside the proxy path can ask whether there is
+// anything left to wait for without importing the handler package.
+//
+// A lane that spends a SECOND upstream turn on one request — a retry, a
+// fallback — must ask this first: the second turn would start against an
+// expired deadline, fail immediately, and turn a turn that had already
+// produced an answer into a timeout.
+func FirstByteBudgetSpent(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	d, ok := ctx.Value(firstByteDeadlineKey{}).(time.Time)
+	if !ok || d.IsZero() {
+		return false
+	}
+	return !time.Now().Before(d)
+}
+
 // WithFirstByteDeadlineAt attaches the deadline instant to ctx.
 //
 // The handler package sets it; the proxy package reads it. The key type is

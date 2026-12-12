@@ -36,6 +36,41 @@ func TestToolNarrationOnlyLeavesRealAnswersAlone(t *testing.T) {
 		// An answer whose FIRST word is a gerund but which carries a finding.
 		"Reading the logs shows three errors in the router.",
 		"Searching for the symbol turned up two call sites, both in the executor.",
+		// A gerund answer that carries the adverb "now" WITHOUT opening a
+		// purpose clause. One inserted word must not turn an answer into a
+		// retry — that is a turn of the account's daily allowance spent on
+		// an answer that was already delivered.
+		"Reading the file now shows the answer is 42.",
+		"Running the suite now shows the build passes.",
+		"Loading the index now reveals 12 handler files.",
+		"Searching the repo now finds two call sites.",
+		"Listing the directory now shows 12 files.",
+		"Opening the config now reveals the port is 3177.",
+		"Gathering the logs now yields three errors.",
+		"Testing the build now passes.",
+		// A promise frame whose verb is NOT an action: the model talks, it
+		// does not act. The action word is somewhere later in the sentence,
+		// and the answer is finished either way.
+		"I should mention that the build passes.",
+		"I'll note that the integration test needs PostgreSQL.",
+		"I need to point out that reading the logs shows three errors.",
+		"I have to report that the run finished in 3 seconds.",
+		"Let me explain how to run the tests.",
+		// A promise followed by a DELIVERY: the model answered in the same
+		// turn, so the promise was only the preamble of that answer.
+		"I'll check the API. It returns 200.",
+		"I'll check the logs. The build passes.",
+		// A gerund that is the SUBJECT of a sentence: the sentence has a
+		// main verb and it delivered the finding.
+		"Reading the file now shows the answer is 42.",
+		"Running the suite now shows the build passes.",
+		"Loading the index now reveals 12 handler files.",
+		"Searching the repo now finds two call sites.",
+		"Listing the directory now shows 12 files.",
+		"Opening the config now reveals the port is 3177.",
+		"Gathering the logs now yields three errors.",
+		"Testing the build now passes.",
+		"Searching for the symbol turned up two call sites.",
 	}
 	for _, answer := range answers {
 		if toolNarrationOnly(answer) {
@@ -63,6 +98,21 @@ func TestToolNarrationOnlyCatchesRealPromises(t *testing.T) {
 		"Alright, I'll run the tests first.",
 		"Allow me to inspect the directory structure.",
 		"I'll begin by mapping out the modules.",
+		// The action after "start" decides: these act.
+		"I'll start reading the file.",
+		"Let me start by reading the entry point.",
+		// A promise followed by another INTENTION is still a promise. A verb
+		// of REPORTING is not a delivery: reading it as one would leave a
+		// plan unretried, which is the failure this mechanism exists to fix.
+		"I'll check the logs. Then I'll report what I find.",
+		"I'll read the file. After that I'll summarize it.",
+		// A gerund that is the WHOLE clause is the promise: a purpose clause
+		// and no main verb.
+		"Mapping the repository now so I know where the handlers live.",
+		"Reading the entry point to understand the routing.",
+		"Exploring the codebase to find the router.",
+		"Orienting myself in the repository.",
+		"Starting by orienting myself in the repository.",
 	}
 	for _, promise := range promises {
 		if !toolNarrationOnly(promise) {

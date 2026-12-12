@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"strings"
 
@@ -8,9 +9,20 @@ import (
 )
 
 // lebrelToolsFromBody reads declared tools from an OpenAI chat request.
+//
+// A request that turned its tools OFF declares none: `tool_choice: "none"`
+// means the client does not want a call, so the lane must not treat the
+// request as a tool request at all. The tools are still read out (a client
+// may send both), but the choice decides whether they count.
+//
+// The distinction matters to the narration retry: a request that declared
+// tools and asked for none is not a request that went wrong, and a retry
+// that spends a turn of the account's daily allowance on it is a turn spent
+// for nothing.
 func lebrelToolsFromBody(body []byte) []deepSeekToolSpec {
 	var payload struct {
-		Tools []deepSeekToolSpec `json:"tools"`
+		Tools      []deepSeekToolSpec `json:"tools"`
+		ToolChoice jsontext.Value     `json:"tool_choice"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil
@@ -21,7 +33,26 @@ func lebrelToolsFromBody(body []byte) []deepSeekToolSpec {
 			tools = append(tools, tool)
 		}
 	}
+	if lebrelToolChoiceDisabled(payload.ToolChoice) {
+		return nil
+	}
 	return tools
+}
+
+// lebrelToolChoiceDisabled reports whether the request turned its tools off.
+//
+// The choice is either the string "none" or an object naming a function. Only
+// the string turns the tools off; anything else — "auto", a pinned function,
+// a malformed value — leaves them on.
+func lebrelToolChoiceDisabled(choice jsontext.Value) bool {
+	if len(choice) == 0 {
+		return false
+	}
+	var asString string
+	if err := json.Unmarshal(choice, &asString); err == nil {
+		return strings.EqualFold(strings.TrimSpace(asString), "none")
+	}
+	return false
 }
 
 // lebrelInjectTools prepends the tool convention to the conversation.
