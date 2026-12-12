@@ -1,5 +1,14 @@
 # Changelog
 
+## [v1.10.147] - 2026-12-13
+
+### Fixed
+- **Narration detector verb coverage (PR #111).** Claim/action verb
+  lists now cover past tense and closing verbs (make/need/return/list);
+  a promise-after-promise clause is no longer read as delivery, so
+  "I'll start by getting oriented..." reprompts instead of ending the
+  agentic session.
+
 ## [v1.10.146] - 2026-12-13
 
 ### Fixed
