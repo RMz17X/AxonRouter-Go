@@ -96,7 +96,10 @@ var toolNarrationAction = regexp.MustCompile(
 		`orient(?:ing|ed)?|survey(?:ing|ed)?|prob(?:e|ing|ed)|locat(?:e|ing|ed)|` +
 		`trac(?:e|ing|ed)|gather(?:ing|ed)?|collect(?:ing|ed)?|load(?:ing|ed)?|` +
 		`sav(?:e|ing|ed)|send(?:ing|s)?|post(?:ing|ed)?|investigat(?:e|ing|ed)|` +
-		`retriev(?:e|ing|ed)|pars(?:e|ing|ed)|grab(?:bing)?` +
+		`retriev(?:e|ing|ed)|pars(?:e|ing|ed)|grab(?:bing)?|` +
+		`execut(?:e|ing|ed)|count(?:ing|ed|s)?|compar(?:e|ing|ed)|` +
+		`analy[sz](?:e|ing|ed)|print(?:ing|ed)?|deploy(?:ing|ed)?|` +
+		`compil(?:e|ing|ed)|verif(?:y|ying|ied)` +
 		`)\b`)
 
 // toolNarrationStartBy matches "start by" and "begin by".
@@ -135,7 +138,8 @@ var toolNarrationGerund = regexp.MustCompile(
 		`installing|building|testing|using|calling|invoking|querying|` +
 		`digging|walking|reviewing|auditing|mapping|orienting|surveying|probing|` +
 		`locating|tracing|gathering|collecting|loading|saving|sending|posting|` +
-		`investigating|starting|beginning)\b`)
+		`investigating|starting|beginning|parsing|retrieving|executing|` +
+		`counting|comparing|analyzing|printing|deploying|compiling|verifying)\b`)
 
 // toolNarrationMainVerb matches the verb of a sentence whose subject is the
 // gerund.
@@ -150,7 +154,9 @@ var toolNarrationMainVerb = regexp.MustCompile(
 		`returned|reports?|reported|indicates?|indicated|says?|said|` +
 		`suggests?|suggested|seems?|appeared|appears?|looks?|looked|` +
 		`pass(?:es|ed)?|worked?|works?|land(?:s|ed)?|ended?|finished?|` +
-		`came|came\s+up|survives?|survived|failed?|succeeded?)\b`)
+		`came|came\s+up|survives?|survived|failed?|succeeded?|` +
+		`is|are|was|were|has|have|includes?|included|requires?|required|` +
+		`exposes?|exposed|needs?|needed)\b`)
 
 // toolNarrationPurpose matches a purpose clause.
 //
@@ -179,7 +185,9 @@ var toolNarrationClaim = regexp.MustCompile(
 	`(?i)\b(?:is|are|was|were|has|have|had|contains?|returns?|shows?|means?|` +
 		`works?|needs?|requires?|lists?|provides?|supports?|handles?|` +
 		`makes?|takes?|gives?|yields?|reveals?|passes?|failed|` +
-		`costs?|depends?|includes?|consists?|exists?|happens?)\b`)
+		`costs?|depends?|includes?|consists?|exists?|happens?|` +
+		`found|confirmed|reported|succeeded|discovered|detected|` +
+		`counted|verified|passed|turned\s+up|exposes?)\b`)
 
 // toolNarrationLeadIns are the openings that are not part of the promise.
 //
@@ -207,6 +215,8 @@ func toolNarrationStripPrefix(text string) string {
 			trimmed = strings.TrimSpace(trimmed[2:])
 		case strings.HasPrefix(trimmed, "> "):
 			trimmed = strings.TrimSpace(trimmed[2:])
+		case strings.HasPrefix(trimmed, "```"):
+			trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, "```"))
 		case strings.HasPrefix(trimmed, "**"):
 			trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, "**"))
 		default:
@@ -263,6 +273,11 @@ func toolNarrationOnly(prose string) bool {
 	}
 
 	stripped := toolNarrationStripLeadIn(head)
+	// A lead-in that is its own sentence ("Okay. I'll check the logs.")
+	// promises in the NEXT sentence; the head alone carries nothing.
+	if stripped == "" && rest != "" {
+		return toolNarrationOnly(rest)
+	}
 	if match := toolNarrationPromiseFrame.FindStringIndex(stripped); match != nil {
 		if toolNarrationActionFollows(stripped[match[1]:]) {
 			return true
@@ -283,12 +298,21 @@ func toolNarrationGerundPromise(text string) bool {
 	if !toolNarrationGerund.MatchString(text) {
 		return false
 	}
-	// A purpose clause, or the model's own intent, makes it a promise. It is
-	// checked FIRST because a purpose clause carries its own verb ("to FIND
-	// the router"), and a bare verb scan would read that as the sentence's
-	// main verb and mistake the promise for a delivery.
-	if toolNarrationPurpose.MatchString(text) ||
-		strings.Contains(strings.ToLower(text), "myself") ||
+	// A colon or dash after the gerund carries the finding itself:
+	// "Listing the files: 12 handler files" delivered, it did not promise.
+	if strings.Contains(text, ":") || strings.Contains(text, " - ") {
+		return false
+	}
+	// A purpose clause makes it a promise — unless a main verb follows the
+	// purpose, which means the sentence delivered after all: "Reading the
+	// file to understand the routing SHOWS the answer is 42" reported.
+	// Only the text after the purpose is scanned, because the purpose
+	// carries its own verb ("to FIND the router") and a bare scan would
+	// read that as the sentence's main verb.
+	if loc := toolNarrationPurpose.FindStringIndex(text); loc != nil {
+		return !toolNarrationMainVerb.MatchString(text[loc[1]:])
+	}
+	if strings.Contains(strings.ToLower(text), "myself") ||
 		toolNarrationStartBy.MatchString(text) {
 		return true
 	}
@@ -296,6 +320,11 @@ func toolNarrationGerundPromise(text string) bool {
 	// finding: "Reading the logs shows three errors" reported.
 	return !toolNarrationMainVerb.MatchString(text)
 }
+
+// toolNarrationAdverb matches the filler that can sit between a promise
+// frame and its verb.
+var toolNarrationAdverb = regexp.MustCompile(
+	`(?i)^(?:now|quickly|first|just|then|next|finally|briefly|go ahead and)\s+`)
 
 // toolNarrationActionFollows reports whether the text right after a promise
 // frame names the action.
@@ -305,6 +334,15 @@ func toolNarrationGerundPromise(text string) bool {
 // second one is a finished answer.
 func toolNarrationActionFollows(text string) bool {
 	rest := strings.TrimSpace(text)
+	// An adverb between the frame and the verb does not change the promise:
+	// "I'll now check the logs" acts exactly like "I'll check the logs".
+	for {
+		loc := toolNarrationAdverb.FindStringIndex(rest)
+		if loc == nil {
+			break
+		}
+		rest = strings.TrimSpace(rest[loc[1]:])
+	}
 	if rest == "" {
 		return false
 	}

@@ -60,17 +60,27 @@ func TestToolNarrationOnlyLeavesRealAnswersAlone(t *testing.T) {
 		// turn, so the promise was only the preamble of that answer.
 		"I'll check the API. It returns 200.",
 		"I'll check the logs. The build passes.",
-		// A gerund that is the SUBJECT of a sentence: the sentence has a
-		// main verb and it delivered the finding.
-		"Reading the file now shows the answer is 42.",
-		"Running the suite now shows the build passes.",
-		"Loading the index now reveals 12 handler files.",
-		"Searching the repo now finds two call sites.",
-		"Listing the directory now shows 12 files.",
-		"Opening the config now reveals the port is 3177.",
-		"Gathering the logs now yields three errors.",
-		"Testing the build now passes.",
 		"Searching for the symbol turned up two call sites.",
+		// A gerund subject with a copula or a plain main verb delivered.
+		"Reading the file has 42 lines.",
+		"Reading the config is straightforward.",
+		"Listing the files includes 12 entries.",
+		"Searching the repo requires two passes.",
+		"Opening the config exposes the port.",
+		// A purpose clause does not hide a main verb after it.
+		"Reading the file to understand the routing shows the answer is 42.",
+		"Searching for the symbol to find the router turned up two call sites.",
+		"Running the tests to verify the build passes.",
+		// A gerund followed by a colon or dash carries its finding.
+		"Listing the files: 12 handler files.",
+		"Reading the config: port 3177.",
+		"Reading the file - 42 lines.",
+		// A promise followed by a past-tense delivery.
+		"I'll check the logs. Three errors found.",
+		"I'll check the logs. I found three errors.",
+		"I'll run the tests. All passed.",
+		"I'll run the build. It succeeded.",
+		"I'll check the logs. Discovered three errors.",
 		// A delivered answer that opens with a promise frame and states a
 		// finding with a purpose clause: "I'll read the config to confirm"
 		// is the intent, and "I read the config to confirm" is the delivery.
@@ -126,6 +136,28 @@ func TestToolNarrationOnlyCatchesRealPromises(t *testing.T) {
 		"Starting by orienting myself in the repository.",
 		// A promise whose purpose clause names the action.
 		"I'll read the config to confirm the port.",
+		// An adverb between the frame and the verb.
+		"I'll now check the logs.",
+		"I'll quickly verify the build.",
+		"I'll first look at the entry point.",
+		"Let me now check the config.",
+		"I'll just check the logs.",
+		"I'll go ahead and check the logs.",
+		// A lead-in that is its own sentence.
+		"Okay. I'll check the logs.",
+		"Sure. Let me look at the entry point.",
+		"Got it. I'll run the tests.",
+		// Action verbs beyond the original list.
+		"I'll execute the query.",
+		"I'll count the lines.",
+		"I'll compare the two files.",
+		"I'll analyze the output.",
+		"I'll compile the project.",
+		// Gerunds beyond the original list.
+		"Parsing the config to understand the format.",
+		"Retrieving the record to see what it holds.",
+		// A code fence in front of the promise.
+		"```\nI'll read the entry point.\n```",
 	}
 	for _, promise := range promises {
 		if !toolNarrationOnly(promise) {
