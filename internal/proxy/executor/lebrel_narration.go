@@ -1,0 +1,101 @@
+package executor
+
+import (
+	"fmt"
+	"strings"
+
+	"axonrouter/proxy/internal/lebrel"
+	"axonrouter/proxy/internal/log"
+)
+
+// lebrelRepromptInstruction is the instruction the retry carries.
+//
+// It names the tools the client declared, so the model does not have to
+// pick a name that does not exist, and it says plainly that the reply must
+// BE the call: what went wrong is that the reply was a promise instead of
+// the action.
+//
+// The last sentence is the way out. A model that believes the request needs
+// no tool data says so in plain text, and the retry then carries no call and
+// the client keeps its original answer — so the instruction cannot push a
+// finished answer into a call that was never needed.
+func lebrelRepromptInstruction(tools []deepSeekToolSpec) string {
+	names := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		if tool.Function.Name != "" {
+			names = append(names, tool.Function.Name)
+		}
+	}
+	var b strings.Builder
+	b.WriteString("Your previous reply was only a promise: it announced what you were about to do and made no tool call, ")
+	b.WriteString("so nothing was read, listed, searched or executed and the task cannot continue. Do it now. ")
+	b.WriteString("Your reply must be a single JSON object and nothing else, exactly in this shape: ")
+	b.WriteString(`{"name": "<tool name>", "arguments": {<arguments matching that tool's parameters>}}`)
+	b.WriteString(". ")
+	if len(names) > 0 {
+		b.WriteString("Call one of the tools you were given: ")
+		b.WriteString(strings.Join(names, ", "))
+		b.WriteString(". ")
+	}
+	b.WriteString("No prose, no plan, no explanation, no code fence — the JSON object alone is the reply. ")
+	b.WriteString("If the request can be answered without any tool data at all, answer it in plain text instead.")
+	return b.String()
+}
+
+// lebrelTurnFunc runs one upstream turn.
+type lebrelTurnFunc func(messages []lebrel.Message) (*lebrelNativeChat, error)
+
+// lebrelRunWithReprompt runs the turn and reprompts it once when the answer
+// is narration only.
+//
+// The retry is a real upstream turn, and it is spent through the same pool
+// and the same account bookkeeping as the first one — so the daily allowance
+// is charged for it honestly.
+//
+// The retry never costs the client its answer: a retry that fails, or that
+// narrates again, leaves the original answer as the answer.
+func lebrelRunWithReprompt(run lebrelTurnFunc, messages []lebrel.Message, tools []deepSeekToolSpec) (*lebrelNativeChat, error) {
+	first, err := run(messages)
+	if err != nil {
+		return nil, err
+	}
+	if first == nil {
+		return nil, fmt.Errorf("lebrel: the upstream produced no answer")
+	}
+	// A request without tools cannot be narration: there is nothing to
+	// promise and nothing to call.
+	if len(tools) == 0 {
+		return first, nil
+	}
+	prose, calls := lebrelToolCalls(first.text, tools)
+	if len(calls) > 0 || !toolNarrationOnly(prose) {
+		return first, nil
+	}
+
+	// The retry: the same conversation, plus the instruction the first
+	// answer ignored.
+	retryMessages := make([]lebrel.Message, 0, len(messages)+1)
+	retryMessages = append(retryMessages, messages...)
+	retryMessages = append(retryMessages, lebrel.Message{
+		Role:    "user",
+		Content: lebrelRepromptInstruction(tools),
+	})
+	retry, err := run(retryMessages)
+	if err != nil {
+		// The retry failed — the pool ran out of turns, the upstream
+		// refused the account. The original answer is still an answer, so
+		// the client gets it.
+		log.Warn("lebrel", "the narration retry failed", "error", err)
+		return first, nil
+	}
+	if retry == nil {
+		return first, nil
+	}
+	_, retryCalls := lebrelToolCalls(retry.text, tools)
+	if len(retryCalls) == 0 {
+		// The model narrated again. The original answer is what the client
+		// gets: a second turn of the allowance buys nothing.
+		return first, nil
+	}
+	return retry, nil
+}
