@@ -244,30 +244,75 @@ func toolNarrationDigits(text string) bool {
 }
 
 // toolNarrationDelivers reports whether the text after a promise states a
-// finding.
+// finding in the same sentence.
 //
-// A claim counts only when it is NOT the tail of a purpose phrase. "I'll
-// search for the model list to confirm it" promises: the "confirm" names
-// the purpose, and "it" carries no finding. "I'll read the config to confirm
-// the port is 3177" delivered: the purpose is followed by the port.
+// The claim has to sit in a clause that ASSERTS. A claim inside a
+// subordinate clause is the thing the promise is about, not a delivery:
+// "I'll check if the port is open", "I'll read the file that contains the
+// config" and "I'll search for where the handler is defined" all promise,
+// however many claim verbs they carry. Scanning the whole sentence for a
+// claim verb reads every one of those as delivered and leaves the promise
+// unretried.
 //
-// So a purpose phrase is cut off before the claim is looked for, and what
-// remains has to assert a state on its own.
+// So a delivery is one of two shapes:
+//
+//   - a clause after a conjunction or a separator that asserts on its own:
+//     "I'll check the API and it returns 200", "I'll check the config, the
+//     port is 3177";
+//   - the tail of a purpose phrase, when the tail asserts rather than asks:
+//     "I'll read the config to confirm the port is 3177" delivered, "I'll
+//     search for the model list to confirm it" promised ("it" carries no
+//     finding) and "I'll read the config to confirm whether the port is
+//     3177" promised (the tail is a question, not a finding).
 func toolNarrationDelivers(text string) bool {
-	rest := text
-	if idx := toolNarrationPurpose.FindStringIndex(rest); idx != nil {
-		// The purpose phrase and its own verb are not a finding. The text
-		// after them is: "the port is 3177" is, "it" is not.
-		rest = rest[idx[1]:]
-		if idx := toolNarrationPurposeVerb.FindStringIndex(rest); idx != nil {
-			rest = rest[idx[1]:]
+	// A clause after a conjunction or separator. The first segment is the
+	// promise itself and is never the delivery.
+	segments := toolNarrationClauseSplit.Split(text, -1)
+	for _, segment := range segments[1:] {
+		if toolNarrationClauseAsserts(segment) {
+			return true
 		}
 	}
-	rest = strings.TrimSpace(rest)
-	if rest == "" {
+	// The tail of a purpose phrase.
+	if idx := toolNarrationPurpose.FindStringIndex(text); idx != nil {
+		// The purpose phrase and its own verb are not a finding. The text
+		// after them is: "the port is 3177" is, "it" is not. The verb is
+		// still there after "in order to", so it is cut here too.
+		rest := strings.TrimSpace(text[idx[1]:])
+		if loc := toolNarrationPurposeVerb.FindStringIndex(rest); loc != nil {
+			rest = rest[loc[1]:]
+		}
+		return toolNarrationClauseAsserts(rest)
+	}
+	return false
+}
+
+// toolNarrationClauseSplit splits a sentence at the joints where a second
+// clause can begin: a conjunction, a comma, a semicolon, a colon, a dash.
+var toolNarrationClauseSplit = regexp.MustCompile(
+	`(?i)\b(?:and|but)\b|[,;:]|\s[-—–]\s`)
+
+// toolNarrationSubordinate matches the words that open a subordinate clause.
+//
+// A claim after one of these is inside the clause the promise names — the
+// question it will answer, the thing it will read — and asserts nothing yet.
+var toolNarrationSubordinate = regexp.MustCompile(
+	`(?i)\b(?:if|whether|what|where|when|why|how|which|who|whom|whose|that)\b`)
+
+// toolNarrationClauseAsserts reports whether a clause states a finding: a
+// claim verb with a subject in front of it, and no subordinate opener
+// between the start of the clause and the claim.
+func toolNarrationClauseAsserts(clause string) bool {
+	clause = strings.TrimSpace(clause)
+	loc := toolNarrationClaim.FindStringIndex(clause)
+	if loc == nil {
 		return false
 	}
-	return toolNarrationClaim.MatchString(rest)
+	subject := strings.TrimSpace(clause[:loc[0]])
+	if subject == "" {
+		return false
+	}
+	return !toolNarrationSubordinate.MatchString(subject)
 }
 
 // toolNarrationPurposeVerb matches the verb of a purpose phrase.
