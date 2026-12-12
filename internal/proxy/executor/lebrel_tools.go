@@ -37,11 +37,25 @@ func lebrelInjectTools(messages []lebrel.Message, tools []deepSeekToolSpec) []le
 // lebrelToolCalls recovers tool calls from the model's answer and returns
 // the prose with every DSML block stripped. Raw DSML never reaches clients.
 func lebrelToolCalls(text string, tools []deepSeekToolSpec) (string, []map[string]any) {
-	if !deepSeekHasDSML(text) {
+	if len(tools) == 0 {
+		if deepSeekHasDSML(text) {
+			return strings.TrimSpace(deepSeekStripDSML(text)), nil
+		}
 		return text, nil
 	}
-	prose := strings.TrimSpace(deepSeekStripDSML(text))
-	calls := deepSeekExtractDSML(text, tools)
+	// Both dialects: DSML invokes and the JSON-object convention the tool
+	// prompt teaches. The live model uses the JSON form.
+	calls := deepSeekExtractToolCalls(text, tools)
+	prose := text
+	if deepSeekHasDSML(prose) {
+		prose = deepSeekStripDSML(prose)
+	}
+	for _, call := range calls {
+		if call.Raw != "" {
+			prose = strings.Replace(prose, call.Raw, "", 1)
+		}
+	}
+	prose = strings.TrimSpace(prose)
 	if len(calls) == 0 {
 		return prose, nil
 	}
