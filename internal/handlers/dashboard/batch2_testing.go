@@ -4,6 +4,7 @@ import (
 	json "encoding/json/v2"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -213,31 +214,39 @@ func (h *DashboardHandler) HandleTestConnectionModels(w http.ResponseWriter, r *
 // FREE_PROVIDERS / OAUTH_PROVIDERS / APIKEY_PROVIDERS constants: a provider
 // is "free" when its registry entry is in the free category, "oauth" /
 // "apikey" by its registry auth type.
+//
+// The returned value is a taxonomy kind, never a stored spelling: a legacy
+// row saying "cookie" is a session, and a row saying "access_token" is an
+// OAuth grant. The taxonomy has no separate "compatible" kind on purpose —
+// a custom compatible endpoint carries an API key, so it reads as "apikey".
 func getAuthGroup(c *models.ProviderConnection) string {
 	canonical := providers.ResolveAlias(c.Provider)
 	meta, hasMeta := providers.ProviderRegistry[canonical]
 	isFree := hasMeta && (meta.Category == providers.CategoryFree || meta.NoAuth)
-	if c.AuthType != "" {
-		if c.AuthType == "oauth" {
+	if strings.TrimSpace(c.AuthType) != "" {
+		kind := providers.NormalizeAuthType(c.AuthType)
+		if kind == providers.AuthTypeOAuth {
 			if isFree {
-				return "free"
+				return providers.AuthTypeFree
 			}
-			return "oauth"
+			return providers.AuthTypeOAuth
 		}
-		return c.AuthType
+		return kind
 	}
-	switch {
-	case isFree:
-		return "free"
-	case hasMeta && meta.AuthType == "oauth":
-		return "oauth"
-	case hasMeta && meta.AuthType == "apikey":
-		return "apikey"
-	case providers.IsCustomCompatible(canonical):
-		return "compatible"
-	default:
-		return "apikey"
+	if isFree {
+		return providers.AuthTypeFree
 	}
+	if hasMeta {
+		// The registry's own spelling is normalized too: "none" is the free
+		// kind, "sessions" a web session.
+		switch kind := providers.NormalizeAuthType(meta.AuthType); kind {
+		case providers.AuthTypeOAuth, providers.AuthTypeSessions, providers.AuthTypeAPIKey, providers.AuthTypeFree:
+			return kind
+		}
+	}
+	// A custom compatible endpoint carries an API key, so it reads as one:
+	// the taxonomy has no separate "compatible" kind.
+	return providers.AuthTypeAPIKey
 }
 
 func (h *DashboardHandler) HandleTestBatch(w http.ResponseWriter, r *http.Request) {
@@ -273,7 +282,7 @@ func (h *DashboardHandler) HandleTestBatch(w http.ResponseWriter, r *http.Reques
 		}
 		conns = oauthConns
 	case body.Mode == "free" || body.Mode == "apikey" ||
-		body.Mode == "compatible" || body.Mode == "all":
+		body.Mode == "sessions" || body.Mode == "compatible" || body.Mode == "all":
 		all, listErr := h.Repo.GetProviderConnections("", true)
 		if listErr != nil {
 			handlerutil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "Batch test failed"})
@@ -292,7 +301,7 @@ func (h *DashboardHandler) HandleTestBatch(w http.ResponseWriter, r *http.Reques
 		}
 	default:
 		handlerutil.WriteJSON(w, http.StatusBadRequest, map[string]any{
-			"error": "Invalid mode. Use: provider, oauth, free, apikey, compatible, all",
+			"error": "Invalid mode. Use: provider, oauth, free, apikey, sessions, compatible, all",
 		})
 		return
 	}
@@ -319,8 +328,11 @@ func (h *DashboardHandler) HandleTestBatch(w http.ResponseWriter, r *http.Reques
 		latency := time.Since(start).Milliseconds()
 		// The persisted probe verdict is AxonRouter's saveTestResult step.
 		h.persistProbeResult(conn, rawData, outcome)
-		authType := conn.AuthType
-		if authType == "" {
+		// The reported authType is a taxonomy kind, so a row stored as
+		// "cookie" or "access_token" is reported the same way every other
+		// surface reports it.
+		authType := providers.NormalizeAuthType(conn.AuthType)
+		if strings.TrimSpace(conn.AuthType) == "" {
 			authType = getAuthGroup(conn)
 		}
 		item := batchResult{

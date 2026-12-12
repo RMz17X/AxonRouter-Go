@@ -7,14 +7,15 @@ import (
 
 func TestClassifyLebrel(t *testing.T) {
 	tests := []struct {
-		name       string
-		status     int
-		body       string
-		wantOK     bool
-		wantDeact  bool
-		wantScoped bool
-		wantFB     bool
-		wantCoolMS int
+		name        string
+		status      int
+		body        string
+		wantOK      bool
+		wantDeact   bool
+		wantScoped  bool
+		wantExhaust bool
+		wantFB      bool
+		wantCoolMS  int
 	}{
 		{
 			name:       "a model the free endpoint does not carry parks the model, never the account",
@@ -35,22 +36,20 @@ func TestClassifyLebrel(t *testing.T) {
 			wantCoolMS: 60 * 1000,
 		},
 		{
-			name:       "an exhausted account pool parks the model until the daily reset",
-			status:     http.StatusBadGateway,
-			body:       `{"error":{"code":"all_accounts_exhausted","message":"all lebrel accounts are exhausted"}}`,
-			wantOK:     true,
-			wantScoped: true,
-			wantFB:     true,
-			wantCoolMS: 60 * 60 * 1000,
+			name:        "an exhausted account parks the ACCOUNT until the daily reset",
+			status:      http.StatusBadGateway,
+			body:        `{"error":{"code":"all_accounts_exhausted","message":"all lebrel accounts are exhausted"}}`,
+			wantOK:      true,
+			wantExhaust: true,
+			wantFB:      true,
 		},
 		{
-			name:       "a spent picture allowance parks the model until the daily reset",
-			status:     http.StatusBadGateway,
-			body:       `{"error":{"code":"pictures_day_used","message":"all lebrel accounts are out of pictures; the free allowance resets at 00:00 UTC"}}`,
-			wantOK:     true,
-			wantScoped: true,
-			wantFB:     true,
-			wantCoolMS: 60 * 60 * 1000,
+			name:        "a spent picture allowance parks the account until the daily reset",
+			status:      http.StatusBadGateway,
+			body:        `{"error":{"code":"pictures_day_used","message":"all lebrel accounts are out of pictures; the free allowance resets at 00:00 UTC"}}`,
+			wantOK:      true,
+			wantExhaust: true,
+			wantFB:      true,
 		},
 		{
 			name:      "a refused bridge key retires the connection",
@@ -100,11 +99,22 @@ func TestClassifyLebrel(t *testing.T) {
 			if cls.ModelScoped != tt.wantScoped {
 				t.Errorf("ModelScoped = %v, want %v", cls.ModelScoped, tt.wantScoped)
 			}
+			if cls.Exhausted != tt.wantExhaust {
+				t.Errorf("Exhausted = %v, want %v", cls.Exhausted, tt.wantExhaust)
+			}
 			if cls.ShouldFallback != tt.wantFB {
 				t.Errorf("ShouldFallback = %v, want %v", cls.ShouldFallback, tt.wantFB)
 			}
-			if cls.CooldownMs != tt.wantCoolMS {
+			if tt.wantCoolMS != 0 && cls.CooldownMs != tt.wantCoolMS {
 				t.Errorf("CooldownMs = %d, want %d", cls.CooldownMs, tt.wantCoolMS)
+			}
+			// The daily-reset park runs to the next UTC midnight, so it is
+			// a computed instant and not a fixed hour. The bound is what
+			// matters: it must cover the rest of the day and no more.
+			if tt.wantExhaust {
+				if cls.CooldownMs <= 0 || cls.CooldownMs > 24*60*60*1000 {
+					t.Errorf("the daily-reset cooldown = %d ms, want a value within the day", cls.CooldownMs)
+				}
 			}
 		})
 	}

@@ -10,6 +10,7 @@ import (
 
 	"axonrouter/proxy/internal/handlers/chat"
 	"axonrouter/proxy/internal/handlerutil"
+	"axonrouter/proxy/internal/models"
 	"axonrouter/proxy/internal/providers"
 	"axonrouter/proxy/internal/proxy"
 	"axonrouter/proxy/internal/proxy/executor"
@@ -40,22 +41,18 @@ func isImageEndpoint(endpoint string) bool {
 //
 // It reports whether it handled the request. `false` means the request belongs
 // to the bridge path and the caller must fall through to the generic forward.
+//
+// The ROTATION mirrors the antigravity image lane: the accounts are rows now,
+// and one row is one session account, so a request that the account cannot
+// answer must roll to the next account instead of failing. The loop excludes
+// the row it just tried, so a broken account is visited once per request and
+// the next account serves.
 func (h *MediaHandler) handleLebrelImage(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo, endpoint string) (bool, error) {
 	if modelInfo == nil {
 		return false, nil
 	}
 	provider := providers.ResolveAlias(modelInfo.Provider)
 	if provider != providers.LebrelID {
-		return false, nil
-	}
-	conn, connData, err := h.ChatH.GetBestConnectionWithContext(r.Context(), provider, modelInfo.ConnectionID, nil, modelInfo.Model)
-	if err != nil || conn == nil || connData == nil {
-		// No connection at all: leave the diagnosis to the generic path,
-		// which reports the missing connection the way it always has.
-		return false, nil
-	}
-	if !executor.NativeLebrelEnabled(connData.ProviderSpecificData) {
-		// A bridge connection: the generic forward serves it untouched.
 		return false, nil
 	}
 	// The upstream's free picture endpoint generates from a prompt only; it
@@ -87,14 +84,74 @@ func (h *MediaHandler) handleLebrelImage(w http.ResponseWriter, r *http.Request,
 		n = 4
 	}
 
+	// The pinned account travels through modelInfo; the direct path reads it
+	// from the request header, exactly like the antigravity lane.
+	pinned := modelInfo.ConnectionID
+	if pinned == "" {
+		pinned = lebrelImagePinnedConnectionID(r)
+	}
+	usePinned := pinned != ""
+
+	var excludeIDs []string
+	var lastErr error
+	for {
+		conn, connData, err := h.ChatH.GetBestConnectionWithContext(r.Context(), provider, pinned, excludeIDs, modelInfo.Model)
+		if err != nil || conn == nil || connData == nil {
+			if lastErr != nil {
+				return true, lastErr
+			}
+			// No connection at all: leave the diagnosis to the generic
+			// path, which reports the missing connection the way it always
+			// has.
+			return false, nil
+		}
+		if !executor.NativeLebrelEnabled(connData.ProviderSpecificData) {
+			// A bridge connection: the generic forward serves it untouched.
+			return false, nil
+		}
+		attemptErr := h.tryLebrelImageConn(w, r, conn, connData, req.Prompt, req.Size, req.Seed, n)
+		if attemptErr == nil {
+			return true, nil
+		}
+		lastErr = attemptErr
+		if usePinned {
+			// A pinned account is pinned: the caller asked for that
+			// account, so the request fails rather than being served by
+			// another one.
+			return true, lastErr
+		}
+		excludeIDs = append(excludeIDs, conn.ID)
+	}
+}
+
+// lebrelImagePinnedConnectionID reads the pinned account from the request
+// headers.
+func lebrelImagePinnedConnectionID(r *http.Request) string {
+	if id := r.Header.Get("x-connection-id"); id != "" {
+		return id
+	}
+	return r.Header.Get("x-provider-connection-id")
+}
+
+// tryLebrelImageConn generates the pictures on one account and writes the
+// answer.
+//
+// The account's picture allowance is separate from its chat allowance: an
+// account with no pictures left can still serve its full 20 chat turns. So
+// the rotation that failed on a chat turn does not apply here — the
+// executor's own picture rotation picks the account that still has pictures
+// left.
+func (h *MediaHandler) tryLebrelImageConn(w http.ResponseWriter, r *http.Request,
+	conn *models.ProviderConnection, connData *chat.ConnectionData,
+	prompt, size string, seed, n int) error {
 	client, err := h.ChatH.GetClientForConnection(connData)
 	if err != nil {
-		return true, err
+		return err
 	}
 	execReq := &executor.Request{
 		Ctx:          r.Context(),
 		Client:       client,
-		Provider:     provider,
+		Provider:     providers.LebrelID,
 		ConnectionID: conn.ID,
 		ConnData:     connData.ProviderSpecificData,
 	}
@@ -104,9 +161,9 @@ func (h *MediaHandler) handleLebrelImage(w http.ResponseWriter, r *http.Request,
 
 	data := make([]map[string]any, 0, n)
 	for i := 0; i < n; i++ {
-		result, err := executor.GenerateLebrelImage(execReq, req.Prompt, req.Size, req.Seed)
+		result, err := executor.GenerateLebrelImage(execReq, prompt, size, seed)
 		if err != nil {
-			return true, executor.LebrelImageUpstreamError(err)
+			return executor.LebrelImageUpstreamError(err)
 		}
 		entry := map[string]any{"b64_json": result.B64}
 		if result.Mime != "" {
@@ -129,10 +186,10 @@ func (h *MediaHandler) handleLebrelImage(w http.ResponseWriter, r *http.Request,
 	w.WriteHeader(http.StatusOK)
 	out, err := json.Marshal(map[string]any{"created": time.Now().Unix(), "data": data})
 	if err != nil {
-		return true, err
+		return err
 	}
 	_, _ = w.Write(out)
-	return true, nil
+	return nil
 }
 
 // writeLebrelImageError answers a picture-lane failure with the status and

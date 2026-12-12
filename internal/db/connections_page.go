@@ -81,8 +81,14 @@ func providerInClause(column string, values []string, args *[]any) string {
 func clientUsageWhere(f ClientUsagePageFilter, level int) (string, []any) {
 	var clauses []string
 	var args []any
+	// The OAuth predicate stays literal SQL because it runs in the database:
+	// applying the Go normalizer per row would mean pulling the page into
+	// memory and filtering there. The list is the oauth kind's stored
+	// spellings — the set providers.NormalizeAuthType maps onto the oauth
+	// kind — so a legacy row written as "access_token" still matches.
 	clauses = append(clauses, "("+providerInClause("provider", f.Supported, &args)+
-		" AND (authType = 'oauth' OR "+providerInClause("provider", f.APIKey, &args)+"))")
+		" AND (LOWER(authType) IN ('oauth','oauth2','access_token','accesstoken','refresh_token','token_oauth') OR "+
+		providerInClause("provider", f.APIKey, &args)+"))")
 	if level >= 1 && f.Provider != "" {
 		clauses = append(clauses, "provider = ?")
 		args = append(args, f.Provider)

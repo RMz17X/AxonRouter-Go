@@ -47,11 +47,13 @@ func lebrelImportPost(t *testing.T, h *DashboardHandler, body string) *httptest.
 
 // The import must produce a connection the native lane can actually use.
 //
-// The import writes the pool into providerSpecificData.lebrelAccounts, and
-// the chat path reads it back out of the connection row. Two things have to
-// survive that round trip for the lane to work at all: the session cookie
-// (the credential that spends the free allowance) and the turn counter (the
-// allowance itself).
+// The import writes ONE ROW PER ACCOUNT: the pool used to live in a single
+// row, and the dashboard showed that row as "1 connection" while the operator
+// owned two accounts. Every other provider's accounts have their own rows.
+//
+// Two things have to survive the round trip for the lane to work at all: the
+// session cookie (the credential that spends the free allowance) and the turn
+// counter (the allowance itself).
 func TestLebrelImportProducesAUsableNativeConnection(t *testing.T) {
 	repo, cleanup := setupLebrelImportDB(t)
 	defer cleanup()
@@ -75,47 +77,55 @@ func TestLebrelImportProducesAUsableNativeConnection(t *testing.T) {
 		t.Errorf("the import counted %d accounts, want 2", resp.Accounts)
 	}
 
-	// The row must read back as a native connection: the mode is read off
-	// the connection, so this is what decides which lane serves it.
-	conn, err := repo.GetProviderConnectionByID(resp.ID)
-	if err != nil || conn == nil {
-		t.Fatalf("the imported connection is not in the database: %v", err)
-	}
-	// The chat path decodes the row into the same shape the dashboard
-	// wrote, so the test reads it the way the chat path does.
-	var connData struct {
-		ProviderSpecificData map[string]any `json:"providerSpecificData"`
-	}
-	if err := json.Unmarshal([]byte(conn.Data), &connData); err != nil {
-		t.Fatalf("decode the connection data: %v", err)
-	}
-	rawAccounts, ok := connData.ProviderSpecificData["lebrelAccounts"].([]any)
-	if !ok {
-		t.Fatalf("the connection carries no account pool: %v", connData.ProviderSpecificData)
-	}
-	if len(rawAccounts) != 2 {
-		t.Fatalf("the connection carries %d accounts, want 2", len(rawAccounts))
-	}
-
-	// The mode: the connection holds accounts, so it is the native lane.
-	psd := map[string]any{"lebrelAccounts": rawAccounts}
-	if !executor.NativeLebrelEnabled(psd) {
-		t.Fatal("the imported connection is not recognised as a native lebrel connection")
-	}
-
-	// The pool must read back with the credentials and the counter intact.
-	accounts, err := executor.LebrelAccountsFromConnData(psd)
+	// One row per account: the two accounts are two connections.
+	conns, err := repo.GetProviderConnections("lebrel", false)
 	if err != nil {
-		t.Fatalf("read the pool back: %v", err)
+		t.Fatalf("list the lebrel connections: %v", err)
 	}
-	if len(accounts) != 2 {
-		t.Fatalf("the pool read back %d accounts, want 2", len(accounts))
+	if len(conns) != 2 {
+		t.Fatalf("the import wrote %d connections, want 2 (one per account)", len(conns))
 	}
 	found := map[string]lebrelAccountFields{}
-	for _, account := range accounts {
-		found[account.Email] = lebrelAccountFields{
-			cookie: account.SessionCookie(),
-			turns:  account.TurnsUsed,
+	for _, conn := range conns {
+		// The row must read back as a native connection: the mode is read
+		// off the connection, so this is what decides which lane serves it.
+		// The auth type is the taxonomy's session kind, never "apikey".
+		if conn.AuthType != "sessions" {
+			t.Errorf("the row %q has authType %q, want %q", conn.ID, conn.AuthType, "sessions")
+		}
+		// The chat path decodes the row into the same shape the dashboard
+		// wrote, so the test reads it the way the chat path does.
+		var connData struct {
+			ProviderSpecificData map[string]any `json:"providerSpecificData"`
+		}
+		if err := json.Unmarshal([]byte(conn.Data), &connData); err != nil {
+			t.Fatalf("decode the connection data: %v", err)
+		}
+		rawAccounts, ok := connData.ProviderSpecificData["lebrelAccounts"].([]any)
+		if !ok {
+			t.Fatalf("the connection carries no account pool: %v", connData.ProviderSpecificData)
+		}
+		if len(rawAccounts) != 1 {
+			t.Fatalf("the row carries %d accounts, want 1", len(rawAccounts))
+		}
+
+		// The mode: the connection holds accounts, so it is the native lane.
+		psd := map[string]any{"lebrelAccounts": rawAccounts}
+		if !executor.NativeLebrelEnabled(psd) {
+			t.Fatal("the imported connection is not recognised as a native lebrel connection")
+		}
+
+		// The row must read back with the credentials and the counter intact.
+		accounts, err := executor.LebrelAccountsFromConnData(psd)
+		if err != nil {
+			t.Fatalf("read the pool back: %v", err)
+		}
+		if len(accounts) != 1 {
+			t.Fatalf("the row read back %d accounts, want 1", len(accounts))
+		}
+		found[accounts[0].Email] = lebrelAccountFields{
+			cookie: accounts[0].SessionCookie(),
+			turns:  accounts[0].TurnsUsed,
 		}
 	}
 	first, ok := found["a@example.com"]

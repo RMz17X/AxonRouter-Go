@@ -5,66 +5,86 @@ import (
 
 	"axonrouter/proxy/internal/lebrel"
 	"axonrouter/proxy/internal/models"
-	"axonrouter/proxy/internal/proxy/executor"
+	"axonrouter/proxy/internal/providers"
 )
 
-// The Lebrel pool's contribution to the provider stats.
+// The Lebrel session account behind one connection row.
 //
-// A native lebrel connection is a POOL of session accounts, not one
-// credential: one row carries thirty-five accounts, and each of them is
-// either working, out of turns, or dead.
+// A native lebrel connection used to be a POOL: one row carried every
+// session account, and the dashboard showed that row as "1 connection" while
+// the operator owned thirty-five accounts. Every other provider's accounts
+// are separate rows, and the selector, the rotation, the stats and the
+// badges all work on rows — so the accounts became rows.
 //
-// The dashboard-totals work counts those accounts rather than the row. This
-// file is the lebrel half of that: it reads the pool out of the row and
-// folds it into the counts, and it keeps a DEAD account out of the
-// connected count.
+// The row IS the account now. This file is the reading side of that: it
+// reads the account out of a row and renders the non-secret facts the
+// dashboard shows.
 //
-// The counts are counts: no account, no email, no cookie ever leaves this
-// file.
+// The counts are counts: no account, no email, no cookie ever leaves the
+// row it is stored in.
 
-// lebrelPoolAccounts reads a native connection's pool out of its row.
+// lebrelRowAccount reads the session account a native lebrel row carries, or
+// reports that the row is not a native account row.
 //
-// It returns nil for a connection that is not a native lebrel pool — a
-// bridge connection, or a row of another provider.
-func lebrelPoolAccounts(conn *models.ProviderConnection) []lebrel.Account {
-	if conn == nil || conn.Provider != "lebrel" || conn.Data == "" {
-		return nil
-	}
-	psd := dataMap(connDataMap(conn), "providerSpecificData")
-	if psd == nil {
-		return nil
-	}
-	accounts, err := executor.LebrelAccountsFromConnData(psd)
-	if err != nil {
-		return nil
-	}
-	return accounts
-}
-
-// lebrelPoolStats reads a native connection's pool as counts.
+// A row that carries no account is a BRIDGE connection — the operator runs it
+// themselves, with its own URL and key — and it is counted as the one
+// connection it is.
 //
-// The dead count is what keeps the dashboard honest: an account whose
-// session the upstream refused and whose renewal failed cannot serve, so
-// it is not connected.
-func lebrelPoolStats(conn *models.ProviderConnection, now time.Time) lebrel.PoolStats {
-	return lebrel.Stats(lebrelPoolAccounts(conn), now)
-}
-
-// lebrelPoolIsDead reports whether a native connection's pool holds no
-// account that can serve.
-//
-// A pool whose accounts are all dead is not a working connection, and the
-// stats must not count it as connected. A pool that is merely out of turns
-// is a different thing: it comes back at 00:00 UTC.
-func lebrelPoolIsDead(conn *models.ProviderConnection, now time.Time) bool {
-	accounts := lebrelPoolAccounts(conn)
+// A row that carries an account WITHOUT a session cookie is a native account
+// row whose account cannot serve: the caller decides what that means (the
+// stats path leaves it out of the account count, the status path calls it
+// unavailable).
+func lebrelRowAccount(conn *models.ProviderConnection) (lebrel.Account, bool) {
+	if conn == nil {
+		return lebrel.Account{}, false
+	}
+	if providers.ResolveAlias(conn.Provider) != providers.LebrelID {
+		return lebrel.Account{}, false
+	}
+	accounts := lebrelSyncStoredAccounts(conn)
 	if len(accounts) == 0 {
-		return false
+		return lebrel.Account{}, false
 	}
-	for i := range accounts {
-		if !accounts[i].IsDead() {
-			return false
+	return accounts[0], true
+}
+
+// lebrelRowSummary renders a native lebrel row's non-secret account facts.
+//
+// It is the sanitized payload's view of a session account: the address, how
+// much of today's allowance is spent, when the session was issued, whether
+// the account is dead, and when the allowance comes back.
+//
+// The account's CREDENTIALS are never read into the summary: the session
+// cookie, the password and the inference key stay in the row they are stored
+// in. The summary is built by the domain helper, which knows the difference.
+func lebrelRowSummary(psd map[string]any) (map[string]any, bool) {
+	accounts, err := lebrel.PoolAccountsFromConnData(psd)
+	if err != nil || len(accounts) == 0 {
+		return nil, false
+	}
+	summary := lebrel.AccountSummary(accounts[0], time.Now())
+	out := map[string]any{}
+	for _, field := range []string{
+		"email", "turnsUsed", "turnsLimit", "imagesUsed", "imagesLimit",
+		"day", "sessionUpdatedAt", "deadAt", "dead", "exhausted",
+		"imagesExhausted", "resetAt",
+	} {
+		if v, ok := summary[field]; ok {
+			out[field] = v
 		}
 	}
-	return true
+	return out, true
+}
+
+// lebrelRowStats reads a native lebrel row's account as counts.
+//
+// The dead count is what keeps the dashboard honest: an account whose session
+// the upstream refused and whose renewal failed cannot serve, so it is not
+// connected.
+func lebrelRowStats(conn *models.ProviderConnection, now time.Time) lebrel.PoolStats {
+	account, ok := lebrelRowAccount(conn)
+	if !ok {
+		return lebrel.PoolStats{}
+	}
+	return lebrel.Stats([]lebrel.Account{account}, now)
 }

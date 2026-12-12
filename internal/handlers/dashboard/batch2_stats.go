@@ -14,7 +14,6 @@ import (
 	"axonrouter/proxy/internal/lebrel"
 	"axonrouter/proxy/internal/models"
 	"axonrouter/proxy/internal/providers"
-	"axonrouter/proxy/internal/proxy/executor"
 )
 
 // GET /api/providers/stats — port of AxonRouter's providers/stats route +
@@ -165,13 +164,11 @@ func computeProviderSummaryStats(conns []*models.ProviderConnection) map[string]
 			continue
 		}
 		data := connDataMap(c)
-		// A lebrel row that is neither a native pool nor a bridge is a stale
-		// row left behind by an older shape of the provider: it can serve
-		// nothing, so counting it would inflate the provider's totals with an
-		// account that does not exist.
-		if lebrelStatsRowIsStale(c, data) {
-			continue
-		}
+		// The auth type is read through the taxonomy, so a legacy row's
+		// stored spelling ("cookie", "apikey", "") lands on the same bucket
+		// a fresh one does. The bucket key is the taxonomy's kind, so the
+		// dashboard's filters read the same names the backend writes.
+		authKind := providers.NormalizeAuthType(c.AuthType)
 		byAuth, ok := stats[c.Provider]
 		if !ok {
 			byAuth = map[string]*providerSummaryStat{}
@@ -179,32 +176,43 @@ func computeProviderSummaryStats(conns []*models.ProviderConnection) map[string]
 			disabled[c.Provider] = map[string]int{}
 			lastErrAt[c.Provider] = map[string]time.Time{}
 		}
-		stat, ok := byAuth[c.AuthType]
+		stat, ok := byAuth[authKind]
 		if !ok {
 			stat = &providerSummaryStat{}
-			byAuth[c.AuthType] = stat
+			byAuth[authKind] = stat
 		}
 		if stat.States == nil {
 			stat.States = map[string]int{}
 		}
 		if t, ok := dataTimeField(data, "lastErrorAt"); ok {
-			if cur, seen := lastErrAt[c.Provider][c.AuthType]; !seen || t.After(cur) {
-				lastErrAt[c.Provider][c.AuthType] = t
+			if cur, seen := lastErrAt[c.Provider][authKind]; !seen || t.After(cur) {
+				lastErrAt[c.Provider][authKind] = t
 				stat.LastErrorAt = data["lastErrorAt"]
 			}
 		}
-		// A native lebrel connection is a POOL: one row carries the session
-		// accounts, and the provider page must report those accounts rather
-		// than a single connection. Only the per-account counters are read, so
-		// the payload never carries an identity or a cookie.
-		if accounts, native := lebrelPoolAccountsForStats(c, data); native {
-			disabled[c.Provider][c.AuthType] += addLebrelPoolStats(stat, c, accounts, now)
+		// A native lebrel row is ONE session account: the pool used to live
+		// in a single row, and the row carried every account's counters.
+		// The accounts are rows now, so the row's own account decides
+		// whether it is connected, out of turns, or dead — the same
+		// verdict the pool made, one account at a time.
+		if account, native := lebrelRowAccount(c); native {
+			addLebrelAccountStat(stat, c, account, now)
+			if c.IsActive != 1 && account.HasSession() {
+				disabled[c.Provider][authKind]++
+			}
+			continue
+		}
+		// A lebrel row that carries neither an account nor a bridge URL can
+		// serve nothing: it was created by an older shape of the provider,
+		// and counting it would inflate the provider's totals with a
+		// connection that does not exist.
+		if lebrelStatsRowIsStale(c, data) {
 			continue
 		}
 		stat.Total++
 		stat.States[healthStateForConnection(c, data, now)]++
 		if c.IsActive != 1 {
-			disabled[c.Provider][c.AuthType]++
+			disabled[c.Provider][authKind]++
 			continue
 		}
 		cls := classifyConnection(c, now)
@@ -212,13 +220,6 @@ func computeProviderSummaryStats(conns []*models.ProviderConnection) map[string]
 		switch {
 		case cls.exhausted:
 			stat.Exhausted++
-		case lebrelPoolIsDead(c, now):
-			// A native lebrel pool whose accounts are all dead cannot
-			// serve. The rows are the accounts, so a pool of dead
-			// accounts is not a connected connection: counting it as
-			// one tells the operator a pool that answers nothing is a
-			// working pool.
-			stat.Error++
 		case cls.permanent || cls.accountLock || (!isAnti && cls.modelLock):
 			stat.Error++
 		default:
@@ -233,44 +234,19 @@ func computeProviderSummaryStats(conns []*models.ProviderConnection) map[string]
 	return stats
 }
 
-// lebrelPoolAccountsForStats reads a native lebrel connection's session
-// accounts, or reports that the row is not a native pool.
+// lebrelRowAccount reads the session account a native lebrel row carries,
+// or reports that the row is not a native account row.
 //
-// It mirrors the pool's own admission rule: an account without a session
-// cookie cannot spend the free allowance, so it never enters the pool and is
-// not counted here either. Only the accounts are returned — the credentials
-// stay in the connection row.
-func lebrelPoolAccountsForStats(c *models.ProviderConnection, data map[string]any) ([]lebrel.Account, bool) {
-	if providers.ResolveAlias(c.Provider) != providers.LebrelID {
-		return nil, false
-	}
-	psd := dataMap(data, "providerSpecificData")
-	if !executor.NativeLebrelEnabled(psd) {
-		return nil, false
-	}
-	accounts, err := executor.LebrelAccountsFromConnData(psd)
-	if err != nil {
-		// Native, but the pool cannot be read: report zero accounts rather
-		// than pretending the row is a single connection.
-		return nil, true
-	}
-	usable := make([]lebrel.Account, 0, len(accounts))
-	for i := range accounts {
-		if accounts[i].HasSession() {
-			usable = append(usable, accounts[i])
-		}
-	}
-	return usable, true
-}
+// It lives in lebrel_stats.go with the rest of the row reading.
 
 // lebrelStatsRowIsStale reports whether a lebrel row can serve nothing at all:
-// no native pool and no bridge URL. Such a row was created by an older shape
-// of the provider and must not add a phantom account to the totals.
+// no session account and no bridge URL. Such a row was created by an older
+// shape of the provider and must not add a phantom account to the totals.
+//
+// A bridge row is NOT stale: the operator runs it themselves and it is one
+// connection the provider really has.
 func lebrelStatsRowIsStale(c *models.ProviderConnection, data map[string]any) bool {
 	if providers.ResolveAlias(c.Provider) != providers.LebrelID {
-		return false
-	}
-	if executor.NativeLebrelEnabled(dataMap(data, "providerSpecificData")) {
 		return false
 	}
 	if strings.TrimSpace(dataStr(data, "baseUrl")) != "" {
@@ -279,38 +255,35 @@ func lebrelStatsRowIsStale(c *models.ProviderConnection, data map[string]any) bo
 	return strings.TrimSpace(dataStr(dataMap(data, "providerSpecificData"), "baseUrl")) == ""
 }
 
-// addLebrelPoolStats folds one native pool into the provider's stat.
+// addLebrelAccountStat folds one lebrel account row into the provider's stat.
 //
-// A pool's unit is the account, not the connection: total is every account the
-// pool would hold, connected is the accounts with turns left today (UTC), and
-// exhausted is the accounts that spent the 20-turn allowance. An inactive
-// connection takes its whole pool offline, which reads as disabled accounts.
-// It returns how many accounts it counted as disabled so the caller can fold
-// that into the provider's AllDisabled verdict.
-func addLebrelPoolStats(stat *providerSummaryStat, c *models.ProviderConnection, accounts []lebrel.Account, now time.Time) int {
-	if c.IsActive != 1 {
-		stat.Total += len(accounts)
-		stat.States["disabled"] += len(accounts)
-		return len(accounts)
+// The row IS the account, so the count is one either way. What differs is the
+// verdict: a dead account cannot serve until a fresher session arrives
+// through sync (it is an error, never connected), and an account that spent
+// its 20-turn allowance is out of turns until the daily reset.
+//
+// An account WITHOUT a session cookie cannot spend the allowance at all: the
+// rotation never admits it, so it is not counted as an account.
+func addLebrelAccountStat(stat *providerSummaryStat, c *models.ProviderConnection, account lebrel.Account, now time.Time) {
+	if !account.HasSession() {
+		return
 	}
-	for i := range accounts {
-		stat.Total++
-		if accounts[i].IsDead() {
-			// A dead account cannot serve until a fresher session
-			// arrives through sync: it is an error, never connected.
-			stat.Error++
-			stat.States["error"]++
-			continue
-		}
-		if accounts[i].Exhausted(now) {
-			stat.Exhausted++
-			stat.States["error"]++
-			continue
-		}
+	stat.Total++
+	if c.IsActive != 1 {
+		stat.States["disabled"]++
+		return
+	}
+	switch {
+	case account.IsDead():
+		stat.Error++
+		stat.States["error"]++
+	case account.Exhausted(now):
+		stat.Exhausted++
+		stat.States["error"]++
+	default:
 		stat.Connected++
 		stat.States["active"]++
 	}
-	return 0
 }
 
 // The summary is cached for 10 minutes like requested by operator;

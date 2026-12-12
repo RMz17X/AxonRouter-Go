@@ -9,6 +9,7 @@ import (
 
 	"axonrouter/proxy/internal/log"
 	"axonrouter/proxy/internal/models"
+	"axonrouter/proxy/internal/providers"
 )
 
 // CodeBuddy Intl identity backfill (fragment 977), porting upstream's
@@ -77,7 +78,7 @@ func (h *DashboardHandler) backfillCodebuddyIntlIdentity() {
 // the backfill's target set: codebuddy-intl, oauth, holding an access
 // token, and missing an email or displayName or still named "Account N".
 func backfillCodebuddyIntlConnection(h *DashboardHandler, conn *models.ProviderConnection) error {
-	if conn.AuthType != "oauth" {
+	if providers.NormalizeAuthType(conn.AuthType) != providers.AuthTypeOAuth {
 		return nil
 	}
 	var data struct {

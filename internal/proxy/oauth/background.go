@@ -89,7 +89,10 @@ func SelectConnectionsNeedingRefresh(conns []*models.ProviderConnection, now tim
 				continue
 			}
 		}
-		if !strings.EqualFold(strings.ReplaceAll(c.AuthType, "_", ""), "oauth") {
+		// Normalized, not literal: the same grant was stored as "oauth",
+		// "access_token" or "refresh_token" depending on the build that
+		// wrote the row, and only an OAuth grant can be refreshed.
+		if providers.NormalizeAuthType(c.AuthType) != providers.AuthTypeOAuth {
 			continue
 		}
 		if strings.TrimSpace(data.RefreshToken) == "" {
