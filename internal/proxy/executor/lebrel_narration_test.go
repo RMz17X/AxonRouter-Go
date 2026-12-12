@@ -239,3 +239,34 @@ func TestLebrelFirstTurnFailureIsReported(t *testing.T) {
 		t.Fatalf("upstream turns = %d, want 1 — a failed first turn is not retried", turns)
 	}
 }
+
+// A retry that cannot run costs the client nothing.
+//
+// The pool meters 20 turns per account per day, so the retry can find the
+// pool empty: the first turn spent the last turn of the last account. The
+// original answer is still an answer, and returning it is better than
+// turning a finished turn into a 502.
+func TestLebrelNarrationRetryOnAnEmptyPoolReturnsTheOriginal(t *testing.T) {
+	tools := []deepSeekToolSpec{lebrelTestTool("read_file")}
+	messages := []lebrel.Message{{Role: "user", Content: "read the entry point"}}
+
+	turns := 0
+	run := func([]lebrel.Message) (*lebrelNativeChat, error) {
+		turns++
+		if turns == 1 {
+			return &lebrelNativeChat{text: "I'll start by orienting myself in the repository."}, nil
+		}
+		return nil, lebrel.ErrAccountExhausted
+	}
+
+	chat, err := lebrelRunWithReprompt(run, messages, tools)
+	if err != nil {
+		t.Fatalf("lebrelRunWithReprompt() error = %v, want the original answer", err)
+	}
+	if chat == nil || chat.text == "" {
+		t.Fatal("the client got no answer")
+	}
+	if turns != 2 {
+		t.Fatalf("upstream turns = %d, want 2", turns)
+	}
+}
