@@ -5,6 +5,8 @@ import (
 	json "encoding/json/v2"
 	"strconv"
 	"strings"
+
+	"axonrouter/proxy/internal/toolconv"
 )
 
 // deepSeekDefaultMaxPromptChars bounds the rendered prompt, matching the
@@ -174,10 +176,7 @@ func deepSeekMessagesToPrompt(messages []deepSeekMessage, historyWindow int, tra
 			if resolved, ok := toolNames[message.ToolCallID]; ok && resolved != "" {
 				name = resolved
 			}
-			if name == "" {
-				name = "tool"
-			}
-			conversation = append(conversation, deepSeekTurnLine{role: "tool", text: "(" + name + ") " + text})
+			conversation = append(conversation, deepSeekTurnLine{role: "tool", text: toolconv.RenderResult(name, text)})
 		}
 	}
 
@@ -222,7 +221,11 @@ func deepSeekRenderTranscript(turns []deepSeekTurnLine) string {
 		case "assistant":
 			lines = append(lines, "Assistant: "+turn.text)
 		case "tool":
-			lines = append(lines, "Tool result "+turn.text)
+			// The tool line already carries its own label: it is the
+			// "Tool result" line the tool prompt names, and the label
+			// is spelled in one place for every lane that renders it
+			// (see internal/toolconv).
+			lines = append(lines, turn.text)
 		default:
 			lines = append(lines, "User: "+turn.text)
 		}
@@ -314,6 +317,10 @@ func resolveDeepSeekModelOptions(model string, body deepSeekRequestEnvelope) dee
 // already made a call is to read it back as text. Rendering it is what stops an
 // agent loop from repeating the same call every turn: without the line, the
 // replay shows a result with no cause and the model infers it never called.
+//
+// The spelling is shared with every other lane that carries tool calls as
+// prompt text (see internal/toolconv), so a model taught one convention
+// reads the other.
 func deepSeekRenderToolCalls(toolCalls jsontext.Value) string {
 	if len(toolCalls) == 0 {
 		return ""
@@ -322,21 +329,18 @@ func deepSeekRenderToolCalls(toolCalls jsontext.Value) string {
 	if err := json.Unmarshal(toolCalls, &calls); err != nil {
 		return ""
 	}
-	lines := make([]string, 0, len(calls))
+	rendered := make([]toolconv.Call, 0, len(calls))
 	for _, call := range calls {
 		if call.Function.Name == "" {
 			continue
 		}
-		line := "[called " + call.Function.Name
-		if call.Function.Arguments != "" {
-			line += " with " + call.Function.Arguments
-		}
-		lines = append(lines, line+"]")
+		rendered = append(rendered, toolconv.Call{
+			ID:        call.ID,
+			Name:      call.Function.Name,
+			Arguments: call.Function.Arguments,
+		})
 	}
-	if len(lines) == 0 {
-		return ""
-	}
-	return strings.Join(lines, "\n")
+	return toolconv.RenderCalls(rendered)
 }
 
 // deepSeekAppendAssistant records an assistant turn, repairing one that the
