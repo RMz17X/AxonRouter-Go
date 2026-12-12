@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -475,6 +477,20 @@ type lebrelNativeChat struct {
 //
 // A session that expired is signed in again once and the turn is retried,
 // exactly as the bridge did.
+//
+// Every attempt runs under its OWN deadline (lebrelAccountTimeout). That is
+// the difference between a slow account and a broken turn: a stalled
+// account is given a bounded amount of time and the loop moves on to the
+// next candidate, so the pool's size is what decides the latency instead of
+// the luck of the rotation order.
+//
+// The bound matters because the upstream does not answer a refused model
+// fast enough to be cheap: it answers HTTP 400, but the free endpoint's
+// refusal for a model it does not carry arrives after the connection has
+// been accepted and the model has been queued. Measured on the production
+// pool on 2026-12-11: 2 of 4 turns through the `lebrel-free` combo died at
+// exactly 90 s (the first-byte deadline), while 130 healthy accounts sat
+// unused.
 func lebrelNativeRun(ctx context.Context, client *http.Client, req *Request, pool *lebrel.Pool, accounts []lebrel.Account,
 	messages []lebrel.Message, model string, maxTokens int) (*lebrelNativeChat, error) {
 	now := time.Now()
@@ -483,12 +499,13 @@ func lebrelNativeRun(ctx context.Context, client *http.Client, req *Request, poo
 		return nil, lebrel.ErrAccountExhausted
 	}
 	upstream := lebrel.NewClient(lebrel.WithHTTPClient(client))
+	accountTimeout := lebrelAccountTimeout()
 	lastErr := error(nil)
 	for _, account := range candidates {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		result, err := upstream.Chat(ctx, account.Cookies, messages, model, maxTokens)
+		result, err := lebrelChatAttempt(ctx, upstream, account, account.Cookies, messages, model, maxTokens, accountTimeout)
 		if err == nil {
 			pool.NoteTurn(account.Email, now)
 			lebrelPersistCounters(req, pool)
@@ -503,7 +520,7 @@ func lebrelNativeRun(ctx context.Context, client *http.Client, req *Request, poo
 		// A session that expired is the account's problem, and it is
 		// fixable: sign in again and retry the turn once.
 		if errors.Is(err, lebrel.ErrSessionExpired) && account.Password != "" {
-			fresh, signInErr := lebrel.SignIn(ctx, client, account.Email, account.Password)
+			fresh, signInErr := lebrelSignIn(ctx, client, account, accountTimeout)
 			if signInErr != nil {
 				// The re-login failed, so the account cannot be renewed
 				// from here: the upstream asks for a human check the
@@ -517,7 +534,7 @@ func lebrelNativeRun(ctx context.Context, client *http.Client, req *Request, poo
 			// issued. The marker is what tells a later sync that this
 			// cookie is newer than the one the Collector holds.
 			pool.UpdateSession(account.Email, fresh, now)
-			result, retryErr := upstream.Chat(ctx, fresh, messages, model, maxTokens)
+			result, retryErr := lebrelChatAttempt(ctx, upstream, account, fresh, messages, model, maxTokens, accountTimeout)
 			if retryErr == nil {
 				pool.NoteTurn(account.Email, now)
 				lebrelPersistCounters(req, pool)
@@ -556,6 +573,78 @@ func lebrelNativeRun(ctx context.Context, client *http.Client, req *Request, poo
 		pool.UnlockAll()
 	}
 	return nil, lastErr
+}
+
+// lebrelPerAccountTimeoutEnv names the environment variable that overrides
+// the per-account wait.
+const lebrelPerAccountTimeoutEnv = "LEBREL_ACCOUNT_TIMEOUT_MS"
+
+// lebrelDefaultAccountTimeout bounds the wait for ONE account's answer.
+//
+// The rotation loop walks the pool until an account answers. Without a
+// per-account bound, one account that accepts the request and then stalls
+// holds the whole turn: the client waits for the gateway's first-byte
+// deadline (90 s by default) and gets a 504, while 130 healthy accounts
+// sit unused. Measured on the production pool on 2026-12-11: 2 of 4 turns
+// through the `lebrel-free` combo died at exactly 90 s.
+//
+// The bound is short enough that several accounts can be tried inside the
+// first-byte deadline, and long enough for a normal turn: the production
+// pool answers in 2–8 s.
+const lebrelDefaultAccountTimeout = 25 * time.Second
+
+// lebrelAccountTimeout returns the per-account wait.
+func lebrelAccountTimeout() time.Duration {
+	raw := strings.TrimSpace(os.Getenv(lebrelPerAccountTimeoutEnv))
+	if raw == "" {
+		return lebrelDefaultAccountTimeout
+	}
+	ms, err := strconv.Atoi(raw)
+	if err != nil || ms <= 0 {
+		// A typo must not silently disable the bound and bring the
+		// 90 s stall back.
+		return lebrelDefaultAccountTimeout
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
+// lebrelSignIn renews a session under the account's own bound.
+//
+// The sign-in is part of the account's attempt, so it may not take longer
+// than the attempt may: a sign-in that hangs would stall the turn exactly
+// like a chat that hangs.
+func lebrelSignIn(ctx context.Context, client *http.Client, account lebrel.Account, timeout time.Duration) (map[string]string, error) {
+	if timeout <= 0 {
+		return lebrel.SignIn(ctx, client, account.Email, account.Password)
+	}
+	signInCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return lebrel.SignIn(signInCtx, client, account.Email, account.Password)
+}
+
+// lebrelChatAttempt runs one chat turn on one account under its own
+// deadline.
+//
+// The deadline is per attempt, not per turn: the point is that a stalled
+// account costs its own bound and not the rest of the pool's budget.
+func lebrelChatAttempt(ctx context.Context, upstream *lebrel.Client, account lebrel.Account, cookies map[string]string,
+	messages []lebrel.Message, model string, maxTokens int, timeout time.Duration) (*lebrel.ChatResult, error) {
+	if timeout <= 0 {
+		return upstream.Chat(ctx, cookies, messages, model, maxTokens)
+	}
+	attemptCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	result, err := upstream.Chat(attemptCtx, cookies, messages, model, maxTokens)
+	if err == nil {
+		return result, nil
+	}
+	// The attempt's own deadline ran out. Report it as a timeout of the
+	// account, not of the request: the request's context is still alive,
+	// and the loop has to be able to try the next account.
+	if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return nil, fmt.Errorf("lebrel: account %s did not answer within %s: %w", account.Email, timeout, err)
+	}
+	return nil, err
 }
 
 // lebrelChatCompletion is the OpenAI-shaped answer the native lane writes.
