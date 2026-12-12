@@ -1,5 +1,14 @@
 # Changelog
 
+## [v1.10.145] - 2026-12-13
+
+### Fixed
+- **Lebrel empty answer + tool_choice none (PR #106).** The one-shot
+  reprompt now covers the empty answer as well as the narration-only
+  one, with its own instruction to the model; a retry that answers in
+  plain text is what the client receives instead of the empty first
+  answer; and a request whose tool_choice is "none" is left alone.
+
 ## [v1.10.144] - 2026-12-13
 
 ### Fixed
