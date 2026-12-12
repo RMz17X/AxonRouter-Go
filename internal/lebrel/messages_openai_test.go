@@ -43,9 +43,16 @@ func TestNormalizeOpenAIMessagesFoldsTheRoles(t *testing.T) {
 		},
 		{
 			name: "a role the upstream does not know becomes user",
-			in:   `[{"role":"tool","content":"result"}]`,
+			in:   `[{"role":"developer","content":"result"}]`,
 			want: []Message{
 				{Role: "user", Content: "result"},
+			},
+		},
+		{
+			name: "a tool turn becomes a labelled result",
+			in:   `[{"role":"tool","content":"result"}]`,
+			want: []Message{
+				{Role: "user", Content: "Tool result (tool) result"},
 			},
 		},
 		{
