@@ -32,147 +32,115 @@ func runProbe(t *testing.T, label string, cases []pcase) {
 }
 
 func TestZZProbe(t *testing.T) {
-	runProbe(t, "A1 delivered answer: promise frame + action + purpose clause", []pcase{
-		{false, "I'll read the config to confirm the port."},
-		{false, "I'll check the logs to confirm the failure."},
-		{false, "I'll look at the entry point to see how routing works."},
-		{false, "I'll search the repo for the router to find where it lives."},
-		{false, "I'll run the tests to verify the build."},
-		{false, "I'll start by reading the config to confirm the port."},
-		{false, "Let me check the logs to confirm three errors."},
-		{true, "I'll read the file to understand the routing."},
-	})
-
-	runProbe(t, "A2 delivery inside ONE sentence (no '. ' split)", []pcase{
-		{false, "I'll check the logs and they show three errors."},
-		{false, "I'll check the API - it returns 200."},
-		{false, "I'll check the API — it returns 200."},
-		{false, "I'll read the config; it names two providers."},
-		{false, "I'll open with the summary: 12 handler files."},
-		{false, "I'll run the tests, and the build passes."},
-		{false, "Going to check the logs, the build passes."},
-		{false, "I'll verify the build and it passes."},
-	})
-
-	runProbe(t, "A3 delivery in sentence 2, verb NOT in toolNarrationClaim", []pcase{
+	runProbe(t, "P1 claim lexicon missing common delivery verbs (sentence 2)", []pcase{
 		{false, "I'll check the logs. Three errors found."},
+		{false, "I'll check the logs. I found three errors."},
 		{false, "I'll check the API. Confirmed 200 OK."},
 		{false, "I'll read the config. Reported two providers."},
 		{false, "I'll run the tests. All passed."},
 		{false, "I'll search the repo. Turned up two call sites."},
 		{false, "I'll run the build. It succeeded."},
-		{false, "I'll check the logs. Three errors found."},
+		{false, "I'll check the logs. Discovered three errors."},
+		{false, "I'll check the logs. Detected one failure."},
+		{false, "I'll check the logs. Counted 12 handler files."},
+		{false, "I'll check the logs. Verified the port is 3177."},
 		{false, "I'll check the logs. It shows three errors."},
+		{false, "I'll check the logs. The build passes."},
+		{false, "I'll check the logs. There were 3 errors."},
 	})
 
-	runProbe(t, "A4 gerund delivery with a colon", []pcase{
+	runProbe(t, "P2 main-verb list lacks copulas (gerund subject delivery)", []pcase{
+		{false, "Reading the file has 42 lines."},
+		{false, "Reading the config is straightforward."},
+		{false, "Listing the files includes 12 entries."},
+		{false, "Searching the repo requires two passes."},
+		{false, "Opening the config exposes the port."},
+		{false, "Checking the logs gave 3 errors."},
+		{false, "Running the suite failed with 2 errors."},
+		{false, "Reading the file shows the answer is 42."},
+	})
+
+	runProbe(t, "P3 purpose clause short-circuits before the main-verb check", []pcase{
+		{false, "Reading the file to understand the routing shows the answer is 42."},
+		{false, "Searching for the symbol to find the router turned up two call sites."},
+		{false, "Running the tests to verify the build passes."},
+		{false, "Checking the logs to see what failed shows three errors."},
+		{true, "Reading the file to understand the routing."},
+	})
+
+	runProbe(t, "P4 gerund + colon / dash delivery", []pcase{
 		{false, "Listing the files: 12 handler files."},
 		{false, "Reading the config: port 3177."},
 		{false, "Searching the repo: two call sites."},
 		{false, "Checking the logs: three errors."},
+		{false, "Reading the file - 42 lines."},
 	})
 
-	runProbe(t, "A5 gerund + purpose clause AND a delivered finding (purpose short-circuits)", []pcase{
-		{false, "Searching for the symbol to find the router turned up two call sites."},
-		{false, "Checking the logs to see what failed shows three errors."},
-		{false, "Running the tests to verify the build passes."},
-		{false, "Reading the file to understand the routing shows the answer is 42."},
-		{false, "Searching for the symbol turned up two call sites."},
-	})
-
-	runProbe(t, "A6 gerund + 'because of the'", []pcase{
-		{false, "Reading the file because of the crash shows the answer is 42."},
-		{false, "Reading the file because of the crash."},
-	})
-
-	runProbe(t, "A7 promise frame + non-action verb", []pcase{
-		{false, "I'll explain the routing."},
-		{false, "I'll summarize what I found."},
-		{false, "I'll tell you about the router."},
-		{false, "I'll discuss the trade-offs."},
-		{false, "I'll go over the options."},
-		{false, "I'll outline the steps."},
-		{false, "I'll describe the architecture."},
-		{false, "I'll answer that directly: the port is 3177."},
+	runProbe(t, "P5 idiom traps: talking verbs that ARE in the action list", []pcase{
 		{false, "I'll walk you through the setup."},
 		{false, "I'll list three reasons."},
 		{false, "Let me look at this from a different angle."},
-		{false, "I'll consider the options."},
-		{false, "I'll think about the approach."},
+		{false, "I'll run through the options."},
+		{false, "I'll show you the setup."},
+		{false, "I'll take a look at the config."},
 	})
 
-	runProbe(t, "A8 plan for the USER", []pcase{
-		{false, "First, run make. Then set DATABASE_URL."},
-		{false, "First run make web-build, then set DATABASE_URL, then start the gateway."},
-		{false, "Run `make test`. If it fails, set DATABASE_URL and retry."},
-		{false, "Step 1: install the dependencies. Step 2: run the server."},
-		{false, "To build it, run make cross. To run it, run make dev."},
-		{false, "I would run the integration suite next, but that needs a database."},
+	runProbe(t, "P6 FN: adverb between frame and verb", []pcase{
+		{true, "I'll now check the logs."},
+		{true, "I'll quickly verify the build."},
+		{true, "I'll first look at the entry point."},
+		{true, "Let me now check the config."},
+		{true, "I'll just check the logs."},
+		{true, "I'll go ahead and check the logs."},
 	})
 
-	runProbe(t, "A9 counts / results / refusals / short", []pcase{
-		{false, "There are 12 handler files."},
-		{false, "Counting the files gives 12."},
-		{false, "I count 12 handler files in that directory."},
-		{false, "42"},
-		{false, "Done."},
-		{false, "Understood."},
-		{false, "OK."},
-		{false, "Sure."},
-		{false, "Correct."},
-		{false, "I cannot access the network."},
-		{false, "I can't access the network from here."},
-		{false, "I don't have access to the repository."},
-		{false, "I am unable to run commands here."},
-	})
-
-	runProbe(t, "A10 markdown / list prefixes (PROMISES must still be caught)", []pcase{
+	runProbe(t, "P7 FN: markdown / fence / quote prefix", []pcase{
 		{true, "- I'll read the entry point."},
-		{true, "* I'll read the entry point."},
-		{true, "1. I'll read the entry point."},
 		{true, "**I'll read the entry point.**"},
+		{true, "1. I'll read the entry point."},
 		{true, "> I'll read the entry point."},
-		{true, "- `I'll read the entry point.`"},
 		{true, "```\nI'll read the entry point.\n```"},
-		{true, "- Let me check the config."},
-		{false, "- Reading the logs shows three errors."},
-		{false, "# Heading\n\nThe build passes."},
-		{false, "**Note:** the build passes."},
+		{true, "- I'll check the logs.\n- Then I'll report what I find."},
 	})
 
-	runProbe(t, "A11 trailing incomplete clause", []pcase{
-		{false, "The build passes, and I'll"},
-		{false, "I checked the logs and"},
-		{false, "Reading the logs and"},
-		{false, "The answer is 42 because the"},
-		{false, "I'll check the logs and"},
-	})
-
-	runProbe(t, "A12 promise hidden behind a period-separated lead-in sentence", []pcase{
+	runProbe(t, "P8 FN: period-separated lead-in sentence", []pcase{
 		{true, "Okay. I'll check the logs."},
-		{true, "Alright. Let me check the config."},
-		{true, "Sure thing. Let me look at the entry point."},
-		{true, "Of course. I'll read the file."},
-		{true, "First of all, I'll check the logs."},
-		{true, "To do that, I'll check the logs."},
+		{true, "Sure. Let me look at the entry point."},
+		{true, "Alright. I'll start by orienting myself in the repository."},
 		{true, "Got it. I'll run the tests."},
-		{true, "Understood. I'll read the config."},
 	})
 
-	runProbe(t, "A13 REAL promises that must be caught", []pcase{
-		{true, "I'll read the config."},
-		{true, "I'll check the logs."},
-		{true, "I'll start by orienting myself in the repository."},
-		{true, "Let me read the entry point."},
-		{true, "I'm going to search the codebase for the router."},
-		{true, "I'll run the tests first."},
-		{true, "I'll grep for the symbol."},
-		{true, "I'll list the files."},
-		{true, "I'll open the config."},
-		{true, "Mapping the repository now so I know where the handlers live."},
-		{true, "Reading the entry point to understand the routing."},
-		{true, "Orienting myself in the repository."},
-		{true, "I'll start reading the file."},
-		{true, "Allow me to inspect the directory structure."},
+	runProbe(t, "P9 FN: action verbs missing from the list", []pcase{
+		{true, "I'll execute the query."},
+		{true, "I'll count the lines."},
+		{true, "I'll compare the two files."},
+		{true, "I'll analyze the output."},
+		{true, "I'll print the config."},
+		{true, "I'll deploy the gateway."},
+		{true, "I'll compile the project."},
+	})
+
+	runProbe(t, "P10 FN: gerund list narrower than action list", []pcase{
+		{true, "Parsing the config to understand the format."},
+		{true, "Retrieving the record to see what it holds."},
+	})
+
+	runProbe(t, "P11 long narration (>320 chars) is never retried", []pcase{
+		{true, "I'll start by orienting myself in the repository to understand its structure, then check the configuration files for the lebrel provider, and finally run the test suite to see whether the changes build cleanly."},
+	})
+
+	runProbe(t, "P12 unicode apostrophe + case", []pcase{
+		{true, "I’ll check the logs."},
+		{true, "I'LL CHECK THE LOGS."},
+		{true, "i'll check the logs."},
+		{false, "I checked the logs."},
+		{false, "I Checked The Logs."},
+	})
+
+	runProbe(t, "P13 same-sentence delivery (claim check only sees rest)", []pcase{
+		{false, "I'll check the logs and they show three errors."},
+		{false, "I'll run the tests and they pass."},
+		{false, "I'll read the config; it names two providers."},
+		{false, "I'll check the API - it returns 200."},
 	})
 }

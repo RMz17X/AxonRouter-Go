@@ -191,6 +191,48 @@ var toolNarrationLeadIns = []string{
 	"then", "next", "finally", "so", "ok",
 }
 
+// toolNarrationStripPrefix removes the markdown and list decoration in front
+// of an answer.
+//
+// A model that answers in markdown puts a bullet, a quote marker or bold
+// markers in front of its first word often enough that a detector anchored
+// at position 0 misses the promise underneath. Only the decoration goes: the
+// words after it are left exactly as they were.
+func toolNarrationStripPrefix(text string) string {
+	trimmed := strings.TrimSpace(text)
+	for {
+		switch {
+		case strings.HasPrefix(trimmed, "- "), strings.HasPrefix(trimmed, "* "),
+			strings.HasPrefix(trimmed, "+ "):
+			trimmed = strings.TrimSpace(trimmed[2:])
+		case strings.HasPrefix(trimmed, "> "):
+			trimmed = strings.TrimSpace(trimmed[2:])
+		case strings.HasPrefix(trimmed, "**"):
+			trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, "**"))
+		default:
+			// A numbered list marker: "1. I'll read…".
+			if idx := strings.Index(trimmed, ". "); idx > 0 && idx <= 3 && toolNarrationDigits(trimmed[:idx]) {
+				trimmed = strings.TrimSpace(trimmed[idx+2:])
+				continue
+			}
+			return trimmed
+		}
+	}
+}
+
+// toolNarrationDigits reports whether a string is only digits.
+func toolNarrationDigits(text string) bool {
+	if text == "" {
+		return false
+	}
+	for _, r := range text {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // toolNarrationOnly reports whether an answer with no tool call in it is a
 // promise rather than an answer.
 //
@@ -210,7 +252,10 @@ func toolNarrationOnly(prose string) bool {
 		return false
 	}
 
-	head, rest := toolNarrationSplitFirstSentence(trimmed)
+	// The decoration goes first: a numbered list marker carries its own
+	// ". ", and splitting on that would read "1" as the first sentence and
+	// lose the promise that follows it.
+	head, rest := toolNarrationSplitFirstSentence(toolNarrationStripPrefix(trimmed))
 	// A statement after the promise means the model answered in this turn:
 	// "I'll check the API. It returns 200." delivered the answer.
 	if rest != "" && toolNarrationClaim.MatchString(rest) {
@@ -298,8 +343,12 @@ func toolNarrationSplitFirstSentence(text string) (head, rest string) {
 
 // toolNarrationStripLeadIn removes the opening words that are not part of
 // the promise.
+//
+// A markdown or list prefix is stripped too: "- I'll read the entry point"
+// and "**I'll read the entry point.**" are the same promise with decoration
+// in front of it, and the decoration is not what the detector should read.
 func toolNarrationStripLeadIn(text string) string {
-	trimmed := strings.TrimSpace(text)
+	trimmed := strings.TrimSpace(toolNarrationStripPrefix(text))
 	for {
 		lowered := strings.ToLower(trimmed)
 		cut := 0

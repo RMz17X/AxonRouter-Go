@@ -133,3 +133,43 @@ func TestToolNarrationOnlyCatchesRealPromises(t *testing.T) {
 		}
 	}
 }
+
+// The lead-in and the decoration in front of an answer.
+//
+// A model that answers in markdown puts a bullet, a quote marker or bold
+// markers in front of its first word often enough that a detector anchored
+// at position 0 misses the promise underneath. Only the decoration goes: the
+// words after it are left exactly as they were.
+func TestToolNarrationSeesThroughDecorationAndLeadIn(t *testing.T) {
+	// The lead-in is stripped.
+	leadIns := []struct {
+		text string
+		want string
+	}{
+		{"Okay, I'll check the logs", "I'll check the logs"},
+		{"Sure! I'll check the logs", "I'll check the logs"},
+		{"Alright, let me check", "let me check"},
+		{"OK, I'll check", "I'll check"},
+		// A word that merely STARTS with a lead-in is not one.
+		{"Software licenses are checked at build time", "Software licenses are checked at build time"},
+	}
+	for _, c := range leadIns {
+		if got := toolNarrationStripLeadIn(c.text); got != c.want {
+			t.Errorf("toolNarrationStripLeadIn(%q) = %q, want %q", c.text, got, c.want)
+		}
+	}
+
+	// The decoration does not hide the promise.
+	promises := []string{
+		"- I'll read the entry point.",
+		"* I'll read the entry point.",
+		"1. I'll read the entry point.",
+		"**I'll read the entry point.**",
+		"> I'll read the entry point.",
+	}
+	for _, promise := range promises {
+		if !toolNarrationOnly(promise) {
+			t.Errorf("toolNarrationOnly(%q) = false, want true — the decoration hid the promise", promise)
+		}
+	}
+}
