@@ -106,8 +106,8 @@ func TestLebrelRegistryEntry(t *testing.T) {
 	if meta.Alias != LebrelAlias {
 		t.Errorf("Alias = %q, want %q", meta.Alias, LebrelAlias)
 	}
-	if meta.AuthType != "apikey" {
-		t.Errorf("AuthType = %q, want apikey", meta.AuthType)
+	if meta.AuthType != AuthTypeSessions {
+		t.Errorf("AuthType = %q, want %q — the credential is a browser session, not a pasted key", meta.AuthType, AuthTypeSessions)
 	}
 	if len(meta.ServiceKinds) == 0 || meta.ServiceKinds[0] != "llm" {
 		t.Errorf("ServiceKinds = %v, want [llm]", meta.ServiceKinds)

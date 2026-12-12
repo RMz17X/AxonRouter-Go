@@ -13,7 +13,7 @@ import (
 
 	"axonrouter/proxy/internal/db"
 	"axonrouter/proxy/internal/db/dbtest"
-	"axonrouter/proxy/internal/lebrel"
+	"axonrouter/proxy/internal/proxy/executor"
 )
 
 // The native Lebrel pool on the account-fallback path.
@@ -62,18 +62,40 @@ func seedLebrelConnection(t *testing.T, repo *db.Repo, id, dataJSON string, prio
 
 // nativePoolData is the pool's shape: session accounts, no top-level apiKey.
 //
-// The pool is deliberately exhausted (turnsUsed == TurnsPerDay, today's UTC
-// day). The native lane can only dial the real lebrel.ai — its origin is a
-// constant — so an account with turns left would put this unit suite on the
-// network. An exhausted pool makes the executor refuse before it dials, which
-// still proves the connection reached it: the credential gate under test sits
-// in the fallback loop, before the executor, not inside it.
+// The account has turns left, so the selector offers the connection and the
+// executor is reached. The native lane dials a fake upstream (see
+// newLebrelFallbackServer), so this unit suite never touches lebrel.ai.
+//
+// The suite used to make the pool EXHAUSTED instead, as a device for "the
+// upstream refuses". That was a different thing wearing the same coat: an
+// exhausted account is one the selector must SKIP, so the connection was
+// never offered and the case stopped proving what it claimed to prove.
 func nativePoolData() string {
 	day := time.Now().UTC().Format("2006-01-02")
 	return fmt.Sprintf(
-		`{"providerSpecificData":{"lebrelAccounts":[{"email":"pool@example.com","turnsUsed":%d,"day":%q,"cookies":{"__Secure-lebrel_identity.session_token":"session-pool"}}]}}`,
-		lebrel.TurnsPerDay, day,
+		`{"providerSpecificData":{"lebrelAccounts":[{"email":"pool@example.com","turnsUsed":0,"day":%q,"cookies":{"__Secure-lebrel_identity.session_token":"session-pool"}}]}}`,
+		day,
 	)
+}
+
+// newLebrelFallbackServer points the native lanes at a fake upstream and
+// returns it.
+//
+// The fake refuses every request with a 500. The lane must still have REACHED
+// the upstream: the credential gate under test sits in the fallback loop,
+// before the executor, and a refusal from the upstream is the proof that the
+// gate let the connection through.
+func newLebrelFallbackServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":{"code":"fake_upstream","message":"the fake upstream refuses"}}`))
+	}))
+	t.Cleanup(srv.Close)
+	executor.SetLebrelNativeBaseURLForTest(srv.URL)
+	t.Cleanup(func() { executor.SetLebrelNativeBaseURLForTest("") })
+	return srv
 }
 
 // lebrelRequestBody is a minimal chat-completions request for the lane.
@@ -98,6 +120,7 @@ func lebrelAttempted(attempts []FallbackAttempt, connID string) bool {
 func TestNativeLebrelPoolPassesTheFallbackCredentialGate(t *testing.T) {
 	repo := lebrelFallbackRepo(t)
 	seedLebrelConnection(t, repo, "lebrel-pool", nativePoolData(), 1)
+	newLebrelFallbackServer(t)
 
 	h := NewChatHandler(repo)
 	recorder := NewFallbackAttemptRecorder()
@@ -125,6 +148,7 @@ func TestStaleLebrelRowDoesNotBlockTheNativePool(t *testing.T) {
 	repo := lebrelFallbackRepo(t)
 	seedLebrelConnection(t, repo, "lebrel-stale-row", `{"apiKey":"stale-key"}`, 1)
 	seedLebrelConnection(t, repo, "lebrel-pool", nativePoolData(), 2)
+	newLebrelFallbackServer(t)
 
 	h := NewChatHandler(repo)
 	recorder := NewFallbackAttemptRecorder()

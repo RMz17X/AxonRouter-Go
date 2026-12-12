@@ -8,6 +8,8 @@ import (
 	json "encoding/json/v2"
 
 	"github.com/google/uuid"
+
+	"axonrouter/proxy/internal/providers"
 )
 
 // Connection matcher + import orchestration (batch 7, AxonRouter parity):
@@ -71,7 +73,7 @@ func (m *credentialMatcher) addConnection(conn *credConn) {
 	}
 	flat := conn.flat
 	m.byId[conn.id()] = conn
-	if recStr(flat, "authType") == "oauth" && recStr(flat, "email") != "" {
+	if providers.NormalizeAuthType(recStr(flat, "authType")) == providers.AuthTypeOAuth && recStr(flat, "email") != "" {
 		m.byEmail[recStr(flat, "provider")+":"+recStr(flat, "email")] = conn
 	}
 	if recStr(flat, "name") != "" {
@@ -98,6 +100,9 @@ func (m *credentialMatcher) firstUnprocessed(list []*credConn) *credConn {
 func (m *credentialMatcher) findMatch(record map[string]any, sourceID string) *credConn {
 	provider := recStr(record, "provider")
 	authType := recStr(record, "authType")
+	// The taxonomy decides what KIND of credential this is; the raw
+	// spelling only matters where it is the key of an index.
+	authKind := providers.NormalizeAuthType(authType)
 
 	if sourceID != "" {
 		if conn := m.byId[sourceID]; conn != nil &&
@@ -108,7 +113,7 @@ func (m *credentialMatcher) findMatch(record map[string]any, sourceID string) *c
 		}
 	}
 
-	if authType == "oauth" && recStr(record, "email") != "" {
+	if authKind == providers.AuthTypeOAuth && recStr(record, "email") != "" {
 		if conn := m.byEmail[provider+":"+recStr(record, "email")]; conn != nil && !m.processed[conn.id()] {
 			return conn
 		}
@@ -121,10 +126,10 @@ func (m *credentialMatcher) findMatch(record map[string]any, sourceID string) *c
 		}
 	}
 
-	if authType == "oauth" && recStr(record, "email") == "" && recStr(record, "name") == "" {
+	if authKind == providers.AuthTypeOAuth && recStr(record, "email") == "" && recStr(record, "name") == "" {
 		unprocessed := []*credConn{}
 		for _, conn := range m.byProvider[provider] {
-			if recStr(conn.flat, "authType") == "oauth" && !m.processed[conn.id()] {
+			if providers.NormalizeAuthType(recStr(conn.flat, "authType")) == providers.AuthTypeOAuth && !m.processed[conn.id()] {
 				unprocessed = append(unprocessed, conn)
 			}
 		}
@@ -133,7 +138,7 @@ func (m *credentialMatcher) findMatch(record map[string]any, sourceID string) *c
 		}
 	}
 
-	if authType == "oauth" && recStr(record, "email") == "" && recStr(record, "name") == "" {
+	if authKind == providers.AuthTypeOAuth && recStr(record, "email") == "" && recStr(record, "name") == "" {
 		if fp := pickTokenFingerprint(record); fp != "" {
 			if conn := m.byFingerprint[provider+":"+fp]; conn != nil && !m.processed[conn.id()] {
 				return conn
@@ -158,7 +163,7 @@ func (m *credentialMatcher) updateConnection(id string, updates map[string]any) 
 	flat := conn.flat
 	oldProvider := recStr(flat, "provider")
 
-	if recStr(flat, "authType") == "oauth" && recStr(flat, "email") != "" {
+	if providers.NormalizeAuthType(recStr(flat, "authType")) == providers.AuthTypeOAuth && recStr(flat, "email") != "" {
 		oldKey := oldProvider + ":" + recStr(flat, "email")
 		if m.byEmail[oldKey] == conn {
 			delete(m.byEmail, oldKey)
@@ -201,7 +206,7 @@ func (m *credentialMatcher) updateConnection(id string, updates map[string]any) 
 		m.byProvider[newProvider] = append(m.byProvider[newProvider], conn)
 	}
 
-	if recStr(flat, "authType") == "oauth" && recStr(flat, "email") != "" {
+	if providers.NormalizeAuthType(recStr(flat, "authType")) == providers.AuthTypeOAuth && recStr(flat, "email") != "" {
 		m.byEmail[recStr(flat, "provider")+":"+recStr(flat, "email")] = conn
 	}
 	if recStr(flat, "name") != "" {
@@ -237,11 +242,11 @@ func validateNoDuplicateImports(records []map[string]any) []duplicateImport {
 	for i, record := range records {
 		var key string
 		switch {
-		case recStr(record, "authType") == "oauth" && recStr(record, "email") != "":
+		case providers.NormalizeAuthType(recStr(record, "authType")) == providers.AuthTypeOAuth && recStr(record, "email") != "":
 			key = recStr(record, "provider") + ":oauth:" + recStr(record, "email")
 		case recStr(record, "name") != "":
 			key = recStr(record, "provider") + ":" + recStr(record, "authType") + ":" + recStr(record, "name")
-		case recStr(record, "authType") == "oauth":
+		case providers.NormalizeAuthType(recStr(record, "authType")) == providers.AuthTypeOAuth:
 			fp := pickTokenFingerprint(record)
 			if fp == "" {
 				continue
@@ -416,7 +421,7 @@ func (h *DashboardHandler) importCredentials(ctx context.Context, payload any) (
 			continue
 		}
 
-		if recStr(data, "authType") == "apikey" && recStr(data, "name") == "" {
+		if providers.NormalizeAuthType(recStr(data, "authType")) == providers.AuthTypeAPIKey && recStr(data, "name") == "" {
 			skipReasons = append(skipReasons, map[string]any{
 				"code":    "INVALID_RECORD",
 				"message": "API key credential record is missing name",

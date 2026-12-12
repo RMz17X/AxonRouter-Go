@@ -11,6 +11,7 @@ import (
 
 	"axonrouter/proxy/internal/codexquota"
 	"axonrouter/proxy/internal/handlerutil"
+	"axonrouter/proxy/internal/providers"
 )
 
 // Codex reset credits — port of OmniRoute's
@@ -55,7 +56,9 @@ func (h *DashboardHandler) resolveCodexResetCreditTarget(w http.ResponseWriter, 
 			"Reset credits can only be redeemed for OpenAI Codex accounts.")
 		return codexResetCreditTarget{}, false
 	}
-	if conn.AuthType != "oauth" {
+	// Normalized, not compared literally: a legacy row stored the same
+	// OAuth grant as "oauth" or "access_token", and both are the oauth kind.
+	if providers.NormalizeAuthType(conn.AuthType) != providers.AuthTypeOAuth {
 		writePlainError(w, http.StatusBadRequest,
 			"Codex reset credits require an OAuth connection.")
 		return codexResetCreditTarget{}, false

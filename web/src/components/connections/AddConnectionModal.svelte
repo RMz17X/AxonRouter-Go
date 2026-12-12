@@ -6,6 +6,7 @@
   import Button from '../../lib/ui/Button.svelte'
   import { api, type CreateConnectionPayload, type ProxyPool } from '../../api/client'
   import { PROVIDER_CATALOG } from '../../lib/providers'
+  import { normalizeAuthType } from '../../lib/authTypes'
   import {
     planBulkAdd,
     isJsonAccountPayload,
@@ -65,12 +66,6 @@
   let providerAuthType = $derived(catalogItem?.authType || '')
   let providerAuthHint = $derived(catalogItem?.authHint || '')
   let providerWebsite = $derived(catalogItem?.website || '')
-  let isCookie = $derived(providerAuthType === 'cookie' || catalogItem?.category === 'webCookie')
-  // A browser-login provider stores a pasted session credential, not an API key.
-  // The dashboard probe dispatcher already branches on authType 'cookie'
-  // (connection_probe.go), so persisting 'apikey' here made every cookie
-  // provider take the wrong probe path. Both submit paths read this one value.
-  let connectionAuthType = $derived(isCompatible ? 'compatible' : isCookie ? 'cookie' : 'apikey')
   let isOllamaLocal = $derived(providerId === 'ollama-local')
   // The self-hosted bridges (croli, lebrel) live wherever the operator runs
   // them: the connection needs the bridge's host:port beside its key, exactly
@@ -79,6 +74,33 @@
   let isCroli = $derived(providerId === 'croli')
   let isLebrel = $derived(providerId === 'lebrel')
   let isBridgeProvider = $derived(isCroli || isLebrel)
+  // The kind of credential this provider takes, read from the taxonomy: the
+  // registry declares "sessions" for the browser-login providers and for
+  // lebrel, and the old string comparison against 'cookie' matched none of
+  // them once the spelling changed.
+  let providerAuthKind = $derived(normalizeAuthType(providerAuthType))
+  // The provider holds browser sessions. This is what the taxonomy says, and
+  // it is what decides what the connection stores.
+  let isSessionProvider = $derived(providerAuthKind === 'sessions')
+  // The credential FIELD holds a pasted session cookie. The self-hosted
+  // bridges are the one exception: a bridge asks for the bridge's own key,
+  // not a cookie — the session lives behind the bridge, not in the
+  // connection.
+  let isCookie = $derived(
+    (isSessionProvider || catalogItem?.category === 'webCookie') && !isBridgeProvider
+  )
+  // The authType to submit. 'cookie' is the stored spelling the probe
+  // dispatcher and the web executors branch on, so a session provider must
+  // never submit 'apikey' — that is what put a lebrel session account on the
+  // API-key path, and what made its row read "API Key" beside a session
+  // credential.
+  //
+  // Note that the stored kind and the credential FIELD are two different
+  // things for a bridge: the bridge's own key is a key, but the provider
+  // behind it holds sessions, and the row is labelled by the provider.
+  let connectionAuthType = $derived(
+    isCompatible ? 'compatible' : isSessionProvider ? 'cookie' : 'apikey'
+  )
   let formCroliBridgeUrl = $state('')
   // Lebrel has two modes: an external bridge the operator runs, or the
   // gateway holding the session accounts itself. The native mode needs an

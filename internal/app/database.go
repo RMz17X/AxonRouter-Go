@@ -83,6 +83,19 @@ func ProvideDatabase(lc fx.Lifecycle, cfg *config.Config) (*sql.DB, error) {
 		log.Warn("db", "legacy provider id migration failed", "error", err)
 	}
 
+	// The lebrel account pool becomes one row per session account, so the
+	// dashboard shows one connection per account and the selector rotates
+	// over them like every other provider's accounts. Idempotent: a pool
+	// that is already split is skipped, and a row that carries a single
+	// account is left alone.
+	//
+	// Best-effort, like the migration above: a failed split leaves the
+	// pool row intact, so the accounts are still there and the operator can
+	// run the import or the sync again.
+	if err := db.MigrateLebrelPoolToPerAccountRows(conn); err != nil {
+		log.Warn("db", "lebrel pool migration failed", "error", err)
+	}
+
 	// Cross-process lease table for upstream coordination (Freebuff
 	// sessions, future scopes). Idempotent: no-op when already present,
 	// invisible to dashboards that do not know the table. Best-effort:

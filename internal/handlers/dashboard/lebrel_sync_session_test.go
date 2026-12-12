@@ -54,8 +54,11 @@ func lebrelSyncFreshPayload(accounts ...lebrelSyncFreshAccount) string {
 // lebrelMarkStoredDead stamps the death mark onto one stored account.
 //
 // It stands in for what the executor does when the upstream refuses a
-// session and the renewal fails: the mark is written to the connection row
-// so it survives a restart.
+// session and the renewal fails: the mark is written to the account's own
+// row so it survives a restart.
+//
+// The row is the account, so the mark goes onto the row's single account
+// entry.
 func lebrelMarkStoredDead(t *testing.T, repo *db.Repo, connectionID, email, deadAt string) {
 	t.Helper()
 	conn, err := repo.GetProviderConnectionByID(connectionID)
@@ -81,7 +84,7 @@ func lebrelMarkStoredDead(t *testing.T, repo *db.Repo, connectionID, email, dead
 		found = true
 	}
 	if !found {
-		t.Fatalf("the stored pool holds no account %q", email)
+		t.Fatalf("the stored row holds no account %q", email)
 	}
 	encoded, err := json.Marshal(raw)
 	if err != nil {
@@ -127,7 +130,7 @@ func TestLebrelSyncKeepsTheFresherSession(t *testing.T) {
 		t.Fatalf("the second sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 	}
 
-	conn, err := repo.GetProviderConnectionByID(lebrelSyncDefaultConnectionID)
+	conn, err := repo.GetProviderConnectionByID(lebrel.AccountRowID("a@example.com"))
 	if err != nil || conn == nil {
 		t.Fatalf("read the synced connection: %v", err)
 	}
@@ -166,7 +169,7 @@ func TestLebrelSyncTakesTheFresherIncomingSession(t *testing.T) {
 		t.Fatalf("the second sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 	}
 
-	conn, err := repo.GetProviderConnectionByID(lebrelSyncDefaultConnectionID)
+	conn, err := repo.GetProviderConnectionByID(lebrel.AccountRowID("a@example.com"))
 	if err != nil || conn == nil {
 		t.Fatalf("read the synced connection: %v", err)
 	}
@@ -203,7 +206,7 @@ func TestLebrelSyncDoesNotReviveADeadAccountWithTheSameCookie(t *testing.T) {
 
 	// The gateway marks it dead at 10:00 — the upstream refused the
 	// session and the renewal failed.
-	lebrelMarkStoredDead(t, repo, lebrelSyncDefaultConnectionID, "a@example.com", "2026-12-11T10:00:00Z")
+	lebrelMarkStoredDead(t, repo, lebrel.AccountRowID("a@example.com"), "a@example.com", "2026-12-11T10:00:00Z")
 
 	// The Collector's next sync still carries the 09:00 cookie.
 	second := lebrelSyncFreshPayload(lebrelSyncFreshAccount{
@@ -214,7 +217,7 @@ func TestLebrelSyncDoesNotReviveADeadAccountWithTheSameCookie(t *testing.T) {
 		t.Fatalf("the second sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 	}
 
-	conn, err := repo.GetProviderConnectionByID(lebrelSyncDefaultConnectionID)
+	conn, err := repo.GetProviderConnectionByID(lebrel.AccountRowID("a@example.com"))
 	if err != nil || conn == nil {
 		t.Fatalf("read the synced connection: %v", err)
 	}
@@ -244,7 +247,7 @@ func TestLebrelSyncRevivesADeadAccountWithAFresherCookie(t *testing.T) {
 	if rec := lebrelSyncPost(t, h, first); rec.Code != http.StatusOK {
 		t.Fatalf("the first sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 	}
-	lebrelMarkStoredDead(t, repo, lebrelSyncDefaultConnectionID, "a@example.com", "2026-12-11T10:00:00Z")
+	lebrelMarkStoredDead(t, repo, lebrel.AccountRowID("a@example.com"), "a@example.com", "2026-12-11T10:00:00Z")
 
 	// The Collector refreshed the account at 11:00 — after the death.
 	second := lebrelSyncFreshPayload(lebrelSyncFreshAccount{
@@ -255,7 +258,7 @@ func TestLebrelSyncRevivesADeadAccountWithAFresherCookie(t *testing.T) {
 		t.Fatalf("the second sync answered HTTP %d: %s", rec.Code, rec.Body.String())
 	}
 
-	conn, err := repo.GetProviderConnectionByID(lebrelSyncDefaultConnectionID)
+	conn, err := repo.GetProviderConnectionByID(lebrel.AccountRowID("a@example.com"))
 	if err != nil || conn == nil {
 		t.Fatalf("read the synced connection: %v", err)
 	}
@@ -332,7 +335,7 @@ func TestLebrelSyncMergeSessionPicksTheFresherOne(t *testing.T) {
 			stored: lebrel.Account{
 				Email: "a@example.com", Cookies: map[string]string{lebrel.SessionCookieName: "stored"},
 				SessionUpdatedAt: older,
-				DeadAt:          newer,
+				DeadAt:           newer,
 			},
 			// The two sessions are the same age, so the incoming one
 			// stands — but the account stays dead, because the session
@@ -350,7 +353,7 @@ func TestLebrelSyncMergeSessionPicksTheFresherOne(t *testing.T) {
 			stored: lebrel.Account{
 				Email: "a@example.com", Cookies: map[string]string{lebrel.SessionCookieName: "stored"},
 				SessionUpdatedAt: older,
-				DeadAt:          older,
+				DeadAt:           older,
 			},
 			wantCookie: "incoming",
 			wantMarker: newer,

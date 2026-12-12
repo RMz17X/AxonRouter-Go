@@ -3,6 +3,8 @@ package dashboard
 import (
 	"fmt"
 	"strings"
+
+	"axonrouter/proxy/internal/providers"
 )
 
 // Credential import pipeline (batch 7, AxonRouter parity): a port of
@@ -396,7 +398,7 @@ func sanitizeCredentialRecord(record map[string]any) (map[string]any, *credImpor
 	}
 	data["authType"] = authType
 
-	if data["provider"] == "codex" && authType == "oauth" &&
+	if data["provider"] == "codex" && authType == providers.AuthTypeOAuth &&
 		data["routingStatus"] == nil && data["quotaState"] == nil &&
 		data["healthStatus"] == nil && data["authState"] == nil {
 		data["routingStatus"] = "eligible"
@@ -412,24 +414,28 @@ func sanitizeCredentialRecord(record map[string]any) (map[string]any, *credImpor
 	return data, nil
 }
 
-// inferAuthType mirrors inferAuthType + normalizeAuthType.
+// inferAuthType resolves the authType of an imported credential.
+//
+// The stored spelling is normalized onto the taxonomy kind, so a record
+// carrying "cookie" or "session_token" imports as a session. That rejection
+// used to be the reason a web-session account could never be imported at
+// all: only the two literal spellings "apikey" and "oauth" were accepted
+// and everything else was refused as unsupported.
+//
+// With no authType on the record the credential itself decides: a lone API
+// key is an api key, anything carrying a token is an OAuth grant.
 func inferAuthType(record map[string]any, rawAuthType any) (string, *credImportError) {
-	var normalized any
 	switch v := rawAuthType.(type) {
 	case nil:
-		normalized = nil
+		// No authType on the record: infer it from the credential.
 	case string:
-		normalized = strings.TrimSpace(strings.ToLower(v))
+		if strings.TrimSpace(v) != "" {
+			return providers.NormalizeAuthType(v), nil
+		}
 	default:
-		normalized = v
-	}
-	if normalized == "apikey" || normalized == "oauth" {
-		return normalized.(string), nil
-	}
-	if normalized != nil {
 		original := record["authType"]
 		if original == nil {
-			original = normalized
+			original = v
 		}
 		return "", invalidRecordError(fmt.Sprintf("Unsupported authType: %v", original))
 	}
@@ -439,9 +445,9 @@ func inferAuthType(record map[string]any, rawAuthType any) (string, *credImportE
 	}
 	hasOAuthToken := jsTruthy(record["accessToken"]) || jsTruthy(record["refreshToken"]) || jsTruthy(record["idToken"])
 	if hasAPIKey && !hasOAuthToken {
-		return "apikey", nil
+		return providers.AuthTypeAPIKey, nil
 	}
-	return "oauth", nil
+	return providers.AuthTypeOAuth, nil
 }
 
 // hasCredentialPayload mirrors the validator's check of the same name.

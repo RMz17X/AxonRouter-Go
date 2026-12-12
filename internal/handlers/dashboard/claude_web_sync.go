@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"axonrouter/proxy/internal/handlerutil"
+	"axonrouter/proxy/internal/providers"
 )
 
 // Chroma sync endpoint for claude-web (docs/CLAUDE_WEB_PROVIDER_SPEC.md
@@ -82,9 +83,11 @@ func (h *DashboardHandler) HandleClaudeWebSyncConnection(w http.ResponseWriter, 
 		name = "Claude Web (Chroma)"
 	}
 
+	// The credential is a browser session, so the row is labelled with the
+	// sessions kind rather than the legacy "cookie" spelling.
 	createBody, err := json.Marshal(map[string]any{
 		"provider":             "claude-web",
-		"authType":             "cookie",
+		"authType":             providers.AuthTypeSessions,
 		"name":                 name,
 		"apiKey":               apiKey,
 		"providerSpecificData": psd,

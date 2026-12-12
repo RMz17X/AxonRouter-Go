@@ -115,7 +115,9 @@ func (c usageCredentials) needsRefresh() bool {
 // Upstream gates its refresh on authType === "oauth"; an api_key provider has
 // no refresh token to exchange.
 func isUsageRefreshable(conn *models.ProviderConnection, raw map[string]any) bool {
-	if conn == nil || conn.AuthType != "oauth" {
+	// Normalized, not literal: the same OAuth grant was stored as "oauth",
+	// "access_token" or "refresh_token" depending on the build that wrote it.
+	if conn == nil || providers.NormalizeAuthType(conn.AuthType) != providers.AuthTypeOAuth {
 		return false
 	}
 	if conn.Data != "" && conn.IsActive == 0 {

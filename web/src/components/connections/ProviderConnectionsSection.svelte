@@ -13,6 +13,7 @@
     type Settings
   } from '../../api/client'
   import { PROVIDER_CATALOG, type ProviderCatalogItem } from '../../lib/providers'
+  import { authTypeLabelFor, authTypeTitleFor } from '../../lib/authTypes'
   import { PROVIDER_ID_TO_ALIAS } from '../../lib/models'
   import { emailPrivacy, formatEmailLabel } from '../../lib/privacy'
   import { proxyBadgeInfo } from './proxyBadge'
@@ -1926,7 +1927,7 @@
                   <!-- Title & badges -->
                   <div class="flex-1 min-w-0">
                     <p class="text-sm font-medium truncate">
-                      {formatEmailLabel(conn.name || conn.email || (conn.authType === 'oauth' ? 'OAuth Account' : 'API Key Slot'), $emailPrivacy)}
+                      {formatEmailLabel(conn.name || conn.email || authTypeTitleFor(conn.authType), $emailPrivacy)}
                     </p>
                     <!-- Secondary label: upstream ConnectionRow shows the email
                          under a name, or the displayName when the stored name is
@@ -2073,7 +2074,7 @@
 
                       <!-- Auth type badge -->
                       <span class="inline-flex items-center gap-1.5 rounded-full font-semibold bg-surface-2 text-text-muted px-2 py-0.5 text-[10px]">
-                        {conn.authType === 'oauth' ? 'OAuth' : 'API Key'}
+                        {authTypeLabelFor(conn.authType)}
                       </span>
                       <!-- Freebuff Session status badge -->
                       {#if isFreebuff}

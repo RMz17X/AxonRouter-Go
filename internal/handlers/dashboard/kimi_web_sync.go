@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"axonrouter/proxy/internal/handlerutil"
+	"axonrouter/proxy/internal/providers"
 )
 
 // Chroma sync endpoint for kimi-web (docs/KIMI_WEB_PROVIDER_SPEC.md
@@ -76,9 +77,12 @@ func (h *DashboardHandler) HandleKimiWebSyncConnection(w http.ResponseWriter, r 
 		name = "Kimi Web (Chroma)"
 	}
 
+	// The credential is a browser session (a refresh_token from the web app),
+	// so the row is labelled with the sessions kind rather than the legacy
+	// "token" spelling.
 	createBody, err := json.Marshal(map[string]any{
 		"provider":             "kimi-web",
-		"authType":             "token",
+		"authType":             providers.AuthTypeSessions,
 		"name":                 name,
 		"apiKey":               refreshToken,
 		"providerSpecificData": psd,

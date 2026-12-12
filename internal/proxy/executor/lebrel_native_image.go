@@ -54,6 +54,12 @@ func SetLebrelNativeBaseURLForTest(origin string) {
 
 // lebrelNewUpstreamClient builds the client the native lanes use, honouring the
 // test seam and the request's transport.
+//
+// The chat lane and the picture lane share it on purpose: the seam is what
+// makes the lane testable at all, and a seam that only one of the two lanes
+// honours means the other one can only be exercised against the real
+// upstream — or, as the fallback suite had to do, with an exhausted account
+// as a stand-in for "the upstream refuses", which is a different thing.
 func lebrelNewUpstreamClient(client *http.Client) *lebrel.Client {
 	return lebrel.NewClient(lebrel.WithHTTPClient(client), lebrel.WithBaseURL(lebrelNativeBaseURL))
 }
