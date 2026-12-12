@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -516,6 +515,15 @@ func lebrelNativeRun(ctx context.Context, client *http.Client, req *Request, poo
 		if errors.Is(err, lebrel.ErrModelNotAllowed) {
 			return nil, err
 		}
+		// A request the upstream refuses is a property of the REQUEST, not of
+		// the account: every account gets the same refusal, because every
+		// account is asked the same question. Asking the next account only
+		// spends a turn of its daily allowance — and a pool that spends its
+		// whole allowance on a request nobody could serve is a pool that is
+		// out of turns for the rest of the day.
+		if errors.Is(err, lebrel.ErrRequestRejected) {
+			return nil, err
+		}
 		lastErr = err
 		// A session that expired is the account's problem, and it is
 		// fixable: sign in again and retry the turn once.
@@ -544,7 +552,10 @@ func lebrelNativeRun(ctx context.Context, client *http.Client, req *Request, poo
 			if errors.Is(err, lebrel.ErrModelNotAllowed) {
 				return nil, err
 			}
-			lastErr = err
+			if errors.Is(err, lebrel.ErrRequestRejected) {
+				return nil, err
+			}
+			lastErr = retryErr
 			// The renewed cookie was refused too. The account is dead:
 			// the password does not buy a working session.
 			if errors.Is(err, lebrel.ErrSessionExpired) {
@@ -669,22 +680,6 @@ type lebrelChatMsg struct {
 	Role      string           `json:"role"`
 	Content   string           `json:"content"`
 	ToolCalls []map[string]any `json:"tool_calls,omitempty"`
-}
-
-// openAIMessagesFromBody reads the message array out of an OpenAI chat
-// request.
-//
-// The array is read as raw JSON values rather than into a typed struct,
-// because a message's content may be a string or an array of content parts
-// and the upstream wants the text of both.
-func openAIMessagesFromBody(body []byte) []jsontext.Value {
-	var payload struct {
-		Messages []jsontext.Value `json:"messages"`
-	}
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil
-	}
-	return payload.Messages
 }
 
 // lebrelRandomID renders a random id for a completion.

@@ -77,6 +77,56 @@ func NormalizeMessages(messages []Message) []Message {
 	return out
 }
 
+// NormalizeOpenAIHistory maps an OpenAI request body onto the upstream's
+// messages.
+//
+// The body is read in whichever dialect the client spoke: `messages` for a
+// Chat Completions client, `input` for a Responses client. The gateway's own
+// /v1/responses entry converts a Responses request into the Chat shape
+// before it reaches this lane, so a Responses client is normally served —
+// but the lane does not lean on that. A body that carries `input` and
+// reaches this lane unconverted reads as an empty conversation, and the
+// client is told the request carries no message.
+//
+// The dialect is chosen by what the body carries, not guessed.
+func NormalizeOpenAIHistory(body []byte) []Message {
+	return NormalizeOpenAIMessages(historyItems(body))
+}
+
+// historyItems reads the conversation out of an OpenAI request body.
+//
+// A Chat Completions body carries `messages`; a Responses body carries
+// `input`, which is either an item array or a bare string.
+func historyItems(body []byte) []jsontext.Value {
+	var payload struct {
+		Messages []jsontext.Value `json:"messages"`
+		Input    jsontext.Value   `json:"input"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil
+	}
+	if len(payload.Messages) > 0 {
+		return payload.Messages
+	}
+	if len(payload.Input) == 0 {
+		return nil
+	}
+	var asString string
+	if err := json.Unmarshal(payload.Input, &asString); err == nil {
+		// A Responses body whose input is a bare string is one user turn.
+		item, err := json.Marshal(map[string]any{"role": "user", "content": asString})
+		if err != nil {
+			return nil
+		}
+		return []jsontext.Value{item}
+	}
+	var items []jsontext.Value
+	if err := json.Unmarshal(payload.Input, &items); err != nil {
+		return nil
+	}
+	return items
+}
+
 // NormalizeOpenAIMessages maps the raw OpenAI message array onto the
 // upstream's messages.
 //
@@ -111,12 +161,33 @@ func NormalizeOpenAIMessages(raw []jsontext.Value) []Message {
 	for _, item := range raw {
 		var msg struct {
 			Role       string         `json:"role"`
+			Type       string         `json:"type"`
 			Content    jsontext.Value `json:"content"`
 			ToolCalls  jsontext.Value `json:"tool_calls"`
 			ToolCallID string         `json:"tool_call_id"`
+			CallID     string         `json:"call_id"`
 			Name       string         `json:"name"`
+			Arguments  string         `json:"arguments"`
+			Output     jsontext.Value `json:"output"`
 		}
 		if err := json.Unmarshal(item, &msg); err != nil {
+			continue
+		}
+		// The Responses dialect: a call and a result are ITEMS, not turns
+		// with a role. They carry the same meaning as the Chat shape's
+		// assistant tool_calls and tool turn, so they are rendered the same
+		// way.
+		switch msg.Type {
+		case "function_call":
+			name := strings.TrimPrefix(strings.TrimSpace(msg.Name), "functions.")
+			if msg.CallID != "" && name != "" {
+				callNames[msg.CallID] = name
+			}
+			out = append(out, Message{Role: "assistant", Content: toolconv.RenderCall(name, msg.Arguments)})
+			continue
+		case "function_call_output":
+			name := callNames[msg.CallID]
+			out = append(out, Message{Role: "tool", Content: toolconv.RenderResult(name, flattenToolOutput(msg.Output))})
 			continue
 		}
 		role := strings.ToLower(strings.TrimSpace(msg.Role))
@@ -216,6 +287,41 @@ func flattenContent(value jsontext.Value) string {
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// flattenToolOutput renders a tool result's output as text.
+//
+// A tool's output is not a message: it is whatever the tool wrote, which is
+// often a JSON object rather than prose. An object is kept as its JSON text
+// rather than dropped — a result the model cannot read is a result the model
+// will guess at.
+func flattenToolOutput(value jsontext.Value) string {
+	if len(value) == 0 {
+		return ""
+	}
+	var asString string
+	if err := json.Unmarshal(value, &asString); err == nil {
+		return asString
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(value, &parts); err == nil {
+		lines := make([]string, 0, len(parts))
+		for _, part := range parts {
+			switch part.Type {
+			case "", "text", "input_text":
+				if part.Text != "" {
+					lines = append(lines, part.Text)
+				}
+			}
+		}
+		if len(lines) > 0 {
+			return strings.Join(lines, "\n")
+		}
+	}
+	return strings.TrimSpace(string(value))
 }
 
 // MaxTokensFromBody reads the output budget out of a chat request body.

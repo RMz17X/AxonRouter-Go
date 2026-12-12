@@ -66,6 +66,10 @@ type lebrelFakeUpstream struct {
 	requests []string
 	// turns counts the chat turns that reached the wire.
 	turns int
+	// refuseWith is the upstream's refusal code. When it is set, the fake
+	// refuses every turn with that code instead of answering — the shape
+	// the upstream's agent route uses for a request it will not accept.
+	refuseWith string
 }
 
 // newLebrelFakeUpstream builds the fake upstream.
@@ -150,11 +154,42 @@ func (u *lebrelFakeUpstream) serveChat(w http.ResponseWriter, r *http.Request) {
 	u.mu.Lock()
 	u.requests = append(u.requests, request)
 	u.turns++
-	reply := u.replies[len(u.replies)-1]
-	if len(u.requests) <= len(u.replies) {
-		reply = u.replies[len(u.requests)-1]
+	reply := ""
+	if len(u.replies) > 0 {
+		reply = u.replies[len(u.replies)-1]
+		if len(u.requests) <= len(u.replies) {
+			reply = u.replies[len(u.requests)-1]
+		}
 	}
+	refusal := u.refuseWith
 	u.mu.Unlock()
+
+	// A refusal, when the fake is asked for one. The upstream seals its
+	// refusals with the same transport it seals its answers with, so the
+	// fake seals this one too — a refusal in the clear would not exercise
+	// the path the lane actually reads.
+	if refusal != "" {
+		body, err := json.Marshal(map[string]any{
+			"error": map[string]any{
+				"code":    refusal,
+				"message": "Agent request could not be completed",
+			},
+		})
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		sealed, err := u.sealResponse(clientEnc, body)
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set(lebrel.NonceHeader, hex.EncodeToString(u.respNonce))
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write(sealed)
+		return
+	}
 
 	sealed, err := u.sealResponse(clientEnc, []byte(lebrelFakeAnswer(reply)))
 	if err != nil {
