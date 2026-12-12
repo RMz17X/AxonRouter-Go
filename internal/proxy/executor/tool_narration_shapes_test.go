@@ -71,6 +71,17 @@ func TestToolNarrationOnlyLeavesRealAnswersAlone(t *testing.T) {
 		"Gathering the logs now yields three errors.",
 		"Testing the build now passes.",
 		"Searching for the symbol turned up two call sites.",
+		// A delivered answer that opens with a promise frame and states a
+		// finding with a purpose clause: "I'll read the config to confirm"
+		// is the intent, and "I read the config to confirm" is the delivery.
+		"I read the config to confirm the port.",
+		// A delivered answer that reports a count.
+		"There are 12 handler files.",
+		// A delivered answer that refuses.
+		"I cannot access the network.",
+		// A very short delivered answer.
+		"Done.",
+		"Understood.",
 	}
 	for _, answer := range answers {
 		if toolNarrationOnly(answer) {
@@ -113,6 +124,8 @@ func TestToolNarrationOnlyCatchesRealPromises(t *testing.T) {
 		"Exploring the codebase to find the router.",
 		"Orienting myself in the repository.",
 		"Starting by orienting myself in the repository.",
+		// A promise whose purpose clause names the action.
+		"I'll read the config to confirm the port.",
 	}
 	for _, promise := range promises {
 		if !toolNarrationOnly(promise) {
