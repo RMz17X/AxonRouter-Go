@@ -60,6 +60,10 @@ func TestToolNarrationOnlyLeavesRealAnswersAlone(t *testing.T) {
 		// turn, so the promise was only the preamble of that answer.
 		"I'll check the API. It returns 200.",
 		"I'll check the logs. The build passes.",
+		// A delivery in the SAME sentence as the promise.
+		"I'll check the API and it returns 200.",
+		"I'll read the config to confirm the port is 3177.",
+		"I'll check the config, the port is 3177.",
 		"Searching for the symbol turned up two call sites.",
 		// A gerund subject with a copula or a plain main verb delivered.
 		"Reading the file has 42 lines.",
@@ -158,6 +162,20 @@ func TestToolNarrationOnlyCatchesRealPromises(t *testing.T) {
 		"Retrieving the record to see what it holds.",
 		// A code fence in front of the promise.
 		"```\nI'll read the entry point.\n```",
+		// A promise whose purpose clause names a claim verb: the purpose
+		// carries no finding, so it is still a promise.
+		"I'll search for the upstream's model list to confirm it.",
+		// A claim inside a subordinate clause is the thing the promise is
+		// about, not a delivery: the question it will answer, the file it
+		// will read, the place it will search.
+		"I'll check if the port is open.",
+		"I'll read the file that contains the config.",
+		"I'll search for where the handler is defined.",
+		"I'll check what the error means.",
+		"I'll look at how the router works.",
+		"I'll check whether the build passes.",
+		"I'll read the config to confirm whether the port is 3177.",
+		"I'll run the tests and check if the build passes.",
 	}
 	for _, promise := range promises {
 		if !toolNarrationOnly(promise) {
