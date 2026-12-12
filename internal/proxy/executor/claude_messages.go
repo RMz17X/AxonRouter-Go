@@ -143,6 +143,7 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 	}
 	doneSeen := false
 	sawTerminal := false // saw message_delta (with stop_reason) or message_stop
+	finishSeen := false  // a translated chunk carrying finish_reason reached the client
 	var writeErr error
 	mmOpenAIFilter := miniMaxOpenAIFilter(req)
 	emit := func(payload []byte) {
@@ -155,6 +156,10 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 		trimmed := bytes.TrimSpace(payload)
 		if string(trimmed) == "[DONE]" {
 			doneSeen = true
+			if !finishSeen && bridge == nil {
+				term := []byte(`data: {"id":` + mustJSONString(state.MessageID) + `,"object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n")
+				_, _ = hw.Write(term)
+			}
 			_, _ = hw.Write([]byte("data: [DONE]\n\n"))
 			if flusher != nil {
 				flusher.Flush()
@@ -203,6 +208,9 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 		if flusher != nil {
 			flusher.Flush()
 		}
+		if bytes.Contains(out, []byte(`"finish_reason":"`)) && !bytes.Contains(out, []byte(`"finish_reason":null`)) {
+			finishSeen = true
+		}
 		if bytes.Contains(out, []byte("[DONE]")) {
 			doneSeen = true
 		}
@@ -244,7 +252,10 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 		// Truncated or mid-stream aborted upstream: mirror SSECopy's terminal
 		// synthesis (PR #4079) so clients like Oh My Pi get an explicit
 		// finish_reason instead of "stream closed before finish_reason".
-		if err != nil || !sawTerminal {
+		// sawTerminal only proves the upstream sent a terminal-looking event;
+		// if translation dropped its finish_reason chunk, strict clients
+		// still abort with "stream ended without finish_reason".
+		if err != nil || !sawTerminal || !finishSeen {
 			term := []byte(`data: {"id":` + mustJSONString(state.MessageID) + `,"object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"network_error"}]}` + "\n\n")
 			if _, werr := hw.Write(term); werr == nil && flusher != nil {
 				flusher.Flush()
