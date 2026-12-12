@@ -1,4 +1,5 @@
 ### Fixed
+### Fixed
 `internal/proxy/executor/lebrel_native.go` — one stalled account can no
 longer eat the whole turn.
 
