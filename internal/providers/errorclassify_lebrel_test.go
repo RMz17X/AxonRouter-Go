@@ -82,6 +82,23 @@ func TestClassifyLebrel(t *testing.T) {
 			status: http.StatusNotFound,
 			body:   `{"error":{"message":"no such route"}}`,
 		},
+		{
+			// The upstream refuses a REQUEST it will not accept. It says
+			// nothing about the model, the account or the credential, so
+			// nothing is parked and the connection is not retired: a
+			// cooldown here would take a working connection out of service
+			// over a request the client can fix by changing what it sends.
+			name:   "a refused request parks nothing",
+			status: http.StatusBadRequest,
+			body:   `{"error":{"code":"agent_request_failed","message":"Agent request could not be completed"}}`,
+			wantOK: true,
+		},
+		{
+			name:   "the plain wording of the same refusal parks nothing either",
+			status: http.StatusBadRequest,
+			body:   `{"error":{"message":"Agent request could not be completed"}}`,
+			wantOK: true,
+		},
 	}
 
 	for _, tt := range tests {

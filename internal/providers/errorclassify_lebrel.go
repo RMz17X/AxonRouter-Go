@@ -64,6 +64,19 @@ var (
 		"lebrel re-login failed",
 		"re-login failed",
 	}
+
+	// The upstream refused the REQUEST: its agent route answered
+	// `agent_request_failed` for a conversation shape it will not accept.
+	//
+	// This is neither the model nor the account nor the credential — every
+	// account gets the same refusal for the same request — so nothing is
+	// parked and the connection is not retired. The request is at fault, and
+	// the lane's own folding (see internal/lebrel.NormalizeOpenAIMessages) is
+	// what keeps requests out of this state in the first place.
+	lebrelRequestMarkers = []string{
+		"agent_request_failed",
+		"agent request could not be completed",
+	}
 )
 
 // lebrelDailyResetCooldownMs is how long a lebrel account stays parked
@@ -96,6 +109,19 @@ func classifyLebrel(statusCode int, lowerError, provider string) (ErrorClassific
 	// in already-lowercased text, but tests and future callers should not have
 	// to know that.
 	lowerError = strings.ToLower(lowerError)
+
+	// The upstream refused the REQUEST. Nothing is parked: the refusal says
+	// nothing about the model, the account or the credential, so a cooldown
+	// here would take a working connection out of service over a request the
+	// client can fix by changing what it sends.
+	//
+	// The check comes FIRST among the 4xx branches: the refusal is a 400, and
+	// a 400 that matched a later branch would park the wrong thing.
+	for _, marker := range lebrelRequestMarkers {
+		if strings.Contains(lowerError, marker) {
+			return ErrorClassification{ShouldFallback: false}, true
+		}
+	}
 
 	// A model the free endpoint does not carry: park the model and let the
 	// fallback try elsewhere. Never the account — every account in the pool

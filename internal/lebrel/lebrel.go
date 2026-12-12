@@ -135,6 +135,20 @@ var ErrSessionExpired = errors.New("lebrel: the session expired")
 // its daily allowance.
 var ErrAccountExhausted = errors.New("lebrel: every account is out of turns until the daily reset")
 
+// ErrRequestRejected is returned when the upstream refuses the REQUEST.
+//
+// The upstream's agent route answers `agent_request_failed` for a request it
+// will not accept — a turn it cannot read, a shape it does not carry. It is
+// a property of the request, not of the account: every account in the pool
+// gets the same refusal, because every account is asked the same question.
+//
+// The lane's own folding exists to keep requests out of this state (see
+// NormalizeOpenAIMessages), but the refusal has to be handled when it does
+// happen: the rotation stops on it, so one unanswerable request cannot walk
+// the pool and spend its whole daily allowance, and the client is told what
+// was refused.
+var ErrRequestRejected = errors.New("lebrel: the upstream refused the request")
+
 // UpstreamError is an upstream failure with the status the client should
 // see.
 type UpstreamError struct {
@@ -180,6 +194,28 @@ func (e *UpstreamError) Is(target error) bool {
 	case ErrSessionExpired:
 		return e.StatusCode == http.StatusUnauthorized || e.StatusCode == http.StatusForbidden ||
 			isSessionExpiry(e.Code, e.Message, string(e.Body))
+	case ErrRequestRejected:
+		return isRequestRefusal(e.Code, e.Message, string(e.Body))
+	}
+	return false
+}
+
+// isRequestRefusal reports whether the upstream refused the REQUEST.
+//
+// The upstream answers `agent_request_failed` for a request its agent route
+// will not accept. The refusal is recognised by its TEXT, not by its status:
+// the upstream uses 400 for refusals that are not about the model (the model
+// refusal is `model_not_allowed`), so a status gate here would swallow every
+// request refusal as well.
+func isRequestRefusal(code, message, body string) bool {
+	low := strings.ToLower(code + " " + message + " " + body)
+	for _, marker := range []string{
+		"agent_request_failed",
+		"agent request could not be completed",
+	} {
+		if strings.Contains(low, marker) {
+			return true
+		}
 	}
 	return false
 }

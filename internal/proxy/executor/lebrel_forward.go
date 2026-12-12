@@ -57,7 +57,15 @@ func forwardLebrelNative(w http.ResponseWriter, req *Request) error {
 			Body:       []byte(`{"error":{"code":"missing_model","message":"the chat request carries no model"}}`),
 		}
 	}
-	messages := lebrel.NormalizeOpenAIMessages(openAIMessagesFromBody(req.Body))
+	// The history is folded here, at the edge of the wire, because the
+	// folding is a rule about what the UPSTREAM accepts: it has no field for
+	// a tool call or a tool result, and it refuses an empty turn outright.
+	// A caller that forgot the rule would send a request the upstream
+	// answers with `agent_request_failed`.
+	//
+	// The body is read in whichever dialect the client spoke, so a
+	// Responses body that reaches this lane unconverted is still read.
+	messages := lebrel.NormalizeOpenAIHistory(req.Body)
 	if len(messages) == 0 {
 		return &proxy.UpstreamError{
 			StatusCode: http.StatusBadRequest,
@@ -107,6 +115,15 @@ func lebrelUpstreamError(err error) error {
 		return &proxy.UpstreamError{
 			StatusCode: http.StatusBadGateway,
 			Body:       []byte(`{"error":{"code":"all_accounts_exhausted","message":"all lebrel accounts are exhausted; the free allowance resets at 00:00 UTC"}}`),
+		}
+	case errors.Is(err, lebrel.ErrRequestRejected):
+		// The upstream refused the REQUEST — it is not the model, not the
+		// account and not the credential, so the answer says so and names
+		// the upstream's own code. The bare 400 the upstream answered with
+		// carried a code the client could not act on and no explanation.
+		return &proxy.UpstreamError{
+			StatusCode: http.StatusBadRequest,
+			Body:       []byte(`{"error":{"code":"agent_request_failed","message":"the upstream refused the request; the conversation shape is not one it accepts"}}`),
 		}
 	}
 	var upstream *lebrel.UpstreamError
