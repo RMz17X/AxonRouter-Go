@@ -178,6 +178,12 @@ func deepSeekRenderTools(tools []deepSeekToolSpec) string {
 		"say so plainly. Do not substitute what you recall, and do not describe output " +
 		"that was not returned.\n")
 	b.WriteString("- Only call a tool when you actually need data you do not already have.\n")
+	// Agentic clients end the turn on a prose-only reply. A preamble like
+	// "I'll start by mapping the repo" with no call reads as the final
+	// answer and the session stops there, so narration must ride with a call.
+	b.WriteString("- Never reply with narration alone (\"I'll start by...\", \"Let me check...\") " +
+		"when the task still needs tool data: that ends the session. Put the tool call " +
+		"in the same reply, or skip the narration entirely.\n")
 	b.WriteString("- If several calls are needed, put them all in one reply rather than " +
 		"answering one at a time.\n")
 	return b.String()
