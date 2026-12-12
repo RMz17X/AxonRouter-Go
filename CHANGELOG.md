@@ -1,5 +1,13 @@
 # Changelog
 
+## [v1.10.144] - 2026-12-13
+
+### Fixed
+- **Lebrel narration reprompt (PR #105).** When a request declares tools
+  and the model answers with short narration and no tool call, the
+  gateway reprompts upstream once demanding the call; agentic sessions
+  no longer end after "I'll start by...".
+
 ## [v1.10.143] - 2026-12-12
 
 ### Fixed
