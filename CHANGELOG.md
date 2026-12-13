@@ -1,5 +1,11 @@
 # Changelog
 
+## [v1.10.153] - 2026-12-13
+
+### Fixed
+- **Lebrel markerless answer (PR #121).** The mid-flight structural
+  rule must not reprompt an answer it cannot read.
+
 ## [v1.10.152] - 2026-12-13
 
 ### Fixed
