@@ -1,5 +1,14 @@
 # Changelog
 
+## [v1.10.154] - 2026-12-13
+
+### Fixed
+- **Lebrel first byte + reprompt admission (PR #123).** Streaming
+  turns commit an SSE keepalive before the first upstream call with
+  a heartbeat for the ladder duration, so Cloudflare no longer 504s
+  a healthy slow turn. Reprompt admission projects elapsed + turn
+  estimate and refuses when it no longer fits the first-byte window.
+
 ## [v1.10.153] - 2026-12-13
 
 ### Fixed
