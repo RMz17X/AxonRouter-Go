@@ -54,6 +54,27 @@ const (
 	ToolNarrationFailed = "failed"
 )
 
+// The reasons a reprompt could not run.
+//
+// The set is closed for the same reason the outcome set is: the label names
+// the SHAPE of what happened, and a free-form reason would multiply the
+// series count by whatever the caller invents on a bad day.
+//
+// They are separated because the operator's next question differs for each:
+// a gone budget is a latency problem, a failed retry is a capacity problem
+// (the pool was out of turns), and an unrecorded reason is a bug in the
+// caller.
+const (
+	// ToolNarrationReasonFirstByteBudget: the request's first-byte budget
+	// was gone, so the retry would have started against an expired
+	// deadline.
+	ToolNarrationReasonFirstByteBudget = "first_byte_budget"
+	// ToolNarrationReasonRetryFailed: the retry's own upstream turn
+	// failed — the pool was out of turns, or the upstream refused the
+	// account.
+	ToolNarrationReasonRetryFailed = "retry_failed"
+)
+
 // Metrics owns one registry and the collectors registered in it.
 type Metrics struct {
 	reg *prometheus.Registry
@@ -146,8 +167,8 @@ func New() *Metrics {
 		}, []string{"provider", "model", "outcome"}),
 		ToolNarrations: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "router_tool_narrations_total",
-			Help: "Tool-declared turns whose answer carried no tool call, by what the lane did about it: narrated (the turn was a narration), recovered (a reprompt produced a call or a real answer), exhausted (every reprompt narrated too, so the budget ran out), failed (a reprompt could not run).",
-		}, []string{"provider", "model", "outcome"}),
+			Help: "Tool-declared turns whose answer carried no tool call, by what the lane did about it: narrated (the turn was a narration), recovered (a reprompt produced a call or a real answer), exhausted (every reprompt narrated too, so the budget ran out), failed (a reprompt could not run). The reason label says WHY a reprompt could not run: first_byte_budget (the request's budget was gone), retry_failed (the upstream turn failed), or empty (no reason recorded).",
+		}, []string{"provider", "model", "outcome", "reason"}),
 	}
 	reg.MustRegister(
 		m.RequestsTotal, m.RequestDuration, m.TimeToFirstToken,
@@ -352,11 +373,26 @@ func (m *Metrics) RecordHedgeCandidate(provider, model, outcome string) {
 // handed prose instead of a call. A lane that reprompted three times and
 // still failed is a lane whose reprompts are not working, and that is only
 // visible as a number.
+//
+// The reason is empty for every outcome but "failed", where it says WHY the
+// reprompt could not run. The production death of 2026-12-13 was one of
+// those, and the outcome alone did not say which cause it was — an operator
+// reading the graph saw one number and three possible causes.
 func RecordToolNarration(provider, model, outcome string) {
-	Default().RecordToolNarration(provider, model, outcome)
+	Default().RecordToolNarration(provider, model, outcome, "")
+}
+
+// RecordToolNarrationWithReason counts one narration-only turn and says WHY
+// a reprompt could not run.
+//
+// The reason is a CLOSED set, for the same reason the outcome is: a
+// free-form reason would multiply the series count by whatever the caller
+// invents on a bad day.
+func RecordToolNarrationWithReason(provider, model, outcome, reason string) {
+	Default().RecordToolNarration(provider, model, outcome, reason)
 }
 
 // RecordToolNarration counts one narration-only turn on m.
-func (m *Metrics) RecordToolNarration(provider, model, outcome string) {
-	m.ToolNarrations.WithLabelValues(Label(provider), Label(model), Label(outcome)).Inc()
+func (m *Metrics) RecordToolNarration(provider, model, outcome, reason string) {
+	m.ToolNarrations.WithLabelValues(Label(provider), Label(model), Label(outcome), Label(reason)).Inc()
 }

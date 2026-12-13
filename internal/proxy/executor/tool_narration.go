@@ -304,23 +304,44 @@ var toolNarrationSubordinate = regexp.MustCompile(
 // claim verb with a subject in front of it, and no subordinate opener
 // between the start of the clause and the claim.
 func toolNarrationClauseAsserts(clause string) bool {
+	return toolNarrationClauseAssertsWithSubject("", clause)
+}
+
+// toolNarrationClauseAssertsWithSubject reports whether a clause states a
+// finding, with the subject of the clause supplied from outside.
+//
+// The subject is what decides, and it is not always in the clause: "I
+// searched the repo for the handler and found it in chat/route.go" splits
+// at the conjunction, and the segment that carries the finding — "found it
+// in chat/route.go" — has no subject of its own. The subject of the
+// sentence reaches across the joint.
+//
+// A subject carried in from outside is only used when the clause has none
+// of its own. A clause that names its own subject is read on its own
+// terms, because that subject may be what makes the clause a finding: "the
+// integration suite needs PostgreSQL" states a fact, and "I need the entry
+// point" announces an intention.
+func toolNarrationClauseAssertsWithSubject(subject, clause string) bool {
 	clause = strings.TrimSpace(clause)
 	loc := toolNarrationClaim.FindStringIndex(clause)
 	if loc == nil {
 		return false
 	}
-	subject := strings.TrimSpace(clause[:loc[0]])
-	if subject == "" {
+	own := strings.TrimSpace(clause[:loc[0]])
+	if own == "" {
+		own = strings.TrimSpace(subject)
+	}
+	if own == "" {
 		return false
 	}
-	if toolNarrationSubordinate.MatchString(subject) {
+	if toolNarrationSubordinate.MatchString(own) {
 		return false
 	}
 	// A first-person obligation is an INTENTION, not a finding: "I need the
 	// entry point" announces the step it is about to take. The third-person
 	// form is a finding: "the integration suite needs PostgreSQL" states a
 	// fact about the suite.
-	if toolNarrationObligation(subject, clause[loc[0]:loc[1]]) {
+	if toolNarrationObligation(own, clause[loc[0]:loc[1]]) {
 		return false
 	}
 	// A clause that announces an INTENTION is not a delivery: "Then I'll
@@ -395,13 +416,92 @@ var toolNarrationPurposeVerb = regexp.MustCompile(
 //
 // The prose is the text the client would see: the call scaffolding already
 // stripped.
+//
+// This is the WORD-shaped detector: it reads the sentences. It is kept
+// because it is precise about the shapes it knows, and it is kept because
+// the STRUCTURAL rule (tool_narration_structural.go) consults it as one
+// signal among three.
+//
+// The state-aware entry point is toolNarrationOnlyWithState. A caller that
+// knows what the client was waiting for uses that one; a caller that does
+// not has this one, which is the word-shaped rule alone.
 func toolNarrationOnly(prose string) bool {
+	return toolNarrationOnlyWithState(prose, toolNarrationState{})
+}
+
+// toolNarrationOnlyWithState reports whether a reply with no tool call in it
+// is a promise rather than an answer, taking the conversation state into
+// account.
+//
+// The rule has two halves, and they are tried in this order:
+//
+//  1. The WORD-shaped detector (toolNarrationOnly's body) decides when it
+//     can: the reply announces a step that has not happened yet, and the
+//     sentence rules are precise about that. A reply it calls a promise is
+//     a promise.
+//
+//  2. The STRUCTURAL detector decides the rest, and it decides by SHAPE
+//     rather than by vocabulary: a short reply that delivers no finding is
+//     a preamble when the client was mid-flight, and a final answer
+//     otherwise.
+//
+// The order matters because the word detector is the stricter of the two and
+// its verdict is never overridden: a reply that SAYS it is about to act is a
+// narration even when it is long and carries a finding, because the client
+// asked for the action and the model announced instead of doing it.
+//
+// The structural half is what closes the whack-a-mole. The word detector is
+// right about every sentence it has been shown and it is still one sentence
+// short of the next one, because the ways a model can announce a step are
+// open. The structural half does not read the sentence: it reads the KIND
+// of the reply.
+func toolNarrationOnlyWithState(prose string, state toolNarrationState) bool {
 	trimmed := strings.TrimSpace(prose)
 	if trimmed == "" {
 		// Nothing at all where a call was expected: the turn produced no
 		// answer, so it is worth one more try.
 		return true
 	}
+	// A reply that is STRUCTURALLY a finished answer is never reprompted.
+	//
+	// This check comes first because it is the one that protects the
+	// client: a delivered answer is the answer the client asked for, and
+	// reprompting it spends a turn of the account's daily allowance AND
+	// throws the answer away. Every other rule may only take a reply away
+	// from this one, never the other way round.
+	//
+	// The structural check is not the whole rule. It asks "is this reply a
+	// finished answer?", and a reply that is neither a finished answer nor
+	// a preamble is ordinary chat — which is where the word-shaped rule
+	// below still has the final word.
+	if toolNarrationStructurallyFinal(trimmed) {
+		return false
+	}
+	// The word-shaped rule: the reply announces a step that has not
+	// happened yet.
+	//
+	// It is the precise rule about the sentences it knows, and it stays
+	// whole with its own guards — those guards are where the false-positive
+	// risk lives and they are well pinned.
+	if toolNarrationWordsOnly(trimmed) {
+		return true
+	}
+	// The structural preamble rule: the reply announces nothing at all, and
+	// the conversation says the task is mid-flight.
+	//
+	// This is the half the word-shaped rule cannot reach, and it is the
+	// half that does not go stale: it reads the KIND of the reply rather
+	// than the words in it.
+	return toolNarrationStructurallyPreamble(trimmed, state)
+}
+
+// toolNarrationWordsOnly is the word-shaped detector: the reply announces a
+// step that has not happened yet.
+//
+// This is the rule that came before the structural one, and it is unchanged
+// by it. It is kept whole, and it keeps its own guards, because the guards
+// are where the false-positive risk lives and they are well pinned.
+func toolNarrationWordsOnly(trimmed string) bool {
 	// A long answer has DELIVERED something. It may open with a promise and
 	// then report a page of findings, and that page is the answer the client
 	// is waiting for; a second turn of the allowance would buy nothing.

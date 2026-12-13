@@ -77,6 +77,14 @@ func RenderCalls(calls []Call) string {
 	return strings.Join(lines, "\n")
 }
 
+// ResultPrefix opens the line a tool result renders as.
+//
+// The spelling lives here because the lanes that READ the convention have to
+// recognise it: a lane that decides "the client just sent me a tool result"
+// cannot grep for a string this package writes in a different place. So the
+// prefix and the renderer are one fact, kept in one file.
+const ResultPrefix = "Tool result ("
+
 // RenderResult renders one tool result as the line the tool prompt names.
 //
 // The name says which tool produced the text. A result whose name is unknown
@@ -93,7 +101,16 @@ func RenderResult(name, text string) string {
 	}
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return "Tool result (" + name + ")"
+		return ResultPrefix + name + ")"
 	}
-	return "Tool result (" + name + ") " + text
+	return ResultPrefix + name + ") " + text
+}
+
+// IsResult reports whether the text is a rendered tool result.
+//
+// It is the read side of the same convention: a caller that needs to know
+// "is this turn carrying tool output?" asks here rather than repeating the
+// spelling.
+func IsResult(text string) bool {
+	return strings.HasPrefix(strings.TrimSpace(text), ResultPrefix)
 }

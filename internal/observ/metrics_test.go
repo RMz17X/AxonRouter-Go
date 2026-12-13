@@ -303,18 +303,45 @@ func TestRecordToolNarration(t *testing.T) {
 	RecordToolNarration("lebrel", "narration-metric-marker", ToolNarrationNarrated)
 	RecordToolNarration("lebrel", "narration-metric-marker", ToolNarrationRecovered)
 	RecordToolNarration("lebrel", "narration-metric-marker", ToolNarrationExhausted)
-	RecordToolNarration("lebrel", "narration-metric-marker", ToolNarrationFailed)
+	RecordToolNarrationWithReason("lebrel", "narration-metric-marker", ToolNarrationFailed,
+		ToolNarrationReasonFirstByteBudget)
 	rec := httptest.NewRecorder()
 	Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	body, _ := io.ReadAll(rec.Body)
 	for _, want := range []string{
-		`router_tool_narrations_total{model="narration-metric-marker",outcome="narrated",provider="lebrel"} 1`,
-		`router_tool_narrations_total{model="narration-metric-marker",outcome="recovered",provider="lebrel"} 1`,
-		`router_tool_narrations_total{model="narration-metric-marker",outcome="exhausted",provider="lebrel"} 1`,
-		`router_tool_narrations_total{model="narration-metric-marker",outcome="failed",provider="lebrel"} 1`,
+		`router_tool_narrations_total{model="narration-metric-marker",outcome="narrated",provider="lebrel",reason="unknown"} 1`,
+		`router_tool_narrations_total{model="narration-metric-marker",outcome="recovered",provider="lebrel",reason="unknown"} 1`,
+		`router_tool_narrations_total{model="narration-metric-marker",outcome="exhausted",provider="lebrel",reason="unknown"} 1`,
+		`router_tool_narrations_total{model="narration-metric-marker",outcome="failed",provider="lebrel",reason="first_byte_budget"} 1`,
 	} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("metrics body missing %s", want)
 		}
+	}
+}
+
+// The reason is a CLOSED set.
+//
+// The label names the shape of what happened, and a free-form reason would
+// multiply the series count by whatever the caller invents on a bad day.
+// The two reasons the lane can record are pinned here so that a new one has
+// to be a deliberate act.
+func TestToolNarrationReasonsAreAClosedSet(t *testing.T) {
+	reasons := []string{
+		ToolNarrationReasonFirstByteBudget,
+		ToolNarrationReasonRetryFailed,
+	}
+	seen := map[string]bool{}
+	for _, reason := range reasons {
+		if reason == "" {
+			t.Error("a reason is empty — every reason has to name a shape")
+		}
+		if seen[reason] {
+			t.Errorf("the reason %q is recorded twice", reason)
+		}
+		seen[reason] = true
+	}
+	if len(seen) != 2 {
+		t.Errorf("the reason set has %d entries, want 2", len(seen))
 	}
 }

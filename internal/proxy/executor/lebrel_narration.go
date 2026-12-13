@@ -108,6 +108,19 @@ func lebrelRepromptInstructionFor(tools []deepSeekToolSpec, empty bool, attempt 
 	return b.String()
 }
 
+// lebrelNarrationTurns reads the conversation the reply answers into the
+// shape the structural rule wants.
+//
+// The structural rule is provider-agnostic, so it does not take the lebrel
+// message type; this is the adapter that hands it what it needs.
+func lebrelNarrationTurns(messages []lebrel.Message) []toolNarrationTurn {
+	turns := make([]toolNarrationTurn, 0, len(messages))
+	for _, message := range messages {
+		turns = append(turns, toolNarrationTurn{role: message.Role, content: message.Content})
+	}
+	return turns
+}
+
 // lebrelTurnFunc runs one upstream turn.
 type lebrelTurnFunc func(messages []lebrel.Message) (*lebrelNativeChat, error)
 
@@ -192,8 +205,21 @@ func lebrelRunWithRepromptAllowed(ctx context.Context, run lebrelTurnFunc, messa
 	if len(tools) == 0 || !cfg.allowsCall {
 		return first, nil
 	}
+	// The conversation state the reply answers.
+	//
+	// It is read ONCE, before the first attempt, because it is a fact about
+	// the REQUEST and not about the reply: whether the client just sent
+	// tool results, and so whether it is waiting for the next step.
+	//
+	// The state is what makes the structural rule safe. Without it, a short
+	// reply that delivers no finding is ambiguous — a preamble or a terse
+	// answer — and guessing wrong costs a turn of the daily allowance and a
+	// delivered answer. With it, the question is answered by a fact the
+	// client already knows.
+	state := toolNarrationStateFromTurns(lebrelNarrationTurns(messages))
+
 	prose, calls := lebrelToolCalls(first.text, tools)
-	if len(calls) > 0 || !toolNarrationOnly(prose) {
+	if len(calls) > 0 || !toolNarrationOnlyWithState(prose, state) {
 		return first, nil
 	}
 	// The turn narrated. This is the funnel's top: the answer carried no
@@ -222,6 +248,14 @@ func lebrelRunWithRepromptAllowed(ctx context.Context, run lebrelTurnFunc, messa
 	// tell them apart: the first means the model will not make the call, the
 	// second means the lane ran out of budget or pool.
 	exhausted := true
+	// reason names WHY a reprompt could not run.
+	//
+	// It is carried because "failed" alone does not say enough. The
+	// production death of 2026-12-13 was a reprompt that could not run, and
+	// the operator reading the graph saw one number that covered three
+	// different causes. The reason is the answer to "what would I have to
+	// fix", so it travels with the outcome.
+	reason := ""
 
 	for attempt := 1; attempt <= lebrelMaxReprompts; attempt++ {
 		// Nothing left to wait for: the retry would start against an expired
@@ -231,6 +265,7 @@ func lebrelRunWithRepromptAllowed(ctx context.Context, run lebrelTurnFunc, messa
 			log.WarnCtx(ctx, "lebrel", "the narration reprompt was skipped: the first-byte budget is gone",
 				"attempt", attempt)
 			exhausted = false
+			reason = observ.ToolNarrationReasonFirstByteBudget
 			break
 		}
 
@@ -249,10 +284,12 @@ func lebrelRunWithRepromptAllowed(ctx context.Context, run lebrelTurnFunc, messa
 			// the client gets it.
 			log.WarnCtx(ctx, "lebrel", "the narration retry failed", "attempt", attempt, "error", err)
 			exhausted = false
+			reason = observ.ToolNarrationReasonRetryFailed
 			break
 		}
 		if retry == nil {
 			exhausted = false
+			reason = observ.ToolNarrationReasonRetryFailed
 			break
 		}
 
@@ -266,7 +303,7 @@ func lebrelRunWithRepromptAllowed(ctx context.Context, run lebrelTurnFunc, messa
 		// A retry that answers in PLAIN TEXT has answered. The client asked
 		// with tool_choice "auto", the model chose to answer, and that answer
 		// is worth more than the narration the retry exists to replace.
-		if strings.TrimSpace(retryProse) != "" && !toolNarrationOnly(retryProse) {
+		if strings.TrimSpace(retryProse) != "" && !toolNarrationOnlyWithState(retryProse, state) {
 			observ.RecordToolNarration(cfg.provider, cfg.model, observ.ToolNarrationRecovered)
 			return retry, nil
 		}
@@ -287,13 +324,30 @@ func lebrelRunWithRepromptAllowed(ctx context.Context, run lebrelTurnFunc, messa
 	//
 	// The answer is the model's own text: the lane does not repair it, it
 	// hands back what the model said and lets the client read it.
+	//
+	// The two outcomes are different failures and an operator has to tell
+	// them apart:
+	//
+	//   - EXHAUSTED: the model narrated on every attempt. The ladder ran
+	//     and the model would not make the call. This is a MODEL problem.
+	//   - FAILED: a reprompt could not run. The ladder never got its turn.
+	//     This is a CAPACITY problem — the pool was out of turns, the
+	//     upstream refused the retry, or the request's first-byte budget
+	//     was gone.
+	//
+	// The production death of 2026-12-13 was the second kind, and the
+	// metric could not say so: "failed" covered three different reasons,
+	// so an operator reading router_tool_narrations_total saw one number
+	// and three possible causes. The reason is carried in the log line and
+	// in the metric label, so the graph answers the question on its own.
 	if exhausted {
 		observ.RecordToolNarration(cfg.provider, cfg.model, observ.ToolNarrationExhausted)
 		log.WarnCtx(ctx, "lebrel", "the narration reprompt budget was exhausted: the model narrated on every attempt",
 			"attempts", lebrelMaxReprompts)
 	} else {
-		observ.RecordToolNarration(cfg.provider, cfg.model, observ.ToolNarrationFailed)
-		log.WarnCtx(ctx, "lebrel", "the narration reprompt could not run: the answer so far is what the client gets")
+		observ.RecordToolNarrationWithReason(cfg.provider, cfg.model, observ.ToolNarrationFailed, reason)
+		log.WarnCtx(ctx, "lebrel", "the narration reprompt could not run: the answer so far is what the client gets",
+			"reason", reason)
 	}
 	return last, nil
 }

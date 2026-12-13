@@ -1,0 +1,107 @@
+### Fixed
+- **The Lebrel narration detector now decides by SHAPE, and a reprompt that
+  could not run says why.** An AI Assistant analysis task on
+  `/workspaces/petanian` ran 979 log lines and many tool calls on 2026-12-13
+  (production 1.10.151) and then died with
+
+      I'll start by mapping the real structure and then reading the core
+      paths (collector routes/storage, worker engine/journal, bridge).
+
+  EXIT:0, no final report. That is the fifth narration death shape in one
+  day (#105, #111, #114, #116, #118 each closed the previous one), and the
+  closing rate was the symptom: every fix enumerated one sentence shape, and
+  the ways a model can announce a step are OPEN — read, search, understand,
+  assess, identify, triage, correlate, map, survey, and whatever verb comes
+  next. Five fixes in a day is a whack-a-mole with the model holding the
+  hammer.
+
+  **The cause was measured, not guessed.** The production metric
+  `router_tool_narrations_total` on `api.gateway` at 1.10.151 reads:
+
+      narrated  = 9
+      recovered = 8
+      failed    = 1
+      exhausted = 0   (the series is absent from the scrape)
+
+  and that settles it:
+
+  - `narrated = 9` means the detector FIRED on nine turns. A detector MISS
+    records nothing at all — the miss path returns before any counter is
+    incremented — so this death was **not** a detector miss. The production
+    sentence is in the corpus test and the detector catches it.
+  - `exhausted = 0` means the three-reprompt ladder was never exhausted. No
+    turn burned all three reprompts and still narrated. So this death was
+    **not** 3-reprompt budget exhaustion either.
+  - `failed = 1` is the death: a reprompt that **could not run**. The lane
+    detected the narration, went to spend a retry, and the retry never
+    produced an answer — so the client got the original narration and the
+    session died exactly where it would have died without the reprompt.
+
+  The first-byte budget was **not** the reason the retry could not run: every
+  Lebrel request sits in the `<=30s` duration bucket (`count=10`,
+  `sum=84.94s`) while the first-byte budget is 90 s
+  (`internal/handlers/chat/first_byte_deadline.go:54`), so the budget was
+  nowhere near spent. The retry's own upstream turn failed — the pool was
+  out of turns, or the upstream refused it.
+
+  So the fix is the structural rule, plus the visibility that was missing
+  from the failure.
+
+- **The rule now decides by STRUCTURE, not by sentence shape.** The detector
+  asks two questions instead of one. The word-shaped rule it had is kept
+  whole, and it stays the precise one about the sentences it knows. The new
+  half asks what KIND of thing the reply is, and every signal in it is a
+  measurement or a closed marker — never "which verb did the model pick":
+
+  - **LENGTH and STRUCTURE.** A final report is long, multi-paragraph, and
+    carries findings — file:line references, paths, lists, counts. A
+    narration death is one to three sentences.
+  - **CONVERSATION STATE.** If the client just sent tool results, the task is
+    mid-flight: the client ran a tool and is waiting for the NEXT step, so a
+    short reply that delivers no finding is a preamble. This is the signal
+    the word-shaped rule cannot have — it does not read the reply, it reads
+    the conversation the client sent, and the client knows something the
+    reply does not.
+  - **COMPLETION MARKERS versus open-ended promise markers.** A reply that
+    announces it is going to TALK about what it found is an answer, because
+    talking IS the work the client asked for.
+
+  The rule fires only when ALL of it holds: tools are declared in the
+  request, AND the reply contains no tool call, AND the reply is NOT a
+  plausible final answer.
+
+  The consequence is that a promise whose action verb the rule has never
+  seen is caught, because the promise FRAME is a closed shape — "I'll start
+  by", "Let me", "Before …", "Time to" — and a model can invent a new way
+  to act but not a new way to say "I am about to". And a preamble that names
+  NO step at all ("Continuing with the worker engine.") is caught too, which
+  is the shape the word detector could not reach at all.
+
+- **A genuine final answer is never reprompted, and that is pinned from
+  both sides.** The false positive is the expensive mistake: it spends a turn
+  of the account's daily allowance AND throws a delivered answer away. The
+  corpus test carries every production answer shape — a long report with
+  findings, a short direct answer to a direct question, the delivered shapes
+  from #114, and courtesy closings — and every one of them must survive the
+  rule, both on the first turn and mid-flight. A refusal is an answer too:
+  "I cannot access the network" tells the client what the model cannot do,
+  and that is the end of its turn.
+
+- **The corpus.** Every production narration sentence from #105, #111, #114,
+  #116, #118 and the 2026-12-13 14:45 death is collected verbatim in
+  `internal/proxy/executor/tool_narration_corpus_test.go` and must reprompt.
+  The answer corpus sits beside it and must not.
+
+- **A reprompt that could not run now says why.** `failed` covered three
+  different causes — the request's first-byte budget was gone, the retry's
+  own upstream turn failed, or no reason was recorded — so an operator
+  reading the graph saw one number and three possible causes, and the
+  production death is one of them. The outcome now carries a `reason` label
+  (`first_byte_budget`, `retry_failed`) and the WARN line carries it too, so
+  the graph answers "what would I have to fix" on its own.
+
+  The reprompt budget from #116 is **unchanged**: three reprompts per
+  narrated turn, each escalating, each a real upstream turn charged against
+  the account's daily allowance (twenty a day on the free lane), and the
+  first-byte budget still checked before every attempt. It is not raised
+  here, and it did not cause this death.
