@@ -112,8 +112,9 @@ func TestToolNarrationStillReachesAPromiseBehindALeadIn(t *testing.T) {
 //
 // "Okay." on its own delivered nothing and made no call, so it reads as a
 // dead reply. The word-shaped rule has never caught it — a bare lead-in
-// names no step — and this change does not make it worse: the rule leaves
-// it exactly as it found it.
+// names no step — and the inverted rule leaves it exactly as it found it: a
+// lead-in is a GREETING, and a greeting is a finished turn the client can
+// read.
 //
 // The reply that IS caught on its own is the COURTESY closing, which names
 // an offer the client can act on ("Let me know if you need anything
@@ -127,7 +128,7 @@ func TestToolNarrationLeavesALoneLeadInAlone(t *testing.T) {
 	state := toolNarrationState{midFlight: true}
 	for _, leadIn := range leadIns {
 		if toolNarrationOnlyWithState(leadIn, state) {
-			t.Errorf("toolNarrationOnlyWithState(%q, mid-flight) = true, want false — a bare lead-in is left as the word rule found it", leadIn)
+			t.Errorf("toolNarrationOnlyWithState(%q, mid-flight) = true, want false — a bare lead-in is a greeting, and a greeting is an answer", leadIn)
 		}
 	}
 }

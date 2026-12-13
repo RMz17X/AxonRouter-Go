@@ -2,41 +2,29 @@ package executor
 
 import "testing"
 
-// The CORPUS.
+// The INVERTED corpus.
 //
-// Five production incidents in one day (2026-12-13) each killed an agent
-// session on the lebrel native lane, and each fix closed one sentence
-// shape and exposed the next. The sentences are collected here, verbatim,
-// so that a change to the rule cannot lose one of them again.
+// The rule that came before this one was a VERDICT built on an enumeration:
+// the ways a model can announce a step. Nine production narration deaths in
+// two days (#105, #111, #114, #116, #118, #120, #121, #123, #125) each
+// closed one shape and each exposed the next one, because the set of ways to
+// announce a step is OPEN.
 //
-// The point of the corpus is not that the current detector catches these —
-// it does — but that the RULE is structural. A rule that enumerates
-// sentences is one sentence short of the next one, and the model holds the
-// hammer. Every sentence below must reprompt because of its SHAPE, and the
-// sentences in the companion corpus (the answers) must not reprompt for the
-// same reason.
+// The rule is inverted: a tool-declared turn whose reply carries no tool
+// call is REPROMPTED unless the reply is POSITIVELY a final answer.
 //
-// The incidents, in order:
+// The corpus below is the evidence for both directions, and it is the corpus
+// the inversion is judged on:
 //
-//	#105 — "I'll start by orienting myself..." (the first one)
-//	#111 — "I'll return the list of files" / "Then I'll report what I find"
-//	#114 — "I'll start by mapping the repository structure and the core
-//	        paths before reading code" and the shapes around it
-//	#116 — "I'll start by mapping the repo structure, then read the core
-//	        paths" (the budget)
-//	#118 — "Let me survey the highest-risk areas before reading in depth"
-//	       behind a delivered opener
-//	2026-12-13 14:45 — "I'll start by mapping the real structure and then
-//	        reading the core paths (collector routes/storage, worker
-//	        engine/journal, bridge)." — the one that produced this work
-//	2026-12-13 20:00 — "I'll start by mapping the structure, then dig into
-//	        the core paths."
-//	2026-12-13 23:50 — "I'll map the structure, then read the core paths.
-//	        Starting with the entrypoints and the modules the brief names."
-//	        — the one that produced this work
+//   - every PRODUCTION death sentence, verbatim, must reprompt;
+//   - every DELIVERED-ANSWER counter-case must not.
 //
-// Every sentence below is a PRODUCTION SENTENCE, taken from the commit
-// message of the fix that closed it.
+// The production sentences are the ones that killed a session in production.
+// The answer corpus is the one from #114 and #120 and #121 — the delivered
+// shapes that a false positive would throw away.
+//
+// The production death of 2026-12-14 is here too, and it is the first entry:
+// the reply it produced is the one that killed the session at 02:01 WIB.
 
 // lebrelProductionNarrationCorpus is every production narration sentence.
 var lebrelProductionNarrationCorpus = []struct {
@@ -104,6 +92,21 @@ var lebrelProductionNarrationCorpus = []struct {
 		prose: "I'll map the structure, then read the core paths. " +
 			"Starting with the entrypoints and the modules the brief names.",
 	},
+	{
+		// The production death of 2026-12-14, 02:01 WIB, production
+		// 1.10.155. The reply the client received, verbatim, from the
+		// production ledger row of the third turn of the session.
+		name:  "2026-12-14 02:01 the production death the inversion is about",
+		prose: "I'll start by mapping the real code surface before reading anything.",
+	},
+	{
+		// The FIRST turn of the same session. The client asked for a bug
+		// analysis and the model answered with a LABEL: it named the task
+		// and delivered nothing. The old rule read the label as an answer
+		// and moved on, and the session had no tool call to make.
+		name:  "2026-12-14 02:01 the label the first turn answered with",
+		prose: "Repository bug analysis",
+	},
 }
 
 // Every production narration must reprompt.
@@ -123,7 +126,7 @@ func TestToolNarrationCorpusCatchesEveryProductionNarration(t *testing.T) {
 
 // The same corpus, WITH the conversation state.
 //
-// The production sentences are caught by the word-shaped rule, which is the
+// The production sentences are caught by the delivery rules, which is the
 // point: they all name an upcoming step. The structural half catches the
 // ones that do not — a reply that announces nothing at all — and it needs
 // the state to do it.
@@ -210,7 +213,7 @@ var lebrelProductionAnswerCorpus = []struct {
 	},
 	{
 		name:  "#114 an answer that points at a file",
-		prose: "Here is the entry point: cmd/axonrouter/main.go.",
+		prose: "Here is the entry point: cmd/AI Assistant/main.go.",
 	},
 	{
 		name:  "#114 an answer that names two files",
