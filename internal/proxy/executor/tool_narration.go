@@ -462,6 +462,23 @@ func toolNarrationOnlyWithState(prose string, state toolNarrationState) bool {
 		// answer, so it is worth one more try.
 		return true
 	}
+	// A LEAD-IN on its own is not a reply.
+	//
+	// "Okay. 42." is a lead-in followed by an answer, and the answer is
+	// what the client gets. So the lead-in is stripped before anything
+	// else, and the REST of the reply is what gets read.
+	//
+	// This has to happen BEFORE the structural check: the structural
+	// markers are anchored at the start of the reply, and a lead-in in
+	// front of them hides them — "Okay. I cannot access the network." is
+	// a refusal, and without the strip the refusal marker never matches.
+	//
+	// The strip only applies when what follows is a whole reply of its
+	// own. A reply that IS a lead-in — "Okay." on its own — is a dead
+	// reply, and it stays one.
+	if rest := toolNarrationStripLeadInReply(trimmed); rest != "" {
+		return toolNarrationOnlyWithState(rest, state)
+	}
 	// A reply that is STRUCTURALLY a finished answer is never reprompted.
 	//
 	// This check comes first because it is the one that protects the
@@ -493,6 +510,28 @@ func toolNarrationOnlyWithState(prose string, state toolNarrationState) bool {
 	// half that does not go stale: it reads the KIND of the reply rather
 	// than the words in it.
 	return toolNarrationStructurallyPreamble(trimmed, state)
+}
+
+// toolNarrationStripLeadInReply removes a LEAD-IN sentence from a reply and
+// returns what follows.
+//
+// The lead-in is its own sentence — "Okay.", "Sure!", "Alright," — and the
+// rest of the reply is what the client actually gets.
+//
+// It returns an empty string when the reply IS a lead-in and nothing else,
+// because a reply that is nothing but "Okay." delivered nothing and made no
+// call, and that is a dead reply the lane has to ask about.
+func toolNarrationStripLeadInReply(reply string) string {
+	head, rest := toolNarrationSplitFirstSentence(toolNarrationStripPrefix(reply))
+	if rest == "" {
+		return ""
+	}
+	if toolNarrationStripLeadIn(head) != "" {
+		// The first sentence carries more than a lead-in, so the whole
+		// reply is what it is.
+		return ""
+	}
+	return rest
 }
 
 // toolNarrationWordsOnly is the word-shaped detector: the reply announces a

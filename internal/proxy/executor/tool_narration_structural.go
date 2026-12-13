@@ -151,6 +151,22 @@ var toolNarrationCompletionMarker = regexp.MustCompile(
 		`|\b(?:summary|findings?|conclusion|overview|analysis|answer|result|verdict|recommendation)s?\s*:` +
 		`)`)
 
+// toolNarrationExplicitPromise reports whether the reply announces a step
+// outright.
+//
+// It is the one signal that pre-empts the soft final-answer markers: a
+// refusal and a question are answers, but a refusal or a question that
+// ALSO names a step is that step's announcement.
+//
+// The marker set is closed — the promise frames, plus "start by" — because
+// it names the SHAPE of the promise and not the act it names.
+func toolNarrationExplicitPromise(text string) bool {
+	if toolNarrationPromiseFrame.MatchString(text) {
+		return true
+	}
+	return toolNarrationStartBy.MatchString(text)
+}
+
 // toolNarrationQuestion matches a QUESTION the model asks the client.
 //
 // A question is a finished turn: the model is asking for the instruction it
@@ -250,7 +266,11 @@ func toolNarrationStructurallyFinal(prose string) bool {
 		return true
 	}
 	// A refusal is an answer: the model told the client what it cannot do.
-	if toolNarrationRefusal.MatchString(trimmed) {
+	//
+	// A refusal does not pre-empt a promise, though: "I cannot check the
+	// port without reading the config" refuses AND announces the step, and
+	// the step is what the client is waiting for.
+	if toolNarrationRefusal.MatchString(trimmed) && !toolNarrationExplicitPromise(trimmed) {
 		return true
 	}
 	// A QUESTION back to the client is an answer too.
@@ -259,7 +279,10 @@ func toolNarrationStructurallyFinal(prose string) bool {
 	// instruction it needs, and that IS the reply the client asked for. A
 	// rule that read it as a preamble would reprompt it — spending a turn
 	// of the daily allowance to be asked the same question again.
-	if toolNarrationQuestion.MatchString(trimmed) {
+	//
+	// A question that announces a step is a promise: "Should I start by
+	// reading the entry point?" names the step it is about to take.
+	if toolNarrationQuestion.MatchString(trimmed) && !toolNarrationExplicitPromise(trimmed) {
 		return true
 	}
 	if toolNarrationLooksLikeReport(trimmed) {
@@ -311,10 +334,57 @@ func toolNarrationStructurallyPreamble(prose string, state toolNarrationState) b
 	if toolNarrationStructurallyFinal(trimmed) {
 		return false
 	}
-	// Nothing else: a short reply that delivers nothing while the client
-	// waits for the next step.
+	// The reply must OPEN like an ANNOUNCEMENT.
+	//
+	// This is the signal that separates "Continuing with the worker
+	// engine." — the model announcing the next step without naming it —
+	// from "Run the tests first." — the model giving the client an
+	// instruction, which is a finished turn and not a preamble.
+	//
+	// Without it the rule reaches every short reply that matches none of
+	// the final-answer markers, and that includes answers a client can
+	// only read in its own language: "Le port est 3177." and "Der Port
+	// ist 3177." would both be reprompted, spending a turn of the daily
+	// allowance and risking the answer.
+	//
+	// The announcement is recognised by its OPENING, and the opening is
+	// either a GERUND ("Continuing with…", "Reading the…", "Moving on
+	// to…") or a FRAGMENT-INITIAL FUNCTION WORD ("Now the…", "Next, the…",
+	// "On to the…"). Both sets are closed: a gerund is a shape, and
+	// function words are a closed set in every language.
+	stripped := toolNarrationStripLeadIn(toolNarrationStripPrefix(trimmed))
+	if !toolNarrationAnnouncementStart.MatchString(trimmed) &&
+		!toolNarrationAnnouncementStart.MatchString(stripped) {
+		return false
+	}
 	return true
 }
+
+// toolNarrationAnnouncementStart matches the OPENING of a reply that
+// announces the next step without naming it.
+//
+// The two shapes are a GERUND and a FRAGMENT-INITIAL FUNCTION WORD:
+//
+//   - "Continuing with the worker engine.", "Reading the entry point.",
+//     "Moving on to the journal." — an action the model has NOT taken,
+//     named as a fragment;
+//   - "Now the collector routes.", "Next, the bridge.", "On to the
+//     storage layer." — a fragment with no verb at all.
+//
+// The gerund has to CONTINUE, so a fragment that ends at the gerund
+// ("Reading.") is not one of these: the continuation is what says the
+// model is heading somewhere.
+//
+// The function words are closed, and that is the point: a model can invent
+// a new way to ACT, but it cannot invent a new way to open a fragment.
+var toolNarrationAnnouncementStart = regexp.MustCompile(
+	`(?i)^(?:` +
+		// A gerund that continues.
+		`[a-z]{3,}ing\s+(?:with|on|to|in|into|through|across|over|under|around|at|from|` +
+		`the|a|an|my|our|your|his|her|its|their|how|why|what|where)\b` +
+		// A fragment-initial function word.
+		`|\b(?:now|next|then|also|later|afterwards|on\s+to|into|onto|toward|towards)\b` +
+		`)`)
 
 // toolNarrationDeliveredAnywhere reports whether the reply states a finding.
 //

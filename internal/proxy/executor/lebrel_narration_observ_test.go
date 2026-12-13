@@ -3,6 +3,8 @@ package executor
 import (
 	"testing"
 
+	dto "github.com/prometheus/client_model/go"
+
 	"axonrouter/proxy/internal/log"
 	"axonrouter/proxy/internal/observ"
 )
@@ -47,17 +49,31 @@ func lebrelNarrationCount(t *testing.T, outcome string) float64 {
 			continue
 		}
 		for _, metric := range family.GetMetric() {
-			for _, label := range metric.GetLabel() {
-				if label.GetName() != "outcome" || label.GetValue() != outcome {
-					continue
-				}
-				if metric.Counter != nil {
-					total += metric.Counter.GetValue()
-				}
+			if !lebrelNarrationHasLabel(metric, "outcome", outcome) {
+				continue
+			}
+			if metric.Counter != nil {
+				total += metric.Counter.GetValue()
 			}
 		}
 	}
 	return total
+}
+
+// lebrelNarrationHasLabel reports whether a metric carries a label with the
+// given name and value.
+//
+// The series is matched as a whole and added ONCE. Matching inside the
+// label loop would add the counter once per matching label, which is
+// correct today — there is one outcome label per series — and wrong the
+// day a second label of the same name appears.
+func lebrelNarrationHasLabel(metric *dto.Metric, name, value string) bool {
+	for _, label := range metric.GetLabel() {
+		if label.GetName() == name && label.GetValue() == value {
+			return true
+		}
+	}
+	return false
 }
 
 // lebrelNarrationReasonCount returns the number of narration outcomes
@@ -79,13 +95,11 @@ func lebrelNarrationReasonCount(t *testing.T, reason string) float64 {
 			continue
 		}
 		for _, metric := range family.GetMetric() {
-			for _, label := range metric.GetLabel() {
-				if label.GetName() != "reason" || label.GetValue() != reason {
-					continue
-				}
-				if metric.Counter != nil {
-					total += metric.Counter.GetValue()
-				}
+			if !lebrelNarrationHasLabel(metric, "reason", reason) {
+				continue
+			}
+			if metric.Counter != nil {
+				total += metric.Counter.GetValue()
 			}
 		}
 	}
