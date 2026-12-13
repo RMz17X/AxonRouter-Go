@@ -33,11 +33,11 @@ const (
 // and a free-form reason would multiply the series count by whatever the
 // caller invents on a bad day.
 //
-// The three outcomes PARTITION the narration events: a tool-declared turn
+// The four outcomes PARTITION the narration events: a tool-declared turn
 // whose answer carried no call is counted once as narrated, and then exactly
-// once as recovered, exhausted or failed. So the three can be read as a
-// funnel — how many narrations happened, and how many of them the lane could
-// turn back into a call.
+// once as recovered, exhausted or failed. So they can be read as a funnel —
+// how many narrations happened, and how many of them the lane could turn
+// back into a call.
 const (
 	// ToolNarrationNarrated: the answer carried no tool call, so the turn
 	// was a narration and the lane considered reprompting it.
