@@ -29,6 +29,11 @@ import "testing"
 //	2026-12-13 14:45 — "I'll start by mapping the real structure and then
 //	        reading the core paths (collector routes/storage, worker
 //	        engine/journal, bridge)." — the one that produced this work
+//	2026-12-13 20:00 — "I'll start by mapping the structure, then dig into
+//	        the core paths."
+//	2026-12-13 23:50 — "I'll map the structure, then read the core paths.
+//	        Starting with the entrypoints and the modules the brief names."
+//	        — the one that produced this work
 //
 // Every sentence below is a PRODUCTION SENTENCE, taken from the commit
 // message of the fix that closed it.
@@ -93,6 +98,11 @@ var lebrelProductionNarrationCorpus = []struct {
 	{
 		name:  "2026-12-13 20:00 the production death this work is about",
 		prose: "I'll start by mapping the structure, then dig into the core paths.",
+	},
+	{
+		name: "2026-12-13 23:50 the production death this work is about",
+		prose: "I'll map the structure, then read the core paths. " +
+			"Starting with the entrypoints and the modules the brief names.",
 	},
 }
 

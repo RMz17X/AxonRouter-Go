@@ -307,6 +307,56 @@ func toolNarrationClauseAsserts(clause string) bool {
 	return toolNarrationClauseAssertsWithSubject("", clause)
 }
 
+// toolNarrationAnnouncesStep reports whether a clause ANNOUNCES a step
+// instead of stating a finding.
+//
+// The production observation that shaped this (2026-12-13, production
+// 1.10.154): an analysis task on the lebrel native lane died on
+//
+//	"I'll map the structure, then read the core paths. Starting with the
+//	 entrypoints and the modules the brief names."
+//
+// The FIRST sentence is a promise the detector already reads. The SECOND one
+// is what shielded it: "Starting with the entrypoints and the modules the
+// brief names" is an ANNOUNCEMENT — a gerund clause that names the step the
+// model is about to take — but the claim verb "names" sits INSIDE its object
+// ("the modules the brief names"), so the clause machinery read that segment
+// as a finding. The reply counted as a delivery, the lane never reprompted,
+// and the client got prose where a tool call was expected.
+//
+// So a clause that OPENS on a gerund is decided by the gerund, and the
+// gerund decides by whether the clause carries a main verb of its own:
+//
+//   - "Starting with the entrypoints and the modules the brief names" — the
+//     gerund is the WHOLE clause, so there is no main verb, so it promises.
+//     The claim verb inside the object is the thing the step is ABOUT, not a
+//     finding the model stated.
+//   - "Reading the logs shows three errors in the router" — the gerund is
+//     the SUBJECT, so the clause has a main verb of its own, so it delivered.
+//
+// The distinction is the same one the word-shaped rule already draws between
+// a gerund subject and a gerund clause, applied at the CLAUSE level instead
+// of the sentence level.
+//
+// The claim verb inside the object is deliberately NOT read as the clause's
+// main verb. That is what makes the production sentence a promise rather
+// than a delivery.
+func toolNarrationAnnouncesStep(clause string) bool {
+	stripped := toolNarrationStripLeadIn(toolNarrationStripPrefix(clause))
+	if stripped == "" {
+		return false
+	}
+	// The clause has to OPEN on a gerund. A clause that opens on a subject
+	// ("the modules the brief names") states its finding, and the rule that
+	// reads it is the one that already works.
+	if !toolNarrationGerund.MatchString(stripped) {
+		return false
+	}
+	// A main verb of its own means the clause delivered: "Reading the logs
+	// shows three errors" reported.
+	return !toolNarrationMainVerb.MatchString(stripped)
+}
+
 // toolNarrationClauseAssertsWithSubject reports whether a clause states a
 // finding, with the subject of the clause supplied from outside.
 //
@@ -323,6 +373,13 @@ func toolNarrationClauseAsserts(clause string) bool {
 // point" announces an intention.
 func toolNarrationClauseAssertsWithSubject(subject, clause string) bool {
 	clause = strings.TrimSpace(clause)
+	// A clause that ANNOUNCES a step states no finding, whatever claim verb
+	// its object carries. "Starting with the entrypoints and the modules the
+	// brief names" names the step the model is about to take, and the "names"
+	// inside it is the thing the step is about.
+	if toolNarrationAnnouncesStep(clause) {
+		return false
+	}
 	loc := toolNarrationClaim.FindStringIndex(clause)
 	if loc == nil {
 		return false
@@ -585,7 +642,15 @@ func toolNarrationWordsOnly(trimmed string) bool {
 	// Another PROMISE after it is not a statement: "I'll check the logs.
 	// Then I'll report what I find" is a plan, and it announced the plan
 	// instead of answering.
-	if rest != "" && !toolNarrationPromisesHere(rest) && toolNarrationClaim.MatchString(rest) {
+	//
+	// An ANNOUNCEMENT after it is not a statement either. "Starting with the
+	// entrypoints and the modules the brief names" names the step the model
+	// is about to take, and the claim verb inside its object ("names") is the
+	// thing the step is ABOUT, not a finding the model stated. Reading it as
+	// a delivery let the announcement shield the promise in front of it, and
+	// that is the shape the production death of 2026-12-13 took.
+	if rest != "" && !toolNarrationPromisesHere(rest) && !toolNarrationAnnouncesStep(rest) &&
+		toolNarrationClaim.MatchString(rest) {
 		return false
 	}
 
