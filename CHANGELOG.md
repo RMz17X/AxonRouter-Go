@@ -1,5 +1,16 @@
 # Changelog
 
+## [v1.10.149] - 2026-12-13
+
+### Fixed
+- **Lebrel narration detector general rule (PR #114).** The detector
+  no longer depends on an open-ended action-verb list; it decides by
+  closed future-intent markers (promise frame, start/begin by,
+  temporal clause, first-person obligation), with delivered-finding
+  and reporting-verb guards so genuine final answers are not
+  reprompted. Shapes like "I'll start by understanding the codebase"
+  and "Before reading code, I need the entry point" now reprompt.
+
 ## [v1.10.148] - 2026-12-13
 
 ### Fixed
