@@ -440,6 +440,24 @@ func toolNarrationSentenceDelivers(sentence string) bool {
 	if stripped == "" {
 		return false
 	}
+	// A sentence that ANNOUNCES a step states no finding, whatever claim verb
+	// its object carries.
+	//
+	// This runs before the segment scan because the GERUND governs the whole
+	// sentence: "Starting with the entrypoints and the modules the brief
+	// names" is one announcement, and the clause split cuts it in half at
+	// the conjunction. The first half opens on the gerund and names the
+	// step; the second half carries the claim verb "names" INSIDE the
+	// announcement's own object. Read segment by segment, the second half
+	// looks like a subject and a claim — a finding — and the announcement is
+	// read as a delivery.
+	//
+	// The production sentence that died on 2026-12-13 is exactly that
+	// shape, and it is the second sentence of the reply that shielded the
+	// first one.
+	if toolNarrationAnnouncesStep(stripped) {
+		return false
+	}
 	if toolNarrationTemporalPromise(stripped) {
 		return false
 	}
