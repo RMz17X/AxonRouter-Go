@@ -1,5 +1,12 @@
 # Changelog
 
+## [v1.10.155] - 2026-12-14
+
+### Fixed
+- **Lebrel announcement shield (PR #125).** An announcement opener
+  no longer shields the promise in front of it; the 1.10.154
+  narration death shape now reprompts.
+
 ## [v1.10.154] - 2026-12-13
 
 ### Fixed
