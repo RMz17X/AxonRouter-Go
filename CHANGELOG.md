@@ -1,5 +1,14 @@
 # Changelog
 
+## [v1.10.150] - 2026-12-13
+
+### Fixed
+- **Lebrel narration reprompt budget (PR #116).** One reprompt was a
+  coin flip: the retry narrated again and the original narration was
+  emitted, killing the agent session. Now up to 3 escalating
+  reprompts per turn, exhaustion logged/metered, last prose emitted
+  if all narrate. Delivered answers are still never reprompted.
+
 ## [v1.10.149] - 2026-12-13
 
 ### Fixed
