@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"axonrouter/proxy/internal/lebrel"
 	"axonrouter/proxy/internal/log"
@@ -153,6 +154,64 @@ type lebrelTurnFunc func(messages []lebrel.Message) (*lebrelNativeChat, error)
 // the prose it can read than by an empty answer.
 const lebrelMaxReprompts = 3
 
+// lebrelRepromptTurnFloor is the shortest time a reprompt's turn is assumed to
+// take when the ladder decides whether another one fits.
+//
+// A turn that narrated quickly is a weak predictor: the reply was short, so
+// it says little about what a turn carrying tool arguments costs on the same
+// conversation. The floor is the per-account upstream timeout
+// (lebrelDefaultAccountTimeout) minus a little, so the admission check stays
+// on the conservative side of one account's attempt.
+const lebrelRepromptTurnFloor = 20 * time.Second
+
+// lebrelNarrationLadderBudget bounds the narration ladder of a NON-streaming
+// request.
+//
+// A non-streaming reply cannot send anything before the whole turn is done,
+// so the total has to fit inside the edge's origin timeout (~100 s on
+// Cloudflare) with room for the write. The ladder's own budget is set below
+// that, and it is measured from the moment the ladder started — the first
+// upstream turn included, because that turn is part of the same silent wait.
+//
+// A streaming reply has no such window: the preamble is already on the wire,
+// and the heartbeat keeps the connection warm while the ladder runs. Its only
+// bound is the request's first-byte deadline, which cancels the attempt.
+const lebrelNarrationLadderBudget = 60 * time.Second
+
+// lebrelRepromptAdmission reports whether another upstream turn still fits in
+// the wait the client can be asked to sit through.
+//
+// The old check asked only whether the first-byte budget was ALREADY gone.
+// That is too late to help: a reprompt admitted with one second left starts a
+// turn that needs tens of seconds, the deadline fires in the middle of it, and
+// the client waits the whole window for an answer the lane already had in
+// hand. The check therefore projects forward: the time the last turn actually
+// took is the estimate, and elapsed + estimate must still fit.
+//
+// detail names the window that refused, for the log line; the metric label is
+// always first_byte_budget, because both cases are the same operator problem —
+// the wait ran out before the ladder did.
+func lebrelRepromptAdmission(ctx context.Context, elapsed, turnEstimate time.Duration, streaming bool) (bool, string) {
+	if remaining, bounded := proxy.FirstByteRemaining(ctx); bounded && turnEstimate > remaining {
+		return true, "the first-byte budget cannot cover another turn"
+	}
+	if streaming {
+		return false, ""
+	}
+	if elapsed+turnEstimate > lebrelNarrationLadderBudget {
+		return true, "the non-streaming delivery window cannot cover another turn"
+	}
+	return false, ""
+}
+
+// lebrelTurnEstimate clamps a measured turn duration to the ladder's floor.
+func lebrelTurnEstimate(measured time.Duration) time.Duration {
+	if measured < lebrelRepromptTurnFloor {
+		return lebrelRepromptTurnFloor
+	}
+	return measured
+}
+
 // lebrelRepromptConfig is what the reprompt loop needs to know beyond the
 // conversation itself.
 type lebrelRepromptConfig struct {
@@ -163,6 +222,11 @@ type lebrelRepromptConfig struct {
 	// stay bounded.
 	provider string
 	model    string
+	// streaming marks a reply whose first byte is already on the wire. The
+	// ladder of such a request is not bound by the non-streaming delivery
+	// window: the client is reading a live stream with a heartbeat on it, so
+	// only the first-byte deadline limits it.
+	streaming bool
 }
 
 // lebrelRunWithReprompt runs the turn and reprompts it when the answer
@@ -193,6 +257,7 @@ func lebrelRunWithReprompt(ctx context.Context, run lebrelTurnFunc, messages []l
 // allowance and then hands the client a call it explicitly refused.
 func lebrelRunWithRepromptAllowed(ctx context.Context, run lebrelTurnFunc, messages []lebrel.Message, tools []deepSeekToolSpec,
 	cfg lebrelRepromptConfig) (*lebrelNativeChat, error) {
+	ladderStart := time.Now()
 	first, err := run(messages)
 	if err != nil {
 		return nil, err
@@ -225,6 +290,12 @@ func lebrelRunWithRepromptAllowed(ctx context.Context, run lebrelTurnFunc, messa
 	// The turn narrated. This is the funnel's top: the answer carried no
 	// call, so the lane considered reprompting it.
 	observ.RecordToolNarration(cfg.provider, cfg.model, observ.ToolNarrationNarrated)
+
+	// How long one more turn is expected to take. The turn that narrated is
+	// the measurement, clamped to the ladder's floor because a fast, short
+	// reply says little about what a turn carrying tool arguments costs on the
+	// same conversation.
+	turnEstimate := lebrelTurnEstimate(time.Since(ladderStart))
 
 	// An empty answer is a different failure from a promise, and the model
 	// is told which one it committed.
@@ -259,11 +330,13 @@ func lebrelRunWithRepromptAllowed(ctx context.Context, run lebrelTurnFunc, messa
 
 	for attempt := 1; attempt <= lebrelMaxReprompts; attempt++ {
 		// Nothing left to wait for: the retry would start against an expired
-		// deadline and fail immediately, so the answer so far is what the
-		// client gets.
-		if proxy.FirstByteBudgetSpent(ctx) {
-			log.WarnCtx(ctx, "lebrel", "the narration reprompt was skipped: the first-byte budget is gone",
-				"attempt", attempt)
+		// deadline and fail immediately, or would need more time than the
+		// client's wait still allows. The answer so far is what the client
+		// gets.
+		if skip, detail := lebrelRepromptAdmission(ctx, time.Since(ladderStart), turnEstimate, cfg.streaming); skip {
+			log.WarnCtx(ctx, "lebrel", "the narration reprompt was skipped: the wait cannot cover another turn",
+				"attempt", attempt, "elapsedMs", time.Since(ladderStart).Milliseconds(),
+				"turnEstimateMs", turnEstimate.Milliseconds(), "detail", detail)
 			exhausted = false
 			reason = observ.ToolNarrationReasonFirstByteBudget
 			break
@@ -277,6 +350,7 @@ func lebrelRunWithRepromptAllowed(ctx context.Context, run lebrelTurnFunc, messa
 			Role:    "user",
 			Content: lebrelRepromptInstructionFor(tools, empty, attempt),
 		})
+		attemptStart := time.Now()
 		retry, err := run(retryMessages)
 		if err != nil {
 			// The retry failed — the pool ran out of turns, the upstream
@@ -292,6 +366,7 @@ func lebrelRunWithRepromptAllowed(ctx context.Context, run lebrelTurnFunc, messa
 			reason = observ.ToolNarrationReasonRetryFailed
 			break
 		}
+		turnEstimate = lebrelTurnEstimate(time.Since(attemptStart))
 
 		retryProse, retryCalls := lebrelToolCalls(retry.text, tools)
 		if len(retryCalls) > 0 {

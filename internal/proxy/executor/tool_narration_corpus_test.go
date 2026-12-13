@@ -90,6 +90,10 @@ var lebrelProductionNarrationCorpus = []struct {
 		name:  "2026-12-13 14:45 the production death this work is about",
 		prose: "I'll start by mapping the real structure and then reading the core paths (collector routes/storage, worker engine/journal, bridge).",
 	},
+	{
+		name:  "2026-12-13 20:00 the production death this work is about",
+		prose: "I'll start by mapping the structure, then dig into the core paths.",
+	},
 }
 
 // Every production narration must reprompt.

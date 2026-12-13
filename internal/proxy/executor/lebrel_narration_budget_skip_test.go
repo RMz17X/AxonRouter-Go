@@ -97,7 +97,7 @@ func TestLebrelNarrationBudgetSkipIsLoggedDistinctly(t *testing.T) {
 		}
 	})
 	joined := strings.Join(entries, "\n")
-	if !strings.Contains(joined, "first-byte budget is gone") {
+	if !strings.Contains(joined, "cannot cover another turn") {
 		t.Errorf("the budget skip was not logged: %s", joined)
 	}
 }

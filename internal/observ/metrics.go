@@ -66,8 +66,9 @@ const (
 // caller.
 const (
 	// ToolNarrationReasonFirstByteBudget: the request's first-byte budget
-	// was gone, so the retry would have started against an expired
-	// deadline.
+	// was gone, or what was left of it could not cover another upstream
+	// turn. Both are the same operator problem: the wait ran out before the
+	// reprompt ladder did.
 	ToolNarrationReasonFirstByteBudget = "first_byte_budget"
 	// ToolNarrationReasonRetryFailed: the retry's own upstream turn
 	// failed — the pool was out of turns, or the upstream refused the

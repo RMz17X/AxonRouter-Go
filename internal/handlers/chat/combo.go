@@ -1306,6 +1306,15 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 			if !entrySuccess {
 				h.clearFailedSmartSticky(ctx, entry)
 			}
+			if !entrySuccess && cw.IsCommitted() {
+				// A member committed the response and then failed: the native
+				// Lebrel lane writes its SSE preamble before the upstream turn,
+				// so a slow member answers the edge immediately and can still
+				// fail afterwards. The status is gone, which leaves no member
+				// able to serve this request.
+				log.Error("combo", "member failed after headers committed, not trying another member", "error", lastErr)
+				return
+			}
 			if entrySuccess || ctx.Err() != nil {
 				return
 			}
@@ -1871,6 +1880,15 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 			// turn re-evaluates instead of returning to a dead model.
 			if !entrySuccess {
 				h.clearFailedSmartSticky(ctx, entry)
+			}
+			if !entrySuccess && cw.IsCommitted() {
+				// A member committed the response and then failed: the native
+				// Lebrel lane writes its SSE preamble before the upstream turn,
+				// so a slow member answers the edge immediately and can still
+				// fail afterwards. The status is gone, which leaves no member
+				// able to serve this request.
+				log.Error("combo", "member failed after headers committed, not trying another member", "error", lastErr)
+				return
 			}
 			if entrySuccess || ctx.Err() != nil {
 				return
