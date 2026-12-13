@@ -141,6 +141,27 @@ func FirstByteBudgetSpent(ctx context.Context) bool {
 	return !time.Now().Before(d)
 }
 
+// FirstByteRemaining reports how long is left before the request's first-byte
+// deadline runs out.
+//
+// bounded is false when the request carries no deadline — either the budget
+// was disabled by the operator or the lane set none — and in that case there
+// is nothing to overrun. A caller that spends a second upstream turn must use
+// this instead of FirstByteBudgetSpent: "not spent yet" is not the same as
+// "there is room for another turn". A reprompt admitted with one second left
+// starts a turn that needs tens of seconds, overruns the deadline, and leaves
+// the client waiting the whole window for an answer the lane already had.
+func FirstByteRemaining(ctx context.Context) (time.Duration, bool) {
+	if ctx == nil {
+		return 0, false
+	}
+	d, ok := ctx.Value(firstByteDeadlineKey{}).(time.Time)
+	if !ok || d.IsZero() {
+		return 0, false
+	}
+	return time.Until(d), true
+}
+
 // WithFirstByteDeadlineAt attaches the deadline instant to ctx.
 //
 // The handler package sets it; the proxy package reads it. The key type is

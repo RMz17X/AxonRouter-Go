@@ -452,6 +452,17 @@ func (h *ChatHandler) handleAccountFallback(
 			log.DebugCtx(attemptCtx, "fallback", "connection unusable, rotating",
 				"conn", connObj.ID, "provider", provider, "model", model, "error", err)
 			continue
+		} else if errors.Is(err, internalproxy.ErrResponseStarted) {
+			// The response was committed before this attempt failed — the
+			// native Lebrel lane writes an SSE preamble before its first
+			// upstream turn. Rotating to another account would write a second
+			// status line and a second body onto the response the client is
+			// already reading, so the failure is final for this request; the
+			// usage row is written by the failure path below.
+			lastErr = err
+			log.WarnCtx(attemptCtx, "fallback", "response already committed, not rotating to another account",
+				"conn", connObj.ID, "provider", provider, "model", model, "error", err)
+			break
 		} else {
 			lastErr = err
 			observ.IncFallback(provider, model, observ.FallbackReasonUpstreamError)
@@ -1717,7 +1728,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	// pool-fitness and lock paths leave the connection alone. A provider that
 	// is merely slow must not be recorded as broken, or a healthy pool drains
 	// itself the first time it is under load.
-	if fwdErr != nil {
+	if fwdErr != nil && !errors.Is(fwdErr, internalproxy.ErrResponseStarted) {
 		if timedOut, waited := firstByteTimeoutError(ctx, fwdErr); timedOut {
 			log.WarnCtx(ctx, "fallback", "first-byte timeout, rotating without locking",
 				"provider", provider, "model", model, "conn", connectionID,

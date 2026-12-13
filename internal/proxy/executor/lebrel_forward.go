@@ -77,21 +77,61 @@ func forwardLebrelNative(w http.ResponseWriter, req *Request) error {
 	messages = lebrelInjectTools(messages, tools)
 
 	pool := lebrelPoolFor(req.ConnectionID, accounts)
+
+	// A streaming turn commits its response BEFORE the upstream work starts.
+	//
+	// Nothing in the native lane produces a client byte until the whole turn —
+	// the initial upstream call plus up to lebrelMaxReprompts narration
+	// retries — is finished. Behind Cloudflare that silence is answered 504
+	// once it passes the edge's ~100 second origin timeout, so a healthy but
+	// slow turn reached the client as a failure the gateway never chose and
+	// never saw. The preamble is a first byte that costs one comment frame:
+	// every client ignores it, and the edge now has an answer immediately.
+	//
+	// From this point the status is no longer available. A failure after the
+	// commit travels in-band and the error is marked with ErrResponseStarted so
+	// the fallback chain stops instead of rotating onto a response the client
+	// is already reading.
+	streamWriter := w
+	if req.IsStream {
+		heartbeat, openErr := openLebrelStream(req.Ctx, w)
+		if openErr != nil {
+			return fmt.Errorf("%w: %w", proxy.ErrResponseStarted, openErr)
+		}
+		defer func() { _ = heartbeat.Close() }()
+		streamWriter = heartbeat
+	}
+
 	chat, err := lebrelRunWithRepromptAllowed(req.Ctx, func(turnMessages []lebrel.Message) (*lebrelNativeChat, error) {
 		return lebrelNativeRun(req.Ctx, req.Client, req, pool, accounts, turnMessages, model, maxTokens)
 	}, messages, tools, lebrelRepromptConfig{
 		allowsCall: toolChoiceAllowsCall(req.Body),
 		provider:   req.Provider,
 		model:      model,
+		streaming:  req.IsStream,
 	})
 	if err != nil {
-		return lebrelUpstreamError(err)
+		upstreamErr := lebrelUpstreamError(err)
+		if req.IsStream {
+			// The client was told 200 when the turn started, so the failure can
+			// only be relayed: it finishes the stream in-band and the returned
+			// error still records the failed turn.
+			writeLebrelStreamFailure(streamWriter, upstreamErr)
+			return errors.Join(proxy.ErrResponseStarted, upstreamErr)
+		}
+		return upstreamErr
 	}
 	if req.ResponseBuf != nil {
 		req.ResponseBuf.Write([]byte(chat.text))
 	}
 	if req.IsStream {
-		return writeLebrelStream(w, req, chat, model, tools)
+		if err := writeLebrelStream(streamWriter, req, chat, model, tools); err != nil {
+			// The answer was already going out; a failure here is a broken
+			// client or a broken connection, never a reason to serve the
+			// request again on another account.
+			return errors.Join(proxy.ErrResponseStarted, err)
+		}
+		return nil
 	}
 	return writeLebrelJSON(w, req, chat, model, tools)
 }
@@ -106,7 +146,11 @@ func forwardLebrelNative(w http.ResponseWriter, req *Request) error {
 //   - a pool that is out of turns is a 502, because the reset is at 00:00
 //     UTC and a minute would be a lie;
 //   - a session that expired and could not be renewed is a 401.
-func lebrelUpstreamError(err error) error {
+//
+// The concrete type is returned rather than error so a caller that has to
+// relay the body in-band — a stream that was committed before the failure —
+// can read it without a second type assertion.
+func lebrelUpstreamError(err error) *proxy.UpstreamError {
 	switch {
 	case err == nil:
 		return nil

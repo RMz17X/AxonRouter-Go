@@ -2,11 +2,27 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"sync"
 	"time"
 )
+
+// ErrResponseStarted reports that a failure happened AFTER the response was
+// committed.
+//
+// A lane that writes its first byte before it does its upstream work — the
+// native Lebrel lane opens an SSE comment the moment a streaming turn starts —
+// has already sent `200` to the client when the turn later fails. From that
+// point the status can no longer change: the only honest ways to finish are a
+// streamed error event or a truncated stream.
+//
+// The sentinel exists so the fallback chain can tell that case apart. Rotating
+// to another account after the commit would write a second status line and a
+// second body onto a response the client is already reading, so the chain has
+// to stop instead of failing over.
+var ErrResponseStarted = errors.New("response already started")
 
 // WriteSSEHeaders sets standard SSE headers on the response and writes HTTP 200.
 // Returns the http.Flusher if the ResponseWriter supports it.
