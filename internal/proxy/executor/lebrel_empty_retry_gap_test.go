@@ -44,7 +44,7 @@ func TestLebrelToolChoiceNoneForbidsTheRetry(t *testing.T) {
 		turns++
 		return &lebrelNativeChat{text: ""}, nil
 	}
-	chat, err := lebrelRunWithRepromptAllowed(context.Background(), run, messages, tools, false)
+	chat, err := lebrelRunWithRepromptAllowed(context.Background(), run, messages, tools, lebrelRepromptConfig{allowsCall: false})
 	if err != nil {
 		t.Fatalf("lebrelRunWithRepromptAllowed() error = %v", err)
 	}
@@ -72,7 +72,7 @@ func TestLebrelRetryThatAnswersInProseIsKept(t *testing.T) {
 		}
 		return &lebrelNativeChat{text: "The entry point is cmd/axonrouter/main.go."}, nil
 	}
-	chat, err := lebrelRunWithRepromptAllowed(context.Background(), run, messages, tools, true)
+	chat, err := lebrelRunWithRepromptAllowed(context.Background(), run, messages, tools, lebrelRepromptConfig{allowsCall: true})
 	if err != nil {
 		t.Fatalf("lebrelRunWithRepromptAllowed() error = %v", err)
 	}
@@ -84,9 +84,16 @@ func TestLebrelRetryThatAnswersInProseIsKept(t *testing.T) {
 	}
 }
 
-// A retry that PROMISES again is not an answer: the promise is exactly what
-// the retry exists to replace, so the first answer stands.
-func TestLebrelRetryThatPromisesAgainKeepsTheFirstAnswer(t *testing.T) {
+// A retry that PROMISES again is not an answer, but it is not an EMPTY
+// answer either.
+//
+// The first answer was empty, so the client had nothing at all. The retries
+// narrated, and the LAST prose is what the client gets: an empty stop is the
+// worst thing the lane can hand back, because the agentic client reads it as
+// "the model finished" and the session ends with nothing to show.
+//
+// The budget is three reprompts, so the model narrated on every attempt.
+func TestLebrelRetryThatPromisesAgainEmitsTheLastProse(t *testing.T) {
 	tools := lebrelGapTool()
 	messages := []lebrel.Message{{Role: "user", Content: "read the entry point"}}
 	turns := 0
@@ -97,15 +104,18 @@ func TestLebrelRetryThatPromisesAgainKeepsTheFirstAnswer(t *testing.T) {
 		}
 		return &lebrelNativeChat{text: "I'll start by mapping the repository."}, nil
 	}
-	chat, err := lebrelRunWithRepromptAllowed(context.Background(), run, messages, tools, true)
+	chat, err := lebrelRunWithRepromptAllowed(context.Background(), run, messages, tools, lebrelRepromptConfig{allowsCall: true})
 	if err != nil {
 		t.Fatalf("lebrelRunWithRepromptAllowed() error = %v", err)
 	}
-	if turns != 2 {
-		t.Fatalf("upstream turns = %d, want 2", turns)
+	if turns != 1+lebrelMaxReprompts {
+		t.Fatalf("upstream turns = %d, want %d", turns, 1+lebrelMaxReprompts)
 	}
-	if chat.text != "" {
-		t.Errorf("the client got the second promise instead of the first answer: %q", chat.text)
+	if chat.text == "" {
+		t.Error("the client got an empty answer — the last prose must be emitted instead")
+	}
+	if chat.text != "I'll start by mapping the repository." {
+		t.Errorf("the answer = %q, want the last prose the model produced", chat.text)
 	}
 }
 
@@ -144,7 +154,7 @@ func TestLebrelEmptyAnswerIsRepromptedWithTheEmptyInstruction(t *testing.T) {
 		}
 		return &lebrelNativeChat{text: `{"name":"read_file","arguments":{"path":"main.go"}}`}, nil
 	}
-	if _, err := lebrelRunWithRepromptAllowed(context.Background(), run, messages, tools, true); err != nil {
+	if _, err := lebrelRunWithRepromptAllowed(context.Background(), run, messages, tools, lebrelRepromptConfig{allowsCall: true}); err != nil {
 		t.Fatalf("lebrelRunWithRepromptAllowed() error = %v", err)
 	}
 	if len(seen) != 2 {
@@ -164,7 +174,7 @@ func TestLebrelNoToolsNeverRetriesEvenWhenTheChoiceForbids(t *testing.T) {
 		turns++
 		return &lebrelNativeChat{text: ""}, nil
 	}
-	if _, err := lebrelRunWithRepromptAllowed(context.Background(), run, messages, nil, false); err != nil {
+	if _, err := lebrelRunWithRepromptAllowed(context.Background(), run, messages, nil, lebrelRepromptConfig{allowsCall: false}); err != nil {
 		t.Fatalf("lebrelRunWithRepromptAllowed() error = %v", err)
 	}
 	if turns != 1 {
@@ -214,7 +224,7 @@ func TestLebrelToolChoiceIsReadOffTheRequestBody(t *testing.T) {
 		return &lebrelNativeChat{text: ""}, nil
 	}
 	body := []byte(`{"model":"lebrel/deepseek-v4.1-flash-uncensored","tool_choice":"none"}`)
-	if _, err := lebrelRunWithRepromptAllowed(context.Background(), run, messages, tools, toolChoiceAllowsCall(body)); err != nil {
+	if _, err := lebrelRunWithRepromptAllowed(context.Background(), run, messages, tools, lebrelRepromptConfig{allowsCall: toolChoiceAllowsCall(body)}); err != nil {
 		t.Fatalf("lebrelRunWithRepromptAllowed() error = %v", err)
 	}
 	if turns != 1 {

@@ -293,3 +293,28 @@ func TestRecordHedgeCandidate(t *testing.T) {
 		}
 	}
 }
+
+// The tool-narration outcomes are counted on a closed vocabulary.
+//
+// The exhaustion is the one an operator alerts on: it means a model narrated
+// on every reprompt, the budget ran out, and the client was handed prose
+// instead of a call. The other two say the same lane is working.
+func TestRecordToolNarration(t *testing.T) {
+	RecordToolNarration("lebrel", "narration-metric-marker", ToolNarrationNarrated)
+	RecordToolNarration("lebrel", "narration-metric-marker", ToolNarrationRecovered)
+	RecordToolNarration("lebrel", "narration-metric-marker", ToolNarrationExhausted)
+	RecordToolNarration("lebrel", "narration-metric-marker", ToolNarrationFailed)
+	rec := httptest.NewRecorder()
+	Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body, _ := io.ReadAll(rec.Body)
+	for _, want := range []string{
+		`router_tool_narrations_total{model="narration-metric-marker",outcome="narrated",provider="lebrel"} 1`,
+		`router_tool_narrations_total{model="narration-metric-marker",outcome="recovered",provider="lebrel"} 1`,
+		`router_tool_narrations_total{model="narration-metric-marker",outcome="exhausted",provider="lebrel"} 1`,
+		`router_tool_narrations_total{model="narration-metric-marker",outcome="failed",provider="lebrel"} 1`,
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("metrics body missing %s", want)
+		}
+	}
+}

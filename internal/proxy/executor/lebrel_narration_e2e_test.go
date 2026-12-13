@@ -218,10 +218,11 @@ func TestLebrelFinalAnswerSpendsOneTurn(t *testing.T) {
 	}
 }
 
-// A retry that narrates again leaves the client with the ORIGINAL answer.
+// A retry that narrates again leaves the client with an answer.
 //
-// Two turns of the allowance, one answer: the retry that produced nothing
-// must not cost the client what it already had.
+// The model narrated on every attempt, so the reprompt budget ran out. The
+// client still gets prose — never an empty answer — and the exhaustion is
+// logged so it is visible in ops.
 func TestLebrelNarrationRetryThatNarratesAgainKeepsTheOriginal(t *testing.T) {
 	const connID = "lebrel-narration-again"
 	defer ForgetLebrelPool(connID)
@@ -233,11 +234,11 @@ func TestLebrelNarrationRetryThatNarratesAgainKeepsTheOriginal(t *testing.T) {
 	if err := ForwardLebrel(recorder, lebrelFakeExecutorRequest(connID, true, nil)); err != nil {
 		t.Fatalf("ForwardLebrel() error = %v", err)
 	}
-	if got := up.turnCount(); got != 2 {
-		t.Fatalf("upstream turns = %d, want 2 (exactly one retry)", got)
+	if got := up.turnCount(); got != 1+lebrelMaxReprompts {
+		t.Fatalf("upstream turns = %d, want %d (the answer and the whole reprompt budget)", got, 1+lebrelMaxReprompts)
 	}
 	if !strings.Contains(recorder.Body.String(), "Let me check the configuration first.") {
-		t.Errorf("the client did not get the original answer: %s", recorder.Body.String())
+		t.Errorf("the client did not get an answer: %s", recorder.Body.String())
 	}
 }
 
