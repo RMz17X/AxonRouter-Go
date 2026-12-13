@@ -84,16 +84,49 @@ const toolNarrationFinalMinWords = 40
 // list is: these are the shapes a model produces when it reports, and the
 // ways to merely INTEND are open, so the report side is the side that can be
 // enumerated.
+// toolNarrationLinkPattern matches a LINK.
+//
+// The pointer is the answer: a reply that carries one delivered something
+// the client can act on, wherever in the reply it sits.
+const toolNarrationLinkPattern = `https?://\S+`
+
+// toolNarrationLink matches a link in a reply.
+var toolNarrationLink = regexp.MustCompile(`(?i)` + toolNarrationLinkPattern)
+
 var toolNarrationFindingMarker = regexp.MustCompile(
 	`(?i)(?:` +
+		// A LINK. The pointer IS the answer: "See https://example.com/docs
+		// for the details" delivered a reference, and a rule that read it
+		// as a preamble would reprompt it and throw the link away.
+		` + toolNarrationLinkPattern + ` +
 		// A file:line reference — the classic pointer at a finding.
 		`\b[\w./-]+\.(?:go|py|ts|tsx|js|jsx|md|json|ya?ml|sh|sql|rs|java|c|h|cpp|css|html)\b` +
-		// A path with a directory separator.
-		`|` + `\b(?:[\w.-]+/){1,}[\w.-]+\b` +
+		// A PATH. It has to look like one.
+		//
+		// A bare slash is not enough: "collector routes/storage" is two nouns
+		// the model was naming, not a file, and reading it as a pointer
+		// turned the production narration into a delivery. So the path must
+		// carry a FILE EXTENSION somewhere in it — "internal/proxy/executor
+		// /tool_narration.go" — or be anchored at a slash, which is how a
+		// root-relative path is written.
+		`|` + `\b(?:[\w.-]+/){1,}[\w.-]*[\w-]\.(?:go|py|ts|tsx|js|jsx|md|json|ya?ml|sh|sql|rs|java|c|h|cpp|css|html|txt|cfg|ini|toml)\b` +
+		`|` + `(?:^|[\s(])/(?:[\w.-]+/)*[\w.-]+` +
 		// A code fence.
-		`|` + "```" +
-		// A numbered or bulleted list item.
-		`|` + `(?m)^\s*(?:[-*+]\s+|\d+[.)]\s+)` +
+		//
+		// A fence around PROSE is not a finding: "```\nI'll read the entry
+		// point.\n```" is a promise with a fence around it, and reading the
+		// fence as a finding would turn the promise into a delivery. So the
+		// fence has to open a fence whose body carries code — a language
+		// tag, or a line that is not prose.
+		`|` + "```(?:\\w+\\n|\\n[^\\n]*[{}()=;]|\\n\\n)" +
+		// A numbered or bulleted list item that CARRIES a pointer.
+		//
+		// A bullet in front of prose is not a finding: "- I'll start by
+		// mapping the repository" is a promise with decoration in front of
+		// it, and reading the bullet as a finding would turn the production
+		// narration into a delivery. So the list item has to carry a path or
+		// a link of its own.
+		`|` + `(?m)^\s*(?:[-*+]\s+|\d+[.)]\s+)[^\n]*(?:\b(?:[\w.-]+/){1,}[\w.-]*[\w-]\.(?:go|py|ts|tsx|js|jsx|md|json|ya?ml|sh|sql|rs|java|c|h|cpp|css|html|txt|cfg|ini|toml)\b|https?://)` +
 		// A count with a unit — "12 handler files", "3 errors".
 		`|` + `\b\d+\s+(?:files?|errors?|tests?|lines?|handlers?|modules?|packages?|rows?|accounts?|tools?|endpoints?|routes?|calls?|turns?|items?|entries?|steps?|repos?|seconds?|ms)\b` +
 		`)`)
@@ -118,6 +151,14 @@ var toolNarrationCompletionMarker = regexp.MustCompile(
 		`|\b(?:summary|findings?|conclusion|overview|analysis|answer|result|verdict|recommendation)s?\s*:` +
 		`)`)
 
+// toolNarrationQuestion matches a QUESTION the model asks the client.
+//
+// A question is a finished turn: the model is asking for the instruction it
+// needs, and the client is the one who answers it. A rule that read it as
+// a preamble would reprompt the question and ask it again.
+var toolNarrationQuestion = regexp.MustCompile(
+	`(?i)\?\s*$`)
+
 // toolNarrationDirectAnswer matches the shapes of a DIRECT answer.
 //
 // A question with a short answer is the shape where the reply has no room
@@ -129,43 +170,27 @@ var toolNarrationCompletionMarker = regexp.MustCompile(
 // The WHOLE reply has to be the answer. That is what keeps it apart from a
 // lead-in: "Sure! Let me know if you need more" starts with a word from the
 // list, and a rule that matched the word would call a dead reply an answer.
+//
+// One more shape is an answer, and it is a thing a model returns INSTEAD of
+// prose: a LINK. "See https://example.com/docs for the details" delivered a
+// pointer, and a rule that read it as a preamble would reprompt it and throw
+// the link away.
+//
+// A CODE BLOCK is handled by the finding marker instead, because a fence
+// around PROSE is not code: "```\nI'll read the entry point.\n```" is a
+// promise with a fence around it, and the marker has to tell the two apart
+// rather than treat every fence as a delivery.
 var toolNarrationDirectAnswer = regexp.MustCompile(
 	`(?i)^(?:` +
 		`yes|no|maybe|true|false|null|nil|none|perhaps` +
 		`|[\d\s.,%/+-]+` +
 		"|`[^`]*`" +
 		`|[\w.-]+(?:/[\w.-]+)+` +
+		// A link on its own: the pointer IS the answer.
+		`|https?://\S+` +
 		`)(?:[.!])?$`)
 
-// toolNarrationCourtesyClosing matches a closing that offers nothing further.
-//
-// "Let me know if you need anything else" is an OFFER, not an announced step:
-// it does not say the model is about to do anything, so it is not the
-// operative ending of a reply. After a delivery it is a courtesy at the end
-// of the answer, and reprompting it would throw that answer away.
-//
-// On its own it is still a dead reply — the model said nothing and made no
-// call — and the word-shaped detector catches that case.
-var toolNarrationCourtesyClosing = regexp.MustCompile(
-	`(?i)^(?:let(?:['’]s| us| me)\s+know\b|let me know\b|hope (?:this|that) helps|` +
-		`feel free to ask|if you (?:need|have) (?:any )?(?:more|other|further|questions?))`)
 
-// toolNarrationOpenEndedPromise matches the markers of work that is STILL
-// AHEAD.
-//
-// This is the narration side's structural signal. It is closed and small,
-// because the ways a model names an upcoming step are narrow — and the
-// detector that came before this file already proved that a MODEL OF THE
-// VERB is the wrong shape, so the marker here names the SHAPE of the
-// promise ("I'll start by", "Let me", "Before I read", "First, I'll") and
-// not the act it names.
-var toolNarrationOpenEndedPromise = regexp.MustCompile(
-	`(?i)(?:\b(?:i(?:['’]ll| will|['’]m going to| am going to| need to| should| have to| plan to|['’]d like to|['’]m about to)|` +
-		`we(?:['’]ll| will| need to| should| have to| are going to)|` +
-		`let(?:['’]s| us| me)|allow me to|going to)\b|` +
-		`\b(?:start|begin|next|finally|then|first)\s+by\b|` +
-		`\b(?:before|after|once|until|while)\s+[a-z]+(?:ing|ed)\b|` +
-		`\b(?:i|we)\s+(?:need|have)\s+to\b)`)
 
 // toolNarrationStructurallyFinal reports whether the reply is structurally
 // a FINISHED answer.
@@ -199,6 +224,27 @@ func toolNarrationStructurallyFinal(prose string) bool {
 	if toolNarrationDeliveredAnywhere(trimmed) {
 		return true
 	}
+	// A LINK is a delivery on its own, wherever it sits.
+	//
+	// "See https://example.com/docs for the details" delivered a pointer,
+	// and the pointer is what the client asked for. A rule that read it as
+	// a preamble would reprompt it and throw the link away.
+	if toolNarrationLink.MatchString(trimmed) {
+		return true
+	}
+	// A FINDING MARKER is a delivery on its own.
+	//
+	// The claim machinery reads SENTENCES, and a pointer is not a sentence:
+	// "See https://example.com/docs for the details" delivers a link, and
+	// "the entry point is cmd/AI Assistant/main.go" delivers a path, and
+	// neither is a claim the sentence reader recognises.
+	//
+	// The marker is the pointer itself — a path, a file:line reference, a
+	// link, a count with a unit, a list item, a code fence. A reply that
+	// carries one has delivered something the client can use.
+	if toolNarrationFindingMarker.MatchString(trimmed) {
+		return true
+	}
 	if toolNarrationReportsInstead(trimmed) {
 		return true
 	}
@@ -207,6 +253,15 @@ func toolNarrationStructurallyFinal(prose string) bool {
 	}
 	// A refusal is an answer: the model told the client what it cannot do.
 	if toolNarrationRefusal.MatchString(trimmed) {
+		return true
+	}
+	// A QUESTION back to the client is an answer too.
+	//
+	// "Which file should I open first?" is the model asking for the
+	// instruction it needs, and that IS the reply the client asked for. A
+	// rule that read it as a preamble would reprompt it — spending a turn
+	// of the daily allowance to be asked the same question again.
+	if toolNarrationQuestion.MatchString(trimmed) {
 		return true
 	}
 	if toolNarrationLooksLikeReport(trimmed) {
@@ -381,37 +436,78 @@ func toolNarrationConditionalDelivers(head string) bool {
 	return false
 }
 
-// toolNarrationSegmentSubject reads the noun phrase a segment opens with.
+// toolNarrationSegmentSubject reads the subject a LATER segment inherits.
 //
-// The noun phrase runs up to the segment's verb. The verb is found by the
-// claim list first — the claim verbs are the ones that end a noun phrase in
-// the shapes that matter — and by the gerund list second, so that a segment
-// whose verb is a past participle the claim list does not carry still
-// yields its subject.
+// A segment that opens with a finite verb has no subject of its own: "I
+// searched the repo for the handler and found it in chat/route.go" — the
+// second clause shares the subject of the first, and without the shared
+// subject the claim "found" would look like a clause with no subject, which
+// the machinery reads as "not a delivery".
+//
+// The subject is carried across the joint, and it is found STRUCTURALLY:
+//
+//   - the sentence opens with a FIRST-PERSON PRONOUN → the later clause
+//     shares that pronoun. The pronoun set is closed and tiny, and it is
+//     the only thing the obligation rule needs to tell apart: "I need the
+//     entry point" promises, and "the integration suite needs PostgreSQL"
+//     delivers;
+//   - otherwise the clause's own subject is what the claim machinery
+//     already knows how to read.
+//
+// There is deliberately no list of past participles here. An earlier
+// version of this rule carried one — "searched", "looked", "opened" — and
+// that was the verb list this whole change exists to remove: a model that
+// says "I grepped the repo and located the handler" would have slipped
+// past it. The pronoun rule needs no vocabulary at all.
 func toolNarrationSegmentSubject(segment string) string {
-	loc := toolNarrationClaim.FindStringIndex(segment)
-	if loc == nil {
-		loc = toolNarrationPastParticiple.FindStringIndex(segment)
-	}
-	if loc == nil {
+	trimmed := strings.TrimSpace(segment)
+	if trimmed == "" {
 		return ""
 	}
-	return strings.TrimSpace(segment[:loc[0]])
+	// The sentence opens with a first-person pronoun, so the later clause
+	// shares it.
+	if loc := toolNarrationFirstPersonOpener.FindStringIndex(trimmed); loc != nil {
+		return trimmed[:loc[1]]
+	}
+	// The claim machinery reads the part in front of the claim verb, so
+	// the clause's own verb ends the subject.
+	if loc := toolNarrationClaim.FindStringIndex(trimmed); loc != nil {
+		return strings.TrimSpace(trimmed[:loc[0]])
+	}
+	// The segment opens with a finite verb: "rummaged the tree and
+	// surfaced the entry point". The subject of the segment is whatever
+	// came before that verb, and the first segment's subject reaches
+	// across the joint.
+	//
+	// The verb is found by its SHAPE — a word ending in "-ed" — and not by
+	// a list of participles. The list would be the verb list this change
+	// exists to remove: a model that reaches for "grepped" or "trawled"
+	// would slip past a list that carried "searched".
+	if loc := toolNarrationFiniteVerb.FindStringIndex(trimmed); loc != nil {
+		return strings.TrimSpace(trimmed[:loc[0]])
+	}
+	return trimmed
 }
 
-// toolNarrationPastParticiple matches a past participle that ends a noun
-// phrase.
+// toolNarrationFiniteVerb matches a FINITE VERB at the start of a segment.
 //
-// The claim list carries the participles the model closes a delivery with,
-// but it does not carry every one: "searched" is not on it, and the subject
-// of "found it in chat/route.go" is the noun phrase in front of the search.
-var toolNarrationPastParticiple = regexp.MustCompile(
-	`(?i)\b(?:searched|looked|read|opened|listed|fetched|queried|called|` +
-		`ran|executed|checked|tested|built|compiled|scanned|walked|read|` +
-		`found|located|traced|mapped|surveyed|explored|identified|` +
-		`retrieved|parsed|loaded|saved|sent|posted|collected|gathered|` +
-		`inspected|examined|reviewed|audited|compared|counted|verified|` +
-		`probed|surveyed)\b`)
+// The shape is a word that ends in "-ed" — the English form of a past
+// tense verb — and the match is on the SHAPE, not on a list of spellings.
+// A model can reach for a fresh participle ("grepped", "trawled",
+// "rummaged") and the shape still matches.
+//
+// The "-ed" test has one false friend: a past-participle ADJECTIVE
+// ("the mapped files", "the collected rows"). The subject in front of it
+// is a noun phrase, which is exactly what the caller wants, so the false
+// friend costs nothing.
+var toolNarrationFiniteVerb = regexp.MustCompile(`(?i)\b[a-z]{3,}ed\b`)
+
+// toolNarrationFirstPersonOpener matches a sentence that opens with a
+// first-person pronoun.
+//
+// The set is closed and tiny, and it is the only vocabulary the shared
+// subject needs.
+var toolNarrationFirstPersonOpener = regexp.MustCompile(`(?i)^(?:i|we|my|our)\b`)
 
 // toolNarrationSegmentsDeliver reports whether a statement asserts.
 //
@@ -425,6 +521,14 @@ var toolNarrationPastParticiple = regexp.MustCompile(
 // clause, and the verb clause is the delivery. So the subject of a later
 // segment is taken from the segment before it — the sentence's subject
 // reaches across the conjunction.
+//
+// A segment that asserts in the TENSE the claim list carries is a delivery.
+// A segment whose verb the claim list does not carry — "I grepped the repo
+// and located the handler" — is not read as one, and that is deliberate:
+// the claim list is the closed set of ways a model SAYS that something is
+// the case, and a verb outside it is more likely to be a narration's
+// action than a delivery's finding. Such a reply is still not reprompted:
+// it names a path, and the finding marker reads the path.
 func toolNarrationSegmentsDeliver(statement string) bool {
 	segments := toolNarrationClauseSplit.Split(statement, -1)
 	subject := ""
@@ -436,13 +540,23 @@ func toolNarrationSegmentsDeliver(statement string) bool {
 		if toolNarrationClauseAssertsWithSubject(subject, trimmed) {
 			return true
 		}
+		// A segment that ASSERTS with a finite verb the claim list does
+		// not carry is still a delivery.
+		//
+		// "I rummaged the tree and surfaced the entry point" asserts in
+		// its second clause, and "surfaced" is not on the claim list. The
+		// verb is recognised by its SHAPE — a finite past-tense verb with
+		// a subject in front of it — and not by a list of spellings, so a
+		// model that reaches for a fresh participle does not slip past.
+		//
+		// The subject has to be there: "surfaced the entry point" alone
+		// is a fragment, and a fragment with no subject asserts nothing.
+		if subject != "" && toolNarrationFiniteVerb.MatchString(trimmed) &&
+			!toolNarrationSubordinate.MatchString(trimmed) {
+			return true
+		}
 		// The segment's own leading noun phrase becomes the subject for
 		// the next one.
-		//
-		// The noun phrase runs up to the segment's VERB, and the verb is
-		// not always a claim verb: "I searched the repo for the handler"
-		// carries no claim, so the subject of the next segment — "found it
-		// in chat/route.go" — has to come from the whole segment.
 		subject = toolNarrationSegmentSubject(trimmed)
 	}
 	return false
