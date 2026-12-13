@@ -18,47 +18,41 @@ import (
 //
 // So a lane that can afford a second turn does not trust the prompt alone.
 // When the client declared tools and the answer carries no call at all, the
-// answer is examined once more: if it reads as a promise to ACT rather than a
-// delivery, the turn can be reprompted — ONCE — with the same conversation
-// and a firm instruction to emit the call now.
+// answer is examined once more, and the turn is reprompted when the answer
+// is not a delivered one.
 //
 // This file is the DETECTOR, and it is provider-agnostic on purpose: the
-// question it answers ("is this prose a promise or a delivery?") is the same
-// question on every lane whose tools travel as a prompt convention rather
-// than as a protocol parameter. The retry itself is the caller's business,
-// because only the caller knows what a second turn costs.
+// question it answers ("is this prose a delivery or a preamble?") is the
+// same question on every lane whose tools travel as a prompt convention
+// rather than as a protocol parameter. The retry itself is the caller's
+// business, because only the caller knows what a second turn costs.
 //
 // A false positive is the expensive mistake here. It spends a second turn of
 // the account's daily allowance, and — because a retry that produces a call
-// REPLACES the answer — it can also throw away a delivered answer. So the
-// detector is built to be precise:
+// REPLACES the answer — it can also throw away a delivered answer.
 //
-//   - the promise must OPEN the answer, after any lead-in ("Okay, I'll
-//     check…");
-//   - nothing after the promise may state a finding. A promise followed by
-//     "It returns 200" delivered the answer in the same turn;
-//   - a plain answer of a few words ("42", "yes") names no action and is
-//     never retried: those turns are ordinary chat.
+// THE RULE IS INVERTED. It used to be "does this reply announce a step that
+// has not happened yet?", and it answered that question with an
+// ENUMERATION: a promise frame, a start-by, a temporal clause, a gerund, an
+// announcement, a delivery marker.
 //
-// The rule the detector applies is GENERAL, and it replaced a list of action
-// verbs. The list was the wrong shape: the ways a model can promise to act
-// are open — read, search, understand, assess, identify, triage, correlate —
-// so a list of them is always one verb short, and the verb it is short of
-// is the one that ends the session.
+// The enumeration never converged. Nine production narration deaths in two
+// days (#105, #111, #114, #116, #118, #120, #121, #123, #125) each closed
+// one sentence shape and each exposed the next one, because the set of ways
+// a model can announce a step is OPEN. The verb list was the wrong shape:
+// the ways a model can promise to act are open — read, search, understand,
+// assess, identify, triage, correlate — so a list of them is always one verb
+// short, and the verb it is short of is the one that ends the session.
 //
-// The rule is: "does this reply announce a step that has not happened yet?".
-// That question is decided by MARKERS (a promise frame, "start by", a
-// temporal clause, "I need to"), which are a closed set, and by the two
-// guards that keep it from firing on a finished answer:
+// The rule now asks the OTHER question, and it is answerable from a CLOSED
+// set: "does this reply PROVE that it delivered something?". A tool-declared
+// turn whose reply carries no tool call is REPROMPTED unless the reply is
+// POSITIVELY a final answer.
 //
-//   - the reply must not have DELIVERED a finding, whatever else it opens
-//     with;
-//   - the announced step must not be a REPORT ("I'll explain how the router
-//     picks an account"), because talking IS the work the client asked for.
-//
-// So the one list that remains is the list of REPORTING verbs, which is
-// closed: a model can invent new ways to act, but the ways to merely talk
-// about what it found are the same handful every time.
+// The promise machinery below still exists — it tells a promise to ACT from
+// a promise to TALK, and it tells a greeting from an announcement — but it
+// no longer decides the verdict on its own. That is the inversion, and it
+// lives in tool_narration_final.go.
 //
 // The production observation that shaped this (2026-12-13, production
 // 1.10.148): an agent session on the lebrel native lane ran one tool call
@@ -70,13 +64,6 @@ import (
 // The sentence itself was already caught; the shapes AROUND it were not —
 // "I'll start by understanding the codebase", "Before reading code, I need
 // the entry point" — and those are what ended the session.
-
-// toolNarrationShortLimit is the "sane threshold" for prose length.
-//
-// Past it the answer has DELIVERED something: a page of findings is the
-// answer the client is waiting for, whatever it opens with, and a second turn
-// of the allowance would buy nothing.
-const toolNarrationShortLimit = 320
 
 // toolNarrationPromiseFrame matches a first-person promise frame and captures
 // the text that follows it.
@@ -474,14 +461,32 @@ var toolNarrationPurposeVerb = regexp.MustCompile(
 // The prose is the text the client would see: the call scaffolding already
 // stripped.
 //
-// This is the WORD-shaped detector: it reads the sentences. It is kept
-// because it is precise about the shapes it knows, and it is kept because
-// the STRUCTURAL rule (tool_narration_structural.go) consults it as one
-// signal among three.
+// THE RULE IS INVERTED. Nine production narration deaths in two days (#105,
+// #111, #114, #116, #118, #120, #121, #123, #125) each closed one sentence
+// shape and each exposed the next one, because every fix ENUMERATED the ways
+// a model can announce a step — and that set is open. The enumeration is
+// gone.
+//
+// The rule now reads:
+//
+//	a tool-declared turn whose reply carries no tool call is REPROMPTED
+//	unless the reply is POSITIVELY a final answer.
+//
+// "Positively final" is a CLOSED, structural set — a delivered finding, a
+// pointer, a report, a concrete value, a refusal, a question, a completion
+// marker, a promise to TALK, a reply addressed to the client. The delivery
+// signals come first and in full, because the false-positive side is the
+// expensive one: a reprompt of a delivered answer spends a turn of the
+// account's daily allowance AND throws the answer away.
+//
+// The promise machinery is still here — it decides whether a reply announces
+// an ACTION (never final) or a promise to TALK (final), and it tells a
+// greeting from an announcement — but it no longer decides the verdict on
+// its own. That is the inversion.
 //
 // The state-aware entry point is toolNarrationOnlyWithState. A caller that
 // knows what the client was waiting for uses that one; a caller that does
-// not has this one, which is the word-shaped rule alone.
+// not has this one.
 func toolNarrationOnly(prose string) bool {
 	return toolNarrationOnlyWithState(prose, toolNarrationState{})
 }
@@ -492,26 +497,20 @@ func toolNarrationOnly(prose string) bool {
 //
 // The rule has two halves, and they are tried in this order:
 //
-//  1. The WORD-shaped detector (toolNarrationOnly's body) decides when it
-//     can: the reply announces a step that has not happened yet, and the
-//     sentence rules are precise about that. A reply it calls a promise is
-//     a promise.
+//  1. The DELIVERY signals decide whether the reply is POSITIVELY FINAL.
+//     A reply that carries a finding, a pointer, a report, a concrete value,
+//     a refusal, a question, a completion marker, a promise to talk or a
+//     reply addressed to the client is the answer the client asked for, and
+//     it is never reprompted.
 //
-//  2. The STRUCTURAL detector decides the rest, and it decides by SHAPE
-//     rather than by vocabulary: a short reply that delivers no finding is
-//     a preamble when the client was mid-flight, and a final answer
-//     otherwise.
+//  2. Everything else is a PREAMBLE, and it is reprompted — whatever its
+//     wording. A short reply that delivers nothing and announces nothing
+//     final is the shape the enumeration never reached.
 //
-// The order matters because the word detector is the stricter of the two and
-// its verdict is never overridden: a reply that SAYS it is about to act is a
-// narration even when it is long and carries a finding, because the client
-// asked for the action and the model announced instead of doing it.
-//
-// The structural half is what closes the whack-a-mole. The word detector is
-// right about every sentence it has been shown and it is still one sentence
-// short of the next one, because the ways a model can announce a step are
-// open. The structural half does not read the sentence: it reads the KIND
-// of the reply.
+// The state decides ONE thing: an ANNOUNCEMENT — a reply that opens on a
+// gerund or on a fragment-initial function word ("Continuing with the worker
+// engine.", "Next, the bridge.") — is the model's next step, and the client
+// is waiting for it only when the conversation says the task is mid-flight.
 func toolNarrationOnlyWithState(prose string, state toolNarrationState) bool {
 	trimmed := strings.TrimSpace(prose)
 	if trimmed == "" {
@@ -525,7 +524,7 @@ func toolNarrationOnlyWithState(prose string, state toolNarrationState) bool {
 	// what the client gets. So the lead-in is stripped before anything
 	// else, and the REST of the reply is what gets read.
 	//
-	// This has to happen BEFORE the structural check: the structural
+	// This has to happen BEFORE the delivery check: the structural
 	// markers are anchored at the start of the reply, and a lead-in in
 	// front of them hides them — "Okay. I cannot access the network." is
 	// a refusal, and without the strip the refusal marker never matches.
@@ -536,37 +535,11 @@ func toolNarrationOnlyWithState(prose string, state toolNarrationState) bool {
 	if rest := toolNarrationStripLeadInReply(trimmed); rest != "" {
 		return toolNarrationOnlyWithState(rest, state)
 	}
-	// A reply that is STRUCTURALLY a finished answer is never reprompted.
-	//
-	// This check comes first because it is the one that protects the
-	// client: a delivered answer is the answer the client asked for, and
-	// reprompting it spends a turn of the account's daily allowance AND
-	// throws the answer away. Every other rule may only take a reply away
-	// from this one, never the other way round.
-	//
-	// The structural check is not the whole rule. It asks "is this reply a
-	// finished answer?", and a reply that is neither a finished answer nor
-	// a preamble is ordinary chat — which is where the word-shaped rule
-	// below still has the final word.
-	if toolNarrationStructurallyFinal(trimmed) {
-		return false
-	}
-	// The word-shaped rule: the reply announces a step that has not
-	// happened yet.
-	//
-	// It is the precise rule about the sentences it knows, and it stays
-	// whole with its own guards — those guards are where the false-positive
-	// risk lives and they are well pinned.
-	if toolNarrationWordsOnly(trimmed) {
-		return true
-	}
-	// The structural preamble rule: the reply announces nothing at all, and
-	// the conversation says the task is mid-flight.
-	//
-	// This is the half the word-shaped rule cannot reach, and it is the
-	// half that does not go stale: it reads the KIND of the reply rather
-	// than the words in it.
-	return toolNarrationStructurallyPreamble(trimmed, state)
+	// POSITIVELY FINAL is the gate. A reply that is not positively final is
+	// a preamble as far as the lane is concerned, and a preamble with no
+	// tool call ends the agent's turn with prose where a call was
+	// expected.
+	return !toolNarrationPositivelyFinal(trimmed, state)
 }
 
 // toolNarrationStripLeadInReply removes a LEAD-IN sentence from a reply and
@@ -589,123 +562,6 @@ func toolNarrationStripLeadInReply(reply string) string {
 		return ""
 	}
 	return rest
-}
-
-// toolNarrationWordsOnly is the word-shaped detector: the reply announces a
-// step that has not happened yet.
-//
-// This is the rule that came before the structural one, and it is unchanged
-// by it. It is kept whole, and it keeps its own guards, because the guards
-// are where the false-positive risk lives and they are well pinned.
-func toolNarrationWordsOnly(trimmed string) bool {
-	// A long answer has DELIVERED something. It may open with a promise and
-	// then report a page of findings, and that page is the answer the client
-	// is waiting for; a second turn of the allowance would buy nothing.
-	if len(trimmed) > toolNarrationShortLimit {
-		return false
-	}
-
-	// The reply's OPERATIVE ENDING.
-	//
-	// The rules below read the HEAD of the reply, and a reply that OPENS with
-	// a delivered fact shields whatever comes after it. The production
-	// observation that shaped this (2026-12-13, production 1.10.150) was
-	// exactly that shape:
-	//
-	//	"The repo is large (~26k lines Go + ~10k lines Python in core
-	//	 paths). Let me survey the highest-risk areas before reading in
-	//	 depth."
-	//
-	// The first sentence delivered, the second one announced a step, and the
-	// detector of #114 read the first one and classified the whole reply as
-	// a delivery. The lane never reprompted, and the client got prose where
-	// a tool call was expected — the dead session the reprompt exists to
-	// prevent.
-	//
-	// So the ending is read too. A reply that ends with a promise to act is
-	// a promise, whatever it opened with: the operative ending is the step
-	// the model is about to take, and a delivered opener does not shield it.
-	//
-	// The reply that delivers and STOPS is not affected: it has no ending
-	// clause to promise, and it is the answer the client asked for.
-	if toolNarrationTrailingPromise(trimmed) {
-		return true
-	}
-
-	// The decoration goes first: a numbered list marker carries its own
-	// ". ", and splitting on that would read "1" as the first sentence and
-	// lose the promise that follows it.
-	head, rest := toolNarrationSplitFirstSentence(toolNarrationStripPrefix(trimmed))
-	// A statement after the promise means the model answered in this turn:
-	// "I'll check the API. It returns 200." delivered the answer.
-	//
-	// Another PROMISE after it is not a statement: "I'll check the logs.
-	// Then I'll report what I find" is a plan, and it announced the plan
-	// instead of answering.
-	//
-	// An ANNOUNCEMENT after it is not a statement either. "Starting with the
-	// entrypoints and the modules the brief names" names the step the model
-	// is about to take, and the claim verb inside its object ("names") is the
-	// thing the step is ABOUT, not a finding the model stated. Reading it as
-	// a delivery let the announcement shield the promise in front of it, and
-	// that is the shape the production death of 2026-12-13 took.
-	if rest != "" && !toolNarrationPromisesHere(rest) && !toolNarrationAnnouncesStep(rest) &&
-		toolNarrationClaim.MatchString(rest) {
-		return false
-	}
-
-	stripped := toolNarrationStripLeadIn(head)
-	// A lead-in that is its own sentence ("Okay. I'll check the logs.")
-	// promises in the NEXT sentence; the head alone carries nothing.
-	if stripped == "" && rest != "" {
-		return toolNarrationOnly(rest)
-	}
-	// A promise that opens with a TEMPORAL clause names its step before the
-	// frame: "Before reading code, I need the entry point." The frame-anchored
-	// scan below never sees it, and the claim list reads "I need the entry
-	// point" as a delivered finding — because "need" is in the claim list.
-	//
-	// The clause promises when the gerund names the thing TO BE DONE and the
-	// sentence carries no main verb of its own. A gerund that is the SUBJECT
-	// delivered: "Before reading the config, the port is 3177".
-	if toolNarrationTemporalPromise(stripped) {
-		return true
-	}
-	if match := toolNarrationPromiseFrame.FindStringIndex(stripped); match != nil {
-		after := stripped[match[1]:]
-		// A delivery can follow the promise IN THE SAME SENTENCE: "I'll
-		// check the API and it returns 200." answered in this turn, and so
-		// did "I'll read the config to confirm the port is 3177."
-		if toolNarrationDelivers(after) {
-			return false
-		}
-		if toolNarrationActionFollows(after) {
-			return true
-		}
-	}
-	// The action stated in the first person, without the promise frame.
-	if toolNarrationGerundPromise(stripped) {
-		return true
-	}
-	// The general rule: the reply announces a step that has not happened yet.
-	//
-	// Everything above is a SPECIAL CASE of this, and each of them is
-	// narrower because a general rule is only safe when the exceptions are
-	// explicit. What is left here is a reply that announces a future step
-	// WITHOUT opening with a frame or a gerund — the shapes the verb lists
-	// missed:
-	//
-	//   - "I'll start by understanding the codebase" — a start-by whose verb
-	//     is not an action the list carries;
-	//   - "I need to understand the routing before answering" — a promise
-	//     whose verb is not an action the list carries.
-	//
-	// The guard is the delivery scan: a reply that states a finding has
-	// already answered, whatever else it opens with. A reply that only
-	// announces has not.
-	return toolNarrationFutureStatement(stripped) &&
-		!toolNarrationDelivered(stripped) &&
-		!toolNarrationReportsInstead(stripped)
 }
 
 // toolNarrationReportsInstead reports whether the reply announces that it

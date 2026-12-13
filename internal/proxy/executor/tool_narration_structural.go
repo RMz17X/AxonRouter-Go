@@ -19,10 +19,10 @@ import (
 // wrong in the only way that matters, because the set of ways a model can
 // announce a step is OPEN: read, search, understand, assess, identify,
 // triage, correlate, map, survey, and the next verb the model happens to
-// choose. Five production incidents in one day (#105, #111, #114, #116,
-// #118) each closed one hole and each exposed the next, and the shape of
-// the fix was wrong: enumerating sentences is whack-a-mole, and the model
-// holds the hammer.
+// choose. Nine production incidents in two days (#105, #111, #114, #116,
+// #118, #120, #121, #123, #125) each closed one hole and each exposed the
+// next, and the shape of the fix was wrong: enumerating sentences is
+// whack-a-mole, and the model holds the hammer.
 //
 // So the rule adds a SECOND question, asked of the reply's SHAPE rather
 // than its vocabulary:
@@ -55,6 +55,16 @@ import (
 // This rule is provider-agnostic on purpose: the question is the same on
 // every lane whose tools travel as a prompt convention rather than as a
 // protocol parameter.
+//
+// THE INVERSION. The signals here are now the DELIVERY side of the rule, and
+// they decide the verdict on their own: a reply that carries a finding, a
+// pointer, a report, a concrete value, a refusal, a question, a completion
+// marker, a promise to talk or a reply addressed to the client is final,
+// whatever else it says.
+//
+// The promise machinery moved to tool_narration_final.go, which is where
+// the inverted rule lives: a tool-declared turn whose reply carries no tool
+// call is reprompted unless the reply is POSITIVELY a final answer.
 
 // toolNarrationFinalMinLength is the length below which a reply cannot be a
 // final report.
@@ -292,72 +302,6 @@ func toolNarrationStructurallyFinal(prose string) bool {
 		return true
 	}
 	return false
-}
-
-// toolNarrationStructurallyPreamble reports whether the reply is a
-// PREAMBLE: it promises the work instead of doing it, and the reply alone
-// does not say so.
-//
-// This is the half of the structural rule that the word-shaped detector
-// cannot reach, and it is deliberately narrow.
-//
-// The word-shaped detector reads the WORDS of a reply, so it misses a reply
-// that announces nothing at all — "Continuing with the worker engine." names
-// no step and delivers no finding, and the detector has no marker to read.
-// That reply is a preamble, but ONLY when the conversation says the task is
-// mid-flight: the client just sent tool results and is waiting for the next
-// step, so a short reply carrying no finding is the model announcing
-// itself instead of acting.
-//
-// Without that state the reply is left alone. A short reply that delivers
-// nothing on a request that was not mid-flight is ordinary chat, and
-// reprompting ordinary chat would spend a turn of the account's daily
-// allowance on a conversation that never needed a tool.
-func toolNarrationStructurallyPreamble(prose string, state toolNarrationState) bool {
-	if !state.midFlight {
-		return false
-	}
-	trimmed := strings.TrimSpace(prose)
-	if trimmed == "" {
-		// Nothing at all where a call was expected.
-		return true
-	}
-	// A reply that delivered anything is not a preamble, whatever else it
-	// says.
-	if toolNarrationDeliveredAnywhere(trimmed) {
-		return false
-	}
-	// A reply that is structurally a finished answer is not a preamble.
-	// The delivery test above already ran, so this covers the rest of the
-	// final-answer signals: a report promise, a completion marker, a
-	// report structure, a direct answer.
-	if toolNarrationStructurallyFinal(trimmed) {
-		return false
-	}
-	// The reply must OPEN like an ANNOUNCEMENT.
-	//
-	// This is the signal that separates "Continuing with the worker
-	// engine." — the model announcing the next step without naming it —
-	// from "Run the tests first." — the model giving the client an
-	// instruction, which is a finished turn and not a preamble.
-	//
-	// Without it the rule reaches every short reply that matches none of
-	// the final-answer markers, and that includes answers a client can
-	// only read in its own language: "Le port est 3177." and "Der Port
-	// ist 3177." would both be reprompted, spending a turn of the daily
-	// allowance and risking the answer.
-	//
-	// The announcement is recognised by its OPENING, and the opening is
-	// either a GERUND ("Continuing with…", "Reading the…", "Moving on
-	// to…") or a FRAGMENT-INITIAL FUNCTION WORD ("Now the…", "Next, the…",
-	// "On to the…"). Both sets are closed: a gerund is a shape, and
-	// function words are a closed set in every language.
-	stripped := toolNarrationStripLeadIn(toolNarrationStripPrefix(trimmed))
-	if !toolNarrationAnnouncementStart.MatchString(trimmed) &&
-		!toolNarrationAnnouncementStart.MatchString(stripped) {
-		return false
-	}
-	return true
 }
 
 // toolNarrationAnnouncementStart matches the OPENING of a reply that
