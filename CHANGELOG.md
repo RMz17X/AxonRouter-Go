@@ -1,5 +1,12 @@
 # Changelog
 
+## [v1.10.151] - 2026-12-13
+
+### Fixed
+- **Lebrel trailing promise (PR #118).** A delivered opener no
+  longer shields a trailing promise: "The repo is large. Let me
+  survey..." now reprompts. Detector miss, not budget exhaustion.
+
 ## [v1.10.150] - 2026-12-13
 
 ### Fixed
