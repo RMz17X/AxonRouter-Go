@@ -1,5 +1,13 @@
 # Changelog
 
+## [v1.10.156] - 2026-12-14
+
+### Fixed
+- **Lebrel narration default inverted (PR #127).** With tools
+  declared, a reply without a tool call reprompts unless it is
+  positively a final answer (delivery evidence). Short replies
+  reprompt whatever their wording.
+
 ## [v1.10.155] - 2026-12-14
 
 ### Fixed
