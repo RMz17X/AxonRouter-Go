@@ -134,7 +134,7 @@ func TestToolNarrationStateIsReadFromTheToolResultInTheConversation(t *testing.T
 // for.
 func TestToolNarrationStructuralRuleLeavesDeliveredAnswersAlone(t *testing.T) {
 	answers := []struct {
-		name string
+		name  string
 		prose string
 	}{
 		{name: "a short direct answer", prose: "42"},

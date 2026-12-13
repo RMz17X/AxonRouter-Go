@@ -190,8 +190,6 @@ var toolNarrationDirectAnswer = regexp.MustCompile(
 		`|https?://\S+` +
 		`)(?:[.!])?$`)
 
-
-
 // toolNarrationStructurallyFinal reports whether the reply is structurally
 // a FINISHED answer.
 //
