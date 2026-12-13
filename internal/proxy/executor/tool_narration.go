@@ -409,6 +409,33 @@ func toolNarrationOnly(prose string) bool {
 		return false
 	}
 
+	// The reply's OPERATIVE ENDING.
+	//
+	// The rules below read the HEAD of the reply, and a reply that OPENS with
+	// a delivered fact shields whatever comes after it. The production
+	// observation that shaped this (2026-12-13, production 1.10.150) was
+	// exactly that shape:
+	//
+	//	"The repo is large (~26k lines Go + ~10k lines Python in core
+	//	 paths). Let me survey the highest-risk areas before reading in
+	//	 depth."
+	//
+	// The first sentence delivered, the second one announced a step, and the
+	// detector of #114 read the first one and classified the whole reply as
+	// a delivery. The lane never reprompted, and the client got prose where
+	// a tool call was expected — the dead session the reprompt exists to
+	// prevent.
+	//
+	// So the ending is read too. A reply that ends with a promise to act is
+	// a promise, whatever it opened with: the operative ending is the step
+	// the model is about to take, and a delivered opener does not shield it.
+	//
+	// The reply that delivers and STOPS is not affected: it has no ending
+	// clause to promise, and it is the answer the client asked for.
+	if toolNarrationTrailingPromise(trimmed) {
+		return true
+	}
+
 	// The decoration goes first: a numbered list marker carries its own
 	// ". ", and splitting on that would read "1" as the first sentence and
 	// lose the promise that follows it.
