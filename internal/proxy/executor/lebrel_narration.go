@@ -7,6 +7,7 @@ import (
 
 	"axonrouter/proxy/internal/lebrel"
 	"axonrouter/proxy/internal/log"
+	"axonrouter/proxy/internal/observ"
 	"axonrouter/proxy/internal/proxy"
 )
 
@@ -32,16 +33,37 @@ import (
 // lebrelRepromptInstruction is the narration one — the reply the model made
 // was a promise.
 func lebrelRepromptInstruction(tools []deepSeekToolSpec) string {
-	return lebrelRepromptInstructionFor(tools, false)
+	return lebrelRepromptInstructionFor(tools, false, 1)
 }
 
 // lebrelEmptyRepromptInstruction is the empty-answer one.
 func lebrelEmptyRepromptInstruction(tools []deepSeekToolSpec) string {
-	return lebrelRepromptInstructionFor(tools, true)
+	return lebrelRepromptInstructionFor(tools, true, 1)
 }
 
-// lebrelRepromptInstructionFor renders the instruction for one failure kind.
-func lebrelRepromptInstructionFor(tools []deepSeekToolSpec, empty bool) string {
+// lebrelRepromptInstructionFor renders the instruction for one failure kind
+// and one attempt.
+//
+// The attempt number ESCALATES the wording. A model that ignored the first
+// instruction did not misread it — the agentic system prompt is enormous and
+// dilutes any rule in it — so a second turn carrying the same words buys
+// another coin flip. Each retry therefore says something the previous one
+// did not, and the LAST one names the exact shape of the reply it wants:
+//
+//	emit the tool call NOW, no prose before it.
+//
+// That last shape is the one the prompt convention cannot express on its
+// own. The tool prompt teaches the JSON object, and the rule against
+// narration says "do not narrate", and neither of them says "the FIRST thing
+// in your reply is the object, and nothing may come before it". A model that
+// narrates is not disobeying either rule; it is obeying both and putting a
+// sentence in front of the object.
+//
+// This is the lane's stand-in for a protocol's `tool_choice: "required"`. The
+// upstream has no tools parameter, so a required-equivalent can only be
+// expressed through the prompt convention — and the prompt convention for
+// "the call must come FIRST" is exactly what the third attempt says.
+func lebrelRepromptInstructionFor(tools []deepSeekToolSpec, empty bool, attempt int) string {
 	names := make([]string, 0, len(tools))
 	for _, tool := range tools {
 		if tool.Function.Name != "" {
@@ -65,6 +87,23 @@ func lebrelRepromptInstructionFor(tools []deepSeekToolSpec, empty bool) string {
 		b.WriteString(". ")
 	}
 	b.WriteString("No prose, no plan, no explanation, no code fence — the JSON object alone is the reply. ")
+	if attempt >= 2 {
+		// The escalation. The first instruction said what the reply must be;
+		// this one says what must NOT come before it, because a model that
+		// narrates is obeying every rule it was given and still putting a
+		// sentence in front of the object.
+		b.WriteString("Your previous reply began with a sentence of narration. That sentence is what ended the session. ")
+		b.WriteString("Do not write a single word before the tool call. ")
+	}
+	if attempt >= 3 {
+		// The final attempt. It is maximally explicit about the shape, and
+		// it names the tools one more time, because the model may have lost
+		// the list in the length of the conversation.
+		b.WriteString("EMIT THE TOOL CALL NOW, NO PROSE BEFORE IT: the first characters of your reply must be ")
+		b.WriteString(`{"name":`)
+		b.WriteString(", followed by the arguments, and nothing else. ")
+		b.WriteString("Any sentence of explanation, plan or status before the object will be discarded and the session will end. ")
+	}
 	b.WriteString("If the request can be answered without any tool data at all, answer it in plain text instead.")
 	return b.String()
 }
@@ -72,23 +111,64 @@ func lebrelRepromptInstructionFor(tools []deepSeekToolSpec, empty bool) string {
 // lebrelTurnFunc runs one upstream turn.
 type lebrelTurnFunc func(messages []lebrel.Message) (*lebrelNativeChat, error)
 
-// lebrelRunWithReprompt runs the turn and reprompts it once when the answer
+// lebrelMaxReprompts is how many reprompts ONE turn may spend.
+//
+// The bound is deliberate and it is a COST bound, not a correctness one: each
+// reprompt is a real upstream turn, charged against the account's daily
+// allowance (twenty turns a day on the free lane). So the budget is spent
+// only on turns that actually narrated, and a turn that carried a call is
+// never reprompted at all.
+//
+// One was not enough. The production observation that shaped this
+// (2026-12-13, production 1.10.149): the same analysis task died on the
+// FIRST turn with
+//
+//	"I'll start by mapping the repo structure, then read the core paths."
+//
+// The detector caught it — it is a promise, not a delivery — and the single
+// reprompt fired. The RETRY narrated too, and the code then emitted the
+// original, so the client saw one narration and no tool call: the same dead
+// session the reprompt existed to save. A model that narrates tends to
+// narrate again; one retry is a coin flip, and the session dies on the
+// toss.
+//
+// Three is the bound because it is the point where the retries stop being
+// coin flips and start being a ladder: each attempt escalates the wording,
+// and the last one is maximally explicit about the reply's shape. A turn
+// that burns three of the account's twenty daily turns and still narrates is
+// a model that will not make the call, and the client is better served by
+// the prose it can read than by an empty answer.
+const lebrelMaxReprompts = 3
+
+// lebrelRepromptConfig is what the reprompt loop needs to know beyond the
+// conversation itself.
+type lebrelRepromptConfig struct {
+	// allowsCall is false when the client's tool_choice forbids a call.
+	allowsCall bool
+	// provider and model label the metrics the loop records. Both are
+	// gateway-known values, never free-form upstream text, so the series
+	// stay bounded.
+	provider string
+	model    string
+}
+
+// lebrelRunWithReprompt runs the turn and reprompts it when the answer
 // cannot be used.
 //
-// The retry is a real upstream turn, and it is spent through the same pool
+// Every retry is a real upstream turn, and it is spent through the same pool
 // and the same account bookkeeping as the first one — so the daily allowance
 // is charged for it honestly.
 //
-// The retry never costs the client its answer: a retry that fails leaves the
-// original answer as the answer.
+// The retries never cost the client its answer: a retry that fails leaves
+// the best answer so far as the answer.
 //
-// The request's first-byte budget is checked before the retry starts. The two
-// turns are sequential, so a narration that arrived at the end of the budget
+// The request's first-byte budget is checked before every retry. The turns
+// are sequential, so a narration that arrived at the end of the budget
 // window would have the retry start against an expired deadline: it would
 // fail immediately and turn a turn that had already produced an answer into a
-// timeout. With the budget gone, the original answer is what the client gets.
+// timeout. With the budget gone, the answer so far is what the client gets.
 func lebrelRunWithReprompt(ctx context.Context, run lebrelTurnFunc, messages []lebrel.Message, tools []deepSeekToolSpec) (*lebrelNativeChat, error) {
-	return lebrelRunWithRepromptAllowed(ctx, run, messages, tools, true)
+	return lebrelRunWithRepromptAllowed(ctx, run, messages, tools, lebrelRepromptConfig{allowsCall: true})
 }
 
 // lebrelRunWithRepromptAllowed is lebrelRunWithReprompt with the client's
@@ -96,10 +176,10 @@ func lebrelRunWithReprompt(ctx context.Context, run lebrelTurnFunc, messages []l
 //
 // The call is only made when the client wanted a call AT ALL. A client that
 // declared tools with tool_choice "none" wanted the declarations ignored:
-// reprompting such a request spends a second turn of the account's daily
+// reprompting such a request spends further turns of the account's daily
 // allowance and then hands the client a call it explicitly refused.
 func lebrelRunWithRepromptAllowed(ctx context.Context, run lebrelTurnFunc, messages []lebrel.Message, tools []deepSeekToolSpec,
-	allowsCall bool) (*lebrelNativeChat, error) {
+	cfg lebrelRepromptConfig) (*lebrelNativeChat, error) {
 	first, err := run(messages)
 	if err != nil {
 		return nil, err
@@ -109,69 +189,111 @@ func lebrelRunWithRepromptAllowed(ctx context.Context, run lebrelTurnFunc, messa
 	}
 	// A request without tools cannot be narration: there is nothing to
 	// promise and nothing to call.
-	if len(tools) == 0 || !allowsCall {
+	if len(tools) == 0 || !cfg.allowsCall {
 		return first, nil
 	}
 	prose, calls := lebrelToolCalls(first.text, tools)
 	if len(calls) > 0 || !toolNarrationOnly(prose) {
 		return first, nil
 	}
+	// The turn narrated. This is the funnel's top: the answer carried no
+	// call, so the lane considered reprompting it.
+	observ.RecordToolNarration(cfg.provider, cfg.model, observ.ToolNarrationNarrated)
+
 	// An empty answer is a different failure from a promise, and the model
 	// is told which one it committed.
+	//
+	// The shape is re-derived on every attempt, because it can CHANGE: the
+	// first answer may be empty and the retry a promise, and telling the
+	// model about an empty reply it has already replaced is the non sequitur
+	// the two instructions exist to avoid.
 	empty := strings.TrimSpace(prose) == ""
 
-	// Nothing left to wait for: the retry would start against an expired
-	// deadline and fail immediately, so the original answer is what the
-	// client gets.
-	if proxy.FirstByteBudgetSpent(ctx) {
-		return first, nil
+	// The answer the client gets if every attempt fails to improve on it.
+	//
+	// It is the LAST attempt's answer, because that is the one the model
+	// produced after being told exactly what was wrong with the one before
+	// it: it is the most informed answer of the turn. When the last attempt
+	// produced nothing at all, the first answer stands — an empty answer is
+	// the one thing the lane must never hand back.
+	last := first
+	// exhausted distinguishes "every attempt narrated" from "a reprompt
+	// could not run". They are different failures and an operator needs to
+	// tell them apart: the first means the model will not make the call, the
+	// second means the lane ran out of budget or pool.
+	exhausted := true
+
+	for attempt := 1; attempt <= lebrelMaxReprompts; attempt++ {
+		// Nothing left to wait for: the retry would start against an expired
+		// deadline and fail immediately, so the answer so far is what the
+		// client gets.
+		if proxy.FirstByteBudgetSpent(ctx) {
+			log.WarnCtx(ctx, "lebrel", "the narration reprompt was skipped: the first-byte budget is gone",
+				"attempt", attempt)
+			exhausted = false
+			break
+		}
+
+		// The retry: the same conversation, plus the instruction the answer
+		// ignored, escalated for this attempt.
+		retryMessages := make([]lebrel.Message, 0, len(messages)+attempt)
+		retryMessages = append(retryMessages, messages...)
+		retryMessages = append(retryMessages, lebrel.Message{
+			Role:    "user",
+			Content: lebrelRepromptInstructionFor(tools, empty, attempt),
+		})
+		retry, err := run(retryMessages)
+		if err != nil {
+			// The retry failed — the pool ran out of turns, the upstream
+			// refused the account. The answer so far is still an answer, so
+			// the client gets it.
+			log.WarnCtx(ctx, "lebrel", "the narration retry failed", "attempt", attempt, "error", err)
+			exhausted = false
+			break
+		}
+		if retry == nil {
+			exhausted = false
+			break
+		}
+
+		retryProse, retryCalls := lebrelToolCalls(retry.text, tools)
+		if len(retryCalls) > 0 {
+			// The call is what the client asked for. It replaces everything
+			// that came before it.
+			observ.RecordToolNarration(cfg.provider, cfg.model, observ.ToolNarrationRecovered)
+			return retry, nil
+		}
+		// A retry that answers in PLAIN TEXT has answered. The client asked
+		// with tool_choice "auto", the model chose to answer, and that answer
+		// is worth more than the narration the retry exists to replace.
+		if strings.TrimSpace(retryProse) != "" && !toolNarrationOnly(retryProse) {
+			observ.RecordToolNarration(cfg.provider, cfg.model, observ.ToolNarrationRecovered)
+			return retry, nil
+		}
+		// It narrated again. The freshest answer is kept for the exhaustion
+		// case, and the next attempt escalates the instruction.
+		//
+		// The failure shape moves with it: a turn that started empty and
+		// answered with a promise is a promise now, and the next instruction
+		// says so.
+		if strings.TrimSpace(retryProse) != "" {
+			last = retry
+		}
+		empty = strings.TrimSpace(retryProse) == ""
 	}
 
-	// The retry: the same conversation, plus the instruction the first
-	// answer ignored.
-	retryMessages := make([]lebrel.Message, 0, len(messages)+1)
-	retryMessages = append(retryMessages, messages...)
-	retryMessages = append(retryMessages, lebrel.Message{
-		Role:    "user",
-		Content: lebrelRepromptInstructionFor(tools, empty),
-	})
-	retry, err := run(retryMessages)
-	if err != nil {
-		// The retry failed — the pool ran out of turns, the upstream
-		// refused the account. The original answer is still an answer, so
-		// the client gets it.
-		log.WarnCtx(ctx, "lebrel", "the narration retry failed", "error", err)
-		return first, nil
+	// Every attempt narrated, or a reprompt could not run. The client gets the
+	// last answer — never an empty one — and the outcome is visible.
+	//
+	// The answer is the model's own text: the lane does not repair it, it
+	// hands back what the model said and lets the client read it.
+	if exhausted {
+		observ.RecordToolNarration(cfg.provider, cfg.model, observ.ToolNarrationExhausted)
+		log.WarnCtx(ctx, "lebrel", "the narration reprompt budget was exhausted: the model narrated on every attempt",
+			"attempts", lebrelMaxReprompts)
+	} else {
+		observ.RecordToolNarration(cfg.provider, cfg.model, observ.ToolNarrationFailed)
+		log.WarnCtx(ctx, "lebrel", "the narration reprompt could not run: the answer so far is what the client gets")
 	}
-	if retry == nil {
-		return first, nil
-	}
-	return lebrelBetterAnswer(first, retry, tools), nil
-}
-
-// lebrelBetterAnswer picks the answer the client should see.
-//
-// The retry's answer wins when it carries anything a client can act on: a
-// call, or prose that is not itself a promise. A retry that answers in plain
-// text HAS answered — the client asked with tool_choice "auto", the model
-// chose to answer, and that answer is worth more than the empty stop the
-// first attempt produced.
-//
-// The first answer wins only when the retry produced nothing better, which
-// is the case the retry was meant to fix: the upstream was asked twice and
-// answered twice with nothing.
-func lebrelBetterAnswer(first *lebrelNativeChat, retry *lebrelNativeChat, tools []deepSeekToolSpec) *lebrelNativeChat {
-	if retry == nil {
-		return first
-	}
-	prose, calls := lebrelToolCalls(retry.text, tools)
-	if len(calls) > 0 {
-		return retry
-	}
-	// A retry that answers in plain text is an answer, as long as it is not
-	// another promise. A promise is what the retry exists to replace.
-	if strings.TrimSpace(prose) != "" && !toolNarrationOnly(prose) {
-		return retry
-	}
-	return first
+	return last, nil
 }

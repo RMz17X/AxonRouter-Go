@@ -27,6 +27,33 @@ const (
 	FallbackReasonUnhealthy     = "unhealthy"
 )
 
+// Tool-narration outcomes recorded on ToolNarrations.
+//
+// The set is closed on purpose: the label names the SHAPE of what happened,
+// and a free-form reason would multiply the series count by whatever the
+// caller invents on a bad day.
+//
+// The four outcomes PARTITION the narration events: a tool-declared turn
+// whose answer carried no call is counted once as narrated, and then exactly
+// once as recovered, exhausted or failed. So they can be read as a funnel —
+// how many narrations happened, and how many of them the lane could turn
+// back into a call.
+const (
+	// ToolNarrationNarrated: the answer carried no tool call, so the turn
+	// was a narration and the lane considered reprompting it.
+	ToolNarrationNarrated = "narrated"
+	// ToolNarrationRecovered: a reprompt produced a call (or a real
+	// answer), so the session survived.
+	ToolNarrationRecovered = "recovered"
+	// ToolNarrationExhausted: every reprompt narrated too, so the budget
+	// ran out and the client was handed prose instead of a call.
+	ToolNarrationExhausted = "exhausted"
+	// ToolNarrationFailed: a reprompt could not run — the pool was out of
+	// turns, the upstream refused the account, or the request's first-byte
+	// budget was gone. The answer so far is what the client got.
+	ToolNarrationFailed = "failed"
+)
+
 // Metrics owns one registry and the collectors registered in it.
 type Metrics struct {
 	reg *prometheus.Registry
@@ -43,6 +70,7 @@ type Metrics struct {
 	GuardrailDecisions *prometheus.CounterVec
 	GuardrailEval      *prometheus.HistogramVec
 	HedgeCandidates    *prometheus.CounterVec
+	ToolNarrations     *prometheus.CounterVec
 }
 
 // latencyBuckets span a fast cached token (50ms) to a very slow streamed turn
@@ -116,12 +144,16 @@ func New() *Metrics {
 			Name: "router_hedge_candidates_total",
 			Help: "Hedged race candidates by outcome: won (committed output), lost (failed or superseded), aborted (race ended by admission budget or auth fail-fast). Cancelled losers that never report are not counted, so won / (won+lost+aborted) approximates the hedge win rate.",
 		}, []string{"provider", "model", "outcome"}),
+		ToolNarrations: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "router_tool_narrations_total",
+			Help: "Tool-declared turns whose answer carried no tool call, by what the lane did about it: narrated (the turn was a narration), recovered (a reprompt produced a call or a real answer), exhausted (every reprompt narrated too, so the budget ran out), failed (a reprompt could not run).",
+		}, []string{"provider", "model", "outcome"}),
 	}
 	reg.MustRegister(
 		m.RequestsTotal, m.RequestDuration, m.TimeToFirstToken,
 		m.TokensTotal, m.CostMicros, m.Fallbacks, m.UpstreamErrors,
 		m.RateLimitRejects, m.RateLimitQueue, m.GuardrailDecisions, m.GuardrailEval,
-		m.HedgeCandidates,
+		m.HedgeCandidates, m.ToolNarrations,
 	)
 	return m
 }
@@ -310,4 +342,21 @@ func RecordHedgeCandidate(provider, model, outcome string) {
 // RecordHedgeCandidate counts one hedged race candidate outcome on m.
 func (m *Metrics) RecordHedgeCandidate(provider, model, outcome string) {
 	m.HedgeCandidates.WithLabelValues(Label(provider), Label(model), Label(outcome)).Inc()
+}
+
+// RecordToolNarration counts one tool-declared turn whose answer carried no
+// tool call. outcome is one of the ToolNarration* constants.
+//
+// The exhaustion case is the one an operator needs to see: it means the model
+// narrated on every attempt, the reprompt budget ran out, and the client was
+// handed prose instead of a call. A lane that reprompted three times and
+// still failed is a lane whose reprompts are not working, and that is only
+// visible as a number.
+func RecordToolNarration(provider, model, outcome string) {
+	Default().RecordToolNarration(provider, model, outcome)
+}
+
+// RecordToolNarration counts one narration-only turn on m.
+func (m *Metrics) RecordToolNarration(provider, model, outcome string) {
+	m.ToolNarrations.WithLabelValues(Label(provider), Label(model), Label(outcome)).Inc()
 }

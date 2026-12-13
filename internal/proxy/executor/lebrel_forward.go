@@ -79,7 +79,11 @@ func forwardLebrelNative(w http.ResponseWriter, req *Request) error {
 	pool := lebrelPoolFor(req.ConnectionID, accounts)
 	chat, err := lebrelRunWithRepromptAllowed(req.Ctx, func(turnMessages []lebrel.Message) (*lebrelNativeChat, error) {
 		return lebrelNativeRun(req.Ctx, req.Client, req, pool, accounts, turnMessages, model, maxTokens)
-	}, messages, tools, toolChoiceAllowsCall(req.Body))
+	}, messages, tools, lebrelRepromptConfig{
+		allowsCall: toolChoiceAllowsCall(req.Body),
+		provider:   req.Provider,
+		model:      model,
+	})
 	if err != nil {
 		return lebrelUpstreamError(err)
 	}

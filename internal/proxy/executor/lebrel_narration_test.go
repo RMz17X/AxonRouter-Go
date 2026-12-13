@@ -126,6 +126,9 @@ func TestLebrelFinalAnswerWithToolsIsNotRetried(t *testing.T) {
 //
 // The second turn of the allowance buys nothing, so the ORIGINAL answer is
 // what the client gets.
+//
+// The budget is three reprompts, so a model that narrates on every attempt
+// spends four turns in all: the answer and three retries.
 func TestLebrelNarrationRetryThatNarratesAgainReturnsTheOriginal(t *testing.T) {
 	tools := []deepSeekToolSpec{lebrelTestTool("read_file")}
 	messages := []lebrel.Message{{Role: "user", Content: "read the entry point"}}
@@ -140,8 +143,8 @@ func TestLebrelNarrationRetryThatNarratesAgainReturnsTheOriginal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("lebrelRunWithReprompt() error = %v", err)
 	}
-	if turns != 2 {
-		t.Fatalf("upstream turns = %d, want 2 — exactly one retry", turns)
+	if turns != 1+lebrelMaxReprompts {
+		t.Fatalf("upstream turns = %d, want %d — the answer and the whole reprompt budget", turns, 1+lebrelMaxReprompts)
 	}
 	if chat.text != "Let me check the repository structure first." {
 		t.Errorf("the answer = %q, want the original one", chat.text)
