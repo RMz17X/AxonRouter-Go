@@ -167,7 +167,7 @@ func New() *Metrics {
 		}, []string{"provider", "model", "outcome"}),
 		ToolNarrations: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "router_tool_narrations_total",
-			Help: "Tool-declared turns whose answer carried no tool call, by what the lane did about it: narrated (the turn was a narration), recovered (a reprompt produced a call or a real answer), exhausted (every reprompt narrated too, so the budget ran out), failed (a reprompt could not run). The reason label says WHY a reprompt could not run: first_byte_budget (the request's budget was gone), retry_failed (the upstream turn failed), or empty (no reason recorded).",
+			Help: "Tool-declared turns whose answer carried no tool call, by what the lane did about it: narrated (the turn was a narration), recovered (a reprompt produced a call or a real answer), exhausted (every reprompt narrated too, so the budget ran out), failed (a reprompt could not run). The reason label says WHY a reprompt could not run, and it is only meaningful for outcome=failed: first_byte_budget (the request's budget was gone), retry_failed (the upstream turn failed). On the other three outcomes the label reads unknown, because there is no reason to give.",
 		}, []string{"provider", "model", "outcome", "reason"}),
 	}
 	reg.MustRegister(
