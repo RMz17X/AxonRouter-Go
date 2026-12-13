@@ -59,3 +59,35 @@ func lebrelNarrationCount(t *testing.T, outcome string) float64 {
 	}
 	return total
 }
+
+// lebrelNarrationReasonCount returns the number of narration outcomes
+// counted so far for one reason label.
+//
+// The reason says WHY a reprompt could not run. It is a separate counter
+// because the outcome alone does not answer the operator's question: the
+// production death of 2026-12-13 was a "failed" outcome, and the graph
+// could not say which of the three causes it was.
+func lebrelNarrationReasonCount(t *testing.T, reason string) float64 {
+	t.Helper()
+	families, err := observ.Default().Registry().Gather()
+	if err != nil {
+		t.Fatalf("Gather: %v", err)
+	}
+	total := 0.0
+	for _, family := range families {
+		if family.GetName() != "router_tool_narrations_total" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			for _, label := range metric.GetLabel() {
+				if label.GetName() != "reason" || label.GetValue() != reason {
+					continue
+				}
+				if metric.Counter != nil {
+					total += metric.Counter.GetValue()
+				}
+			}
+		}
+	}
+	return total
+}
