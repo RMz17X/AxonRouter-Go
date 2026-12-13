@@ -1,5 +1,17 @@
 # Changelog
 
+## [v1.10.152] - 2026-12-13
+
+### Fixed
+- **Lebrel narration detector structural rule (PR #120, hard).** The
+  detector decides by shape, not sentence: length/structure,
+  conversation state (mid-flight after tool results), and
+  completion-vs-promise markers, so a promise with a verb the rule
+  has never seen still reprompts. Genuine final answers and refusals
+  are never reprompted (corpus-pinned both sides). A reprompt that
+  could not run now carries a reason label
+  (`first_byte_budget` / `retry_failed`) in metric and log.
+
 ## [v1.10.151] - 2026-12-13
 
 ### Fixed
