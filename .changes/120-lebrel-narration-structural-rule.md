@@ -92,6 +92,30 @@
   `internal/proxy/executor/tool_narration_corpus_test.go` and must reprompt.
   The answer corpus sits beside it and must not.
 
+- **The finding markers were reading shapes that are not findings, and each
+  one turned a production narration into a delivery.** A bare slash was read
+  as a PATH — "collector routes/storage" is two nouns the model was naming,
+  not a file, and the production sentence names three of them. A bullet was
+  read as a LIST OF FINDINGS, so "- I'll start by mapping the repository"
+  read as a delivery. Any code fence was read as CODE, so a promise inside a
+  fence read as a delivery. A LINK was only read when it was the whole
+  reply, so "See https://example.com/docs for the details" read as a
+  preamble. A QUESTION back to the client read as a preamble too, so "Which
+  file should I open first?" was reprompted.
+
+  Each of those was a real false positive, and each is now pinned in
+  `internal/proxy/executor/tool_narration_notnarration_test.go`.
+
+- **The rule carries no open-ended verb list anywhere.** The segment scan
+  needed a list of past participles — "searched", "looked", "opened" — to
+  find the subject a later clause shares, and that was the verb list this
+  change exists to remove: "I grepped the repo and located the handler"
+  would have slipped past it. The shared subject is now found
+  STRUCTURALLY: a sentence that opens with a first-person pronoun, and a
+  finite verb recognised by its "-ed" shape rather than by a list of
+  spellings. A model that reaches for a fresh participle does not slip past
+  it either.
+
 - **A reprompt that could not run now says why.** `failed` covered three
   different causes — the request's first-byte budget was gone, the retry's
   own upstream turn failed, or no reason was recorded — so an operator
