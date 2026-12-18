@@ -446,7 +446,7 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 				if sessionID != "" && affinityEligible {
 					effectiveStrat.StickyLimit = 1
 				}
-				connections = h.applyConnectionStrategy(connections, effectiveStrat)
+				connections = h.applyConnectionStrategy(ctx, connections, effectiveStrat)
 			}
 
 			for _, c := range connections {
@@ -1402,8 +1402,12 @@ func canonicalLockModel(provider, model string) string {
 }
 
 // ApplyConnectionStrategy rotates candidate connections according to the provider's configured strategy.
+//
+// It keeps the no-context signature on purpose: it is the exported form of the
+// rotation sweep, and the request path reaches the sweep through
+// applyConnectionStrategy, which DOES carry the request's context.
 func (h *ChatHandler) ApplyConnectionStrategy(conns []*models.ProviderConnection, strat db.ProviderStrategy) []*models.ProviderConnection {
-	return h.applyConnectionStrategy(conns, strat)
+	return h.applyConnectionStrategy(context.Background(), conns, strat)
 }
 
 // normalizeConnRotationStrategy maps the strategy values the dashboard can
@@ -1422,7 +1426,7 @@ func normalizeConnRotationStrategy(strategy string) string {
 	}
 }
 
-func (h *ChatHandler) applyConnectionStrategy(conns []*models.ProviderConnection, strat db.ProviderStrategy) []*models.ProviderConnection {
+func (h *ChatHandler) applyConnectionStrategy(ctx context.Context, conns []*models.ProviderConnection, strat db.ProviderStrategy) []*models.ProviderConnection {
 	if len(conns) <= 1 {
 		return conns
 	}
@@ -1433,7 +1437,7 @@ func (h *ChatHandler) applyConnectionStrategy(conns []*models.ProviderConnection
 		if stickyLimit <= 0 {
 			stickyLimit = 1
 		}
-		return h.selectByRecency(conns, stickyLimit)
+		return h.selectByRecency(ctx, conns, stickyLimit)
 
 	case "random":
 		offset := rand.IntN(len(conns))
@@ -1457,7 +1461,7 @@ func (h *ChatHandler) applyConnectionStrategy(conns []*models.ProviderConnection
 // instead held a positional index keyed only by provider, which reset to the
 // top account on every restart and advanced on every internal selection rather
 // than once per request.
-func (h *ChatHandler) selectByRecency(conns []*models.ProviderConnection, stickyLimit int) []*models.ProviderConnection {
+func (h *ChatHandler) selectByRecency(ctx context.Context, conns []*models.ProviderConnection, stickyLimit int) []*models.ProviderConnection {
 	// Most recently used wins the tie-break by list order, which is priority
 	// order, so two rows stamped in the same second rotate deterministically.
 	currentIdx := -1
@@ -1517,9 +1521,13 @@ func (h *ChatHandler) selectByRecency(conns []*models.ProviderConnection, sticky
 	}
 	stamp := db.NextRotationStamp(highest)
 	if h.Repo != nil {
-		persisted, err := h.Repo.TouchConnectionRotation(conns[winner].ID, consecutive)
+		// The stamp write is bounded (see db.rotationStampTimeout): when it
+		// cannot land fast it fails fast, and the in-memory stamp computed
+		// above stays the answer — the row's own ordering still advances for
+		// this request.
+		persisted, err := h.Repo.TouchConnectionRotationContext(ctx, conns[winner].ID, consecutive)
 		if err != nil {
-			log.Warn("connections", "persist round-robin stamp failed", "conn", conns[winner].ID, "error", err)
+			log.WarnCtx(ctx, "connections", "persist round-robin stamp failed", "conn", conns[winner].ID, "error", err)
 		} else {
 			stamp = persisted
 		}

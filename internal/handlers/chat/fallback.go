@@ -273,7 +273,7 @@ func (h *ChatHandler) handleAccountFallback(
 			if sessionID != "" && affinityEligible {
 				effectiveStrat.StickyLimit = 1
 			}
-			allConns = h.applyConnectionStrategy(allConns, effectiveStrat)
+			allConns = h.applyConnectionStrategy(ctx, allConns, effectiveStrat)
 		}
 	}
 

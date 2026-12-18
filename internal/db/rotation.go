@@ -31,6 +31,33 @@ const rotationTimestampFormat = "2006-01-02T15:04:05.000000000Z07:00"
 // never advances; production always reads time.Now.
 var rotationClock = time.Now
 
+// The stamp write is bookkeeping — the selector already falls back to an
+// in-memory stamp when the write is lost — so it must never be able to stall
+// the request path. Two bounds keep it that way:
+//
+//   - rotationStampTimeout is the deadline of the WHOLE stamp transaction
+//     (connection acquisition included). It is what a request waits at most;
+//     past it the stamp is abandoned and the caller keeps its in-memory
+//     stamp.
+//   - rotationStampLockTimeout is the server-side lock wait limit, set
+//     INSIDE the transaction. It is deliberately SHORTER than the deadline
+//     above, so the server cancels the waiting statement itself — the
+//     transaction ends in an aborted state that a ROLLBACK cleans up, and
+//     the pooled connection goes back to the pool healthy. Letting the
+//     deadline fire first instead tears the connection down (pgx's default
+//     context watcher kills the socket rather than asking the server to
+//     cancel), which would trade a bounded wait for a pool of dead
+//     connections under exactly the load that caused the outage.
+//
+// The two are the same order of magnitude on purpose: the brief for the
+// 2026-12-18 incident asks for a bound "of the order of 250 ms", and the
+// headroom between them is what the ROLLBACK and the COMMIT ride on.
+const (
+	rotationStampTimeout     = 250 * time.Millisecond
+	rotationStampLockTimeout = "200ms"
+	rotationRollbackTimeout  = 2 * time.Second
+)
+
 // TouchConnectionRotation stamps a connection as the one just selected by the
 // persistent round-robin and sets its consecutive-use counter to exactly
 // `consecutive` (1 for a fresh pick, previous+1 while a sticky window holds).
@@ -41,15 +68,35 @@ var rotationClock = time.Now
 // The returned string is the value actually persisted, so the caller mirrors it
 // onto its in-memory row instead of reading the clock a second time and getting
 // a different answer.
+//
+// The write is bounded (see rotationStampTimeout): when the stamp cannot land
+// fast, this returns an error instead of waiting, and the caller keeps the
+// in-memory stamp it already computed.
 func (r *Repo) TouchConnectionRotation(connectionID string, consecutive int) (string, error) {
-	return r.stampConnection(connectionID, consecutive, false)
+	return r.stampConnection(context.Background(), connectionID, consecutive, false)
+}
+
+// TouchConnectionRotationContext is TouchConnectionRotation with the caller's
+// context: a client that disconnected abandons the stamp immediately instead of
+// holding a pooled connection for the rest of the timeout.
+func (r *Repo) TouchConnectionRotationContext(ctx context.Context, connectionID string, consecutive int) (string, error) {
+	return r.stampConnection(ctx, connectionID, consecutive, false)
 }
 
 // UpdateConnectionLastUsed records a successful request against a connection and
 // increments its consecutive-use counter. It shares the rotation stamp source so
 // a media request cannot write a stamp that sorts ahead of the chat path's.
+//
+// Like the rotation stamp it is bounded: a failed write is reported to the
+// caller, which ignores it — the bookkeeping is best-effort.
+//
+// This keeps the no-context signature on purpose. The media handlers call it
+// AFTER the response has been written, so the request context is often already
+// cancelled by then; threading it would skip the write (and with it the
+// consecutive-use counter) on exactly the requests that succeeded. The deadline
+// in stampConnection is what bounds this path.
 func (r *Repo) UpdateConnectionLastUsed(connectionID string) error {
-	_, err := r.stampConnection(connectionID, 0, true)
+	_, err := r.stampConnection(context.Background(), connectionID, 0, true)
 	return err
 }
 
@@ -58,18 +105,35 @@ func (r *Repo) UpdateConnectionLastUsed(connectionID string) error {
 // single write lock.
 //
 // The lock is taken up front: an explicit table lock inside a plain
-// BEGIN (PostgreSQL has no BEGIN IMMEDIATE form; the EXCLUSIVE table
-// lock conflicts with the row-exclusive lock every UPDATE takes, so it
-// serializes stamp writers against all other writers of the table for
-// the transaction's duration). A deferred transaction would only
-// acquire it at the UPDATE —
+// BEGIN (PostgreSQL has no BEGIN IMMEDIATE form; the SHARE UPDATE EXCLUSIVE
+// table lock conflicts with itself, so it serializes stamp writers against
+// each other for the transaction's duration, while leaving ordinary row
+// writers alone). A deferred transaction would only acquire it at the UPDATE —
 // after MAX had been read — so two processes sharing one database could both
 // read the same maximum and mint the same stamp for two different rows,
 // reintroducing the tie the selector cannot break. Under this the guarantee
 // also survives a restart, because the stamps live in the rows and not in
 // process memory.
-func (r *Repo) stampConnection(connectionID string, consecutive int, increment bool) (string, error) {
-	ctx := context.Background()
+//
+// The lock mode is SHARE UPDATE EXCLUSIVE, not EXCLUSIVE. The old EXCLUSIVE
+// lock conflicted with the row-exclusive lock every other UPDATE takes, so a
+// stamp writer blocked EVERY writer of the table — and the stamp writer itself
+// queued behind whoever held it. SHARE UPDATE EXCLUSIVE keeps the guarantee
+// this lock exists for (stamp writers exclude each other, so the MAX read and
+// the UPDATE stay atomic) while no longer blocking ordinary row writers,
+// which is what turned one stuck stamp into a gateway-wide outage on
+// 2026-12-18.
+//
+// The whole transaction is bounded by rotationStampTimeout, and the server-side
+// lock wait by rotationStampLockTimeout. On any failure the transaction is
+// rolled back and the error returned: the stamp is bookkeeping, and the caller
+// has an in-memory fallback for it.
+func (r *Repo) stampConnection(parent context.Context, connectionID string, consecutive int, increment bool) (string, error) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, rotationStampTimeout)
+	defer cancel()
 
 	conn, err := r.db.Conn(ctx)
 	if err != nil {
@@ -83,10 +147,27 @@ func (r *Repo) stampConnection(connectionID string, consecutive int, increment b
 	committed := false
 	defer func() {
 		if !committed {
-			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+			// The rollback runs on its own context: the stamp context is
+			// already expired by the time it matters, and a rollback that
+			// never reaches the server would leave the pooled connection
+			// stuck inside an open transaction.
+			rollbackCtx, rollbackCancel := context.WithTimeout(context.Background(), rotationRollbackTimeout)
+			defer rollbackCancel()
+			_, _ = conn.ExecContext(rollbackCtx, "ROLLBACK")
 		}
 	}()
-	if _, err := conn.ExecContext(ctx, "LOCK TABLE providerConnections IN EXCLUSIVE MODE"); err != nil {
+
+	// Bound the server-side lock wait. This has to happen INSIDE the
+	// transaction, because lock_timeout is a transaction-local setting: set
+	// outside, it would leak into whatever the pooled connection does next.
+	// With it in place the server cancels the waiting statement itself, so the
+	// transaction ends aborted and the ROLLBACK above returns the connection
+	// to the pool healthy.
+	if _, err := conn.ExecContext(ctx, "SET LOCAL lock_timeout = '"+rotationStampLockTimeout+"'"); err != nil {
+		return "", fmt.Errorf("stamp connection %s: set lock timeout: %w", connectionID, err)
+	}
+
+	if _, err := conn.ExecContext(ctx, "LOCK TABLE providerConnections IN SHARE UPDATE EXCLUSIVE MODE"); err != nil {
 		return "", fmt.Errorf("stamp connection %s: lock: %w", connectionID, err)
 	}
 
@@ -100,6 +181,12 @@ func (r *Repo) stampConnection(connectionID string, consecutive int, increment b
 	// selector only ever compares rows of a single pool, so a table-wide
 	// maximum is a stricter bound than it needs and needs no extra argument
 	// threaded through to keep it that way.
+	//
+	// The whole-table MAX costs nothing: idx_pc_last_used_at indexes
+	// lastUsedAt DESC NULLS LAST, so the aggregate is an index-only scan that
+	// reads one index entry rather than the table. That is why this change
+	// needs no schema migration — the index the cheaper mechanism asks for is
+	// already there.
 	//
 	// The UPDATE RETURNS the counter it landed. In increment mode that
 	// value is computed from the ROW (COALESCE + 1), so under the table
