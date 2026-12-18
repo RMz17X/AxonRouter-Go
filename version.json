@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.156",
-  "releaseNotes": "v1.10.152: Lebrel narration detector structural rule (PR #120, hard)."
+  "latestVersion": "1.10.157",
+  "releaseNotes": "v1.10.157: rotation stamp can no longer stall the request path (PR #129, critical) - 250ms bound, SHARE UPDATE EXCLUSIVE lock; fixes the 2026-12-18 gateway outage mechanism."
 }

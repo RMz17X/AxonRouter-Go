@@ -1,5 +1,22 @@
 # Changelog
 
+## [v1.10.157] - 2026-12-19
+
+### Fixed
+- **The rotation stamp can no longer stall the request path (PR #129,
+  critical).** The persistent round-robin stamp transaction could wait for
+  the pool's 30 s `statement_timeout` behind an EXCLUSIVE table lock; under
+  load requests stacked up until the gateway stopped answering (production
+  incident, 2026-12-18). The stamp is bookkeeping with an in-memory
+  fallback, so it now fails fast: the whole transaction runs under a 250 ms
+  context deadline with `SET LOCAL lock_timeout = '200ms'` inside it, the
+  lock mode drops to SHARE UPDATE EXCLUSIVE (stamp writers still exclude
+  each other; ordinary row writers are no longer blocked), and the request
+  context is threaded through the selection path so a disconnected client
+  abandons the stamp immediately. Selection order, sticky limits,
+  consecutive-use counting and the in-memory fallback stamp are unchanged;
+  no schema migration (`idx_pc_last_used_at` already indexes the MAX).
+
 ## [v1.10.156] - 2026-12-14
 
 ### Fixed
