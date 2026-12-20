@@ -281,18 +281,45 @@ func backgroundRefreshClient(repo *db.Repo, c ConnectionNeedingRefresh) *http.Cl
 
 // refreshBackgroundConnection refreshes one due connection and persists the
 // result back to the row (fail-open: errors only logged).
+//
+// The exchange runs under the connection's refresh lock — the same lock chat,
+// the claim sweep, the probe and the dashboard quota read take — and the row
+// is re-read inside that lock. Without it the background tick could spend a
+// refresh token another path had already rotated: the refresh token is
+// single-use, so the second exchange is answered with invalid_grant, and the
+// account gets parked while its stored token is alive.
 func refreshBackgroundConnection(ctx context.Context, repo *db.Repo, c ConnectionNeedingRefresh) {
 	if repo != nil {
 		if latest, err := repo.GetProviderConnectionByID(c.ID); err != nil || latest == nil || latest.IsActive == 0 {
 			return
 		}
 	}
+	err := WithRefreshLock(c.ID, func() error {
+		return refreshBackgroundConnectionLocked(ctx, repo, c)
+	})
+	if err != nil {
+		log.Printf("[BG_TOKEN_REFRESH] refresh failed conn=%s provider=%s: %v", c.ID, c.Provider, err)
+	}
+}
+
+// refreshBackgroundConnectionLocked is the body of the refresh, run while the
+// caller holds the connection's refresh lock.
+//
+// The row is re-read inside the lock and the tick's snapshot is checked
+// against it: when another path rotated the token or renewed the credential
+// while this tick was queued, the tick's snapshot is stale and must not be
+// spent. A connection that is no longer due is skipped for the same reason.
+func refreshBackgroundConnectionLocked(ctx context.Context, repo *db.Repo, c ConnectionNeedingRefresh) error {
+	refreshToken, accessToken, psd, ok := currentBackgroundCredentials(repo, c)
+	if !ok {
+		return nil
+	}
 	result, err := Refresh(ctx, &Params{
 		Client:               backgroundRefreshClient(repo, c),
 		Provider:             c.Provider,
-		RefreshToken:         c.RefreshToken,
-		AccessToken:          c.AccessToken,
-		ProviderSpecificData: c.ProviderSpecificData,
+		RefreshToken:         refreshToken,
+		AccessToken:          accessToken,
+		ProviderSpecificData: psd,
 	})
 	if err != nil || result == nil || result.AccessToken == "" {
 		log.Printf("[BG_TOKEN_REFRESH] refresh failed conn=%s provider=%s: %v", c.ID, c.Provider, err)
@@ -306,13 +333,13 @@ func refreshBackgroundConnection(ctx context.Context, repo *db.Repo, c Connectio
 				log.Printf("[BG_TOKEN_REFRESH] parked and disabled conn=%s until=%s failures=%d", c.ID, until.Format(time.RFC3339), failures)
 			}
 		}
-		return
+		return err
 	}
 
 	conn, err := repo.GetProviderConnectionByID(c.ID)
 	if err != nil || conn == nil {
 		log.Printf("[BG_TOKEN_REFRESH] read row failed conn=%s: %v", c.ID, err)
-		return
+		return err
 	}
 	var existing map[string]any
 	if conn.Data != "" {
@@ -345,11 +372,58 @@ func refreshBackgroundConnection(ctx context.Context, repo *db.Repo, c Connectio
 	merged, err := json.Marshal(existing)
 	if err != nil {
 		log.Printf("[BG_TOKEN_REFRESH] marshal failed conn=%s: %v", c.ID, err)
-		return
+		return err
 	}
 	if err := repo.UpdateConnectionData(c.ID, string(merged)); err != nil {
 		log.Printf("[BG_TOKEN_REFRESH] persist failed conn=%s: %v", c.ID, err)
-		return
+		return err
 	}
 	log.Printf("[BG_TOKEN_REFRESH] refreshed conn=%s provider=%s", c.ID, c.Provider)
+	return nil
+}
+
+// currentBackgroundCredentials re-reads the connection row inside the refresh
+// lock and reports the token material the tick should spend.
+//
+// It returns ok=false when the tick's snapshot has gone stale and the tick
+// must be skipped:
+//   - the row is gone, disabled, or no longer carries a refresh token;
+//   - the stored refresh token differs from the tick's snapshot, which means
+//     another path rotated it while this tick was queued — spending the
+//     snapshot's token would present an already-invalidated token;
+//   - the credential is no longer due, because another path renewed it while
+//     this tick was queued.
+func currentBackgroundCredentials(repo *db.Repo, c ConnectionNeedingRefresh) (refreshToken, accessToken string, psd map[string]string, ok bool) {
+	if repo == nil {
+		return c.RefreshToken, c.AccessToken, c.ProviderSpecificData, true
+	}
+	conn, err := repo.GetProviderConnectionByID(c.ID)
+	if err != nil || conn == nil || conn.IsActive == 0 {
+		return "", "", nil, false
+	}
+	var data struct {
+		AccessToken  string         `json:"accessToken"`
+		RefreshToken string         `json:"refreshToken"`
+		ExpiresAt    string         `json:"expiresAt"`
+		PSD          map[string]any `json:"providerSpecificData"`
+	}
+	if conn.Data != "" {
+		_ = json.Unmarshal([]byte(conn.Data), &data)
+	}
+	if strings.TrimSpace(data.RefreshToken) == "" {
+		return "", "", nil, false
+	}
+	if data.RefreshToken != c.RefreshToken {
+		// Another path rotated the token while this tick was queued.
+		log.Printf("[BG_TOKEN_REFRESH] skipped conn=%s: the stored refresh token changed", c.ID)
+		return "", "", nil, false
+	}
+	if exp, perr := time.Parse(time.RFC3339, strings.TrimSpace(data.ExpiresAt)); perr == nil {
+		if exp.Sub(time.Now()) >= backgroundRefreshLead {
+			// Another path renewed the credential while this tick was queued.
+			log.Printf("[BG_TOKEN_REFRESH] skipped conn=%s: no longer due", c.ID)
+			return "", "", nil, false
+		}
+	}
+	return data.RefreshToken, data.AccessToken, StringMap(data.PSD), true
 }
