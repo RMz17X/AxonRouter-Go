@@ -176,11 +176,24 @@ func (h *DashboardHandler) HandleGetProvidersClient(w http.ResponseWriter, r *ht
 	// runs in SQL together with the counts, so a search covers the
 	// whole table (not just a loaded slice) and only the requested
 	// page is read back. The SQL ordering replicates
-	// sortProviderConnections; the sort query parameter never changed
-	// it (that function does not branch on the mode).
+	// sortProviderConnections.
+	// The sort query parameter used to be inert: the list order was always
+	// the provider/priority order. It now carries one mode that changes
+	// the order — credit-desc, which ranks the MiniMax Code accounts by
+	// their stored credits balance so the solvent accounts lead the page
+	// instead of sitting on page 40. The mode is honoured only for the
+	// two MiniMax Code providers; for every other provider the order is
+	// exactly what it was.
+	sortMode := strings.TrimSpace(q.Get("sort"))
+	if sortMode != db.SortCreditDesc {
+		sortMode = ""
+	}
 	provider := providerFilter
 	if provider == "all" {
 		provider = ""
+	}
+	if sortMode != "" && !db.CreditSortProvider(provider) {
+		sortMode = ""
 	}
 	result, err := h.Repo.GetClientUsagePage(r.Context(), db.ClientUsagePageFilter{
 		Provider:      provider,
@@ -188,6 +201,7 @@ func (h *DashboardHandler) HandleGetProvidersClient(w http.ResponseWriter, r *ht
 		Search:        q.Get("search"),
 		Supported:     usageSupportedProviders,
 		APIKey:        usageApikeyProviders,
+		Sort:          sortMode,
 		Page:          page,
 		PageSize:      pageSize,
 	})
