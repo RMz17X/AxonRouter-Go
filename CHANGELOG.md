@@ -1,5 +1,81 @@
 # Changelog
 
+## [v1.10.158] - 2026-12-20
+
+### feat(quota): the MiniMax Code quota page lists the richest accounts first, across every page
+The quota page ordered MiniMax Code accounts by priority, and the richest-first
+sort it showed was computed from the quota rows of the twenty accounts the
+page happened to hold. With thousands of MiniMax accounts behind one gateway,
+the solvent ones sat on page 40 — the operator had to page through the list to
+find an account that could still pay.
+The credits balance each account reports is now stored on every successful
+MiniMax quota read, and the providers/client list can order by it: the two
+MiniMax Code filters request that order, so page one leads with the accounts
+that hold the most credits across ALL accounts, not just the current page. The
+in-page richest-first sort stays as the live refinement on top of it.
+An account whose balance has never been read is not a zero-balance account:
+its balance stays unknown, and unknown balances sort last until the first read
+populates them. No backfill job runs — the order fills in as the quota tracker
+reads the accounts.
+
+### feat(usage): the Usage page compares the selected period against the one before it
+The Usage page showed totals only, so a leaked AxonRouter key or a runaway
+account was visible only as a number that happened to be large — nothing said
+whether it was large compared to yesterday.
+`GET /api/usage/stats` now takes `?compare=previous` and answers with an
+optional `previous` object next to the current totals: the same fields
+(totalRequests, totalErrors, totalPromptTokens, totalCompletionTokens,
+totalCachedTokens, totalCost) and the same breakdown maps, aggregated over the
+period immediately before the selected one. `today` compares against yesterday's
+same elapsed span, `24h` and `<n>h` against the `<n>h` before, and `<n>d`
+against the `<n>` daily rollup rows before the current ones. The unbounded
+`all` period has no predecessor and carries no comparison.
+The parameter is optional, so a caller that does not ask for one gets exactly
+the response it always got — the field is absent, not empty.
+The dashboard uses it in two places:
+- The KPI row gains a delta against the previous period on every card
+  (requests, input, cached, output and cost), with a "vs previous" caption.
+  Cost going up is flagged as a problem; token counts stay neutral, because
+  more tokens is often just more work.
+- The breakdown table groups the previous period's rows by the same rule as
+  the current ones, so the group totals carry their own delta, and a group
+  whose usage spiked is marked with a badge: **spike** (three times the
+  previous period's tokens and at least 100k tokens more) or **new** (no usage
+  before, and a million tokens now). The thresholds are absolute, so a quiet
+  period cannot turn a small change into an alarm.
+
+### fix(usage): "usage by API key" means the AxonRouter key, "usage by account" states its provider
+
+The dashboard's breakdown dimensions did not say what they meant:
+
+- **Usage by API Key** grouped on the UPSTREAM provider credential
+  (`usageHistory.apiKey`), so the table listed masked backend credentials
+  instead of the gateway's own keys. The key names it resolved against
+  (`GetApiKeys`) are the gateway's keys, so almost every row showed an
+  unmapped mask rather than a configured key's name.
+- **Usage by Account** stated the account but not its provider, and on the
+  daily path it keyed on the connection id alone — so one account serving two
+  models collapsed into a single bucket, and the first model/provider won for
+  the whole day.
+
+The per-key breakdown now groups on `usageHistory.clientKey`, the AxonRouter
+key the CALLER presented (#365): the raw window fold, the daily fold and the
+retention rollup all bucket on it, and a keyless request reads as
+"Local (No Key)". No upstream credential appears in that dimension any more.
+The account breakdown keys the daily path on connection + model + provider —
+the grain the raw path already used — and the Account dimension gained an
+explicit **Provider** column (desktop) and a provider label on the group row
+(mobile), so each account row states which provider it belongs to without
+being expanded.
+
+Days already folded into `usageDaily` carry the old attribution and cannot be
+re-attributed; they keep reading as they were written. A daily window that
+spans old and new days therefore shows both kinds of rows until the old days
+age out of the window.
+
+### fix(quota): the connections fetch sends the sort parameter for the MiniMax filters only (PR #133, low)
+The quota page no longer sends `sort=priority` on every connections request; the sort parameter is sent only for the two MiniMax Code filters (`sort=credit-desc`), so every other provider filter keeps the server's established order by construction. No visible behaviour change.
+
 ## [v1.10.157] - 2026-12-19
 
 ### Fixed

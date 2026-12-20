@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.157",
-  "releaseNotes": "v1.10.157: rotation stamp can no longer stall the request path (PR #129, critical) - 250ms bound, SHARE UPDATE EXCLUSIVE lock; fixes the 2026-12-18 gateway outage mechanism."
+  "latestVersion": "1.10.158",
+  "releaseNotes": "v1.10.158: usage by API key now means the AxonRouter key and usage by account states its provider (PR #130, hard); Usage page period comparison with spike/new anomaly badges (PR #131, medium); MiniMax Code quota page lists richest accounts first across every page (PR #132, medium; PR #133, low, sends the sort parameter for the MiniMax filters only)."
 }
