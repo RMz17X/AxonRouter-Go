@@ -185,15 +185,14 @@ func (h *DashboardHandler) markDeadGrant(conn *models.ProviderConnection, refres
 // a concurrent refresh would log the account out rather than renew it. A read
 // that fails, or a row that carries no token, leaves the snapshot in place:
 // this narrows what the refresh spends, it does not decide whether to refresh.
+//
+// The caller runs this inside the connection's refresh lock, so the row it
+// reads is the row every other refresh path saw before it.
 func (h *DashboardHandler) adoptStoredUsageCredentials(ctx context.Context, conn *models.ProviderConnection, creds usageCredentials) usageCredentials {
-	if h.Repo == nil || conn == nil || conn.ID == "" {
+	stored, ok := h.storedUsageCredentials(conn)
+	if !ok {
 		return creds
 	}
-	latest, err := h.Repo.GetProviderConnectionByID(conn.ID)
-	if err != nil || latest == nil {
-		return creds
-	}
-	stored, _ := latestStoredCredentials(latest)
 	if stored.refreshToken() == "" || stored.refreshToken() == creds.refreshToken() {
 		return creds
 	}
@@ -201,6 +200,26 @@ func (h *DashboardHandler) adoptStoredUsageCredentials(ctx context.Context, conn
 		"provider", conn.Provider, "conn", conn.ID)
 	creds.adoptedRefreshToken = stored.refreshToken()
 	return creds
+}
+
+// storedUsageCredentials re-reads the connection row and decodes the token
+// material it carries.
+//
+// A blob that will not decode, a row that is gone, or a read that fails
+// yields ok=false, which the caller reads as "nothing newer stored".
+func (h *DashboardHandler) storedUsageCredentials(conn *models.ProviderConnection) (usageCredentials, bool) {
+	if h.Repo == nil || conn == nil || conn.ID == "" {
+		return usageCredentials{}, false
+	}
+	latest, err := h.Repo.GetProviderConnectionByID(conn.ID)
+	if err != nil || latest == nil {
+		return usageCredentials{}, false
+	}
+	stored, err := latestStoredCredentials(latest)
+	if err != nil {
+		return usageCredentials{}, false
+	}
+	return stored, true
 }
 
 // latestStoredCredentials decodes the token material a freshly read row
@@ -226,17 +245,85 @@ type usageRefreshOutcome struct {
 // runUsageRefresh performs one guarded refresh. It returns err only for a
 // failure the caller should surface; a provider with no refresher is not an
 // error, it is simply nothing to do.
+//
+// The whole read → exchange → persist sequence runs under the connection's
+// refresh lock, the same lock chat, the claim sweep and the probe take. The
+// refresh token is single-use: two paths exchanging it concurrently spend it
+// twice, the loser gets invalid_grant, and a healthy account is bricked
+// until the operator signs in again.
 func (h *DashboardHandler) runUsageRefresh(ctx context.Context, conn *models.ProviderConnection, creds usageCredentials) usageRefreshOutcome {
 	if !canAttemptRefresh(conn, creds.raw) {
 		return usageRefreshOutcome{}
 	}
-	creds = h.adoptStoredUsageCredentials(ctx, conn, creds)
-	result, err := h.refreshUsageCredentials(ctx, conn, creds, nil)
-	if err != nil {
-		h.markDeadGrant(conn, err)
-		return usageRefreshOutcome{attempted: true, err: err}
+	outcome := usageRefreshOutcome{}
+	err := oauth.WithRefreshLock(conn.ID, func() error {
+		adopted := h.adoptStoredUsageCredentials(ctx, conn, creds)
+		result, rerr := h.refreshUsageCredentials(ctx, conn, adopted, nil)
+		if rerr == nil {
+			outcome = usageRefreshOutcome{attempted: true, refreshed: result != nil}
+			return nil
+		}
+		retryResult, retryErr, retried := h.retryWithRotatedGrant(ctx, conn, adopted, rerr)
+		if !retried {
+			// The stored token IS the refused one: the grant itself is dead.
+			h.markDeadGrant(conn, rerr)
+			outcome = usageRefreshOutcome{attempted: true, err: rerr}
+			return rerr
+		}
+		if retryErr == nil {
+			outcome = usageRefreshOutcome{attempted: true, refreshed: retryResult != nil}
+			return nil
+		}
+		// The retry was spent and refused too. Only a dead-grant refusal
+		// proves the account needs a re-login; anything else is a blip.
+		if providers.IsRefreshGrantDead(retryErr) {
+			h.markDeadGrant(conn, retryErr)
+		}
+		outcome = usageRefreshOutcome{attempted: true, err: retryErr}
+		return retryErr
+	})
+	if err != nil && outcome.err == nil {
+		// The lock itself failed to run the body (it cannot, today — it only
+		// forwards fn's error) — surface the error rather than losing it.
+		outcome = usageRefreshOutcome{attempted: true, err: err}
 	}
-	return usageRefreshOutcome{attempted: true, refreshed: result != nil}
+	return outcome
+}
+
+// retryWithRotatedGrant retries the exchange once when the provider refused
+// the grant as dead AND the stored row now carries a different refresh token
+// than the one just spent.
+//
+// That is the race the refresh lock closes: usage read the row, a locked
+// path spent the token and persisted the rotated one, and usage then spent
+// the token that was already gone. The refusal is about the token, not about
+// the account, so the account must not be parked — the stored token is the
+// live one and is worth one exchange.
+//
+// retried reports whether a retry was actually attempted; (nil, nil, false)
+// means "no retry applies", and the caller treats the original error as a
+// real dead grant.
+func (h *DashboardHandler) retryWithRotatedGrant(ctx context.Context, conn *models.ProviderConnection, spent usageCredentials, refreshErr error) (*oauth.TokenResult, error, bool) {
+	if !providers.IsRefreshGrantDead(refreshErr) {
+		return nil, nil, false
+	}
+	stored, ok := h.storedUsageCredentials(conn)
+	if !ok {
+		return nil, nil, false
+	}
+	storedToken := stored.refreshToken()
+	if storedToken == "" || storedToken == spent.refreshTokenFor() {
+		return nil, nil, false
+	}
+	log.Warn("usage", "retrying refresh with the rotated stored token",
+		"provider", conn.Provider, "conn", conn.ID)
+	retryCreds := spent
+	retryCreds.adoptedRefreshToken = storedToken
+	result, err := h.refreshUsageCredentials(ctx, conn, retryCreds, nil)
+	if err != nil {
+		return nil, err, true
+	}
+	return result, nil, true
 }
 
 // refresh exchanges the refresh token and persists the rotated credentials.
@@ -275,28 +362,66 @@ func (h *DashboardHandler) refreshUsageCredentials(ctx context.Context, conn *mo
 }
 
 // persistUsageTokens stores the refreshed token material back on the row.
+//
+// The rotated tokens are written onto the row's CURRENT blob, not onto the
+// caller's snapshot. The caller's snapshot was read before the refresh and
+// may be missing fields a concurrent writer added meanwhile; rewriting the
+// whole blob from that snapshot would drop them.
+//
+// The caller's snapshot is still updated with the token material, because the
+// quota read that triggered this refresh presents its access token from that
+// map and must send the fresh one, not the stale one.
+//
+// A row that cannot be read back falls back to the snapshot: writing the
+// snapshot is worse than writing a stale blob, but not writing the rotated
+// token at all is worse still.
 func (h *DashboardHandler) persistUsageTokens(conn *models.ProviderConnection, raw map[string]any, result *oauth.TokenResult) {
 	// Kiro writes its OAuth token into both fields on login (HandleKiroAPIKey,
 	// HandleKiroImport), so apiKey mirrors accessToken there. Rotating only
 	// accessToken would leave the stale copy in place for every reader that takes
 	// apiKey. An api_key connection whose key differs from the OAuth token keeps
 	// its own key — that one is not ours to overwrite.
-	stored, _ := raw["accessToken"].(string)
-	oauth.SyncMirroredAPIKey(raw, conn.Provider, stored, result.AccessToken)
+	target := raw
+	fromRow := false
+	if stored, ok := h.storedUsageCredentials(conn); ok && stored.raw != nil {
+		target = stored.raw
+		fromRow = true
+	}
+	applyUsageTokenMaterial(target, conn.Provider, result)
+	if fromRow && raw != nil {
+		// The caller's own blob is a different map than the row's: it needs
+		// the rotated token too, because the quota read presents its access
+		// token from there.
+		applyUsageTokenMaterial(raw, conn.Provider, result)
+	}
+	if encoded, err := json.Marshal(target); err == nil {
+		_ = h.Repo.UpdateConnectionData(conn.ID, string(encoded))
+	}
+}
+
+// applyUsageTokenMaterial writes the refreshed token material onto one blob.
+//
+// The apiKey mirror is synced first, against the access token that blob
+// carried before the refresh: a Kiro-shaped blob keeps its apiKey in step
+// with its accessToken, and an api_key connection whose key differs from the
+// OAuth token keeps its own key.
+func applyUsageTokenMaterial(target map[string]any, provider string, result *oauth.TokenResult) {
+	if target == nil || result == nil {
+		return
+	}
+	prevAccess, _ := target["accessToken"].(string)
+	oauth.SyncMirroredAPIKey(target, provider, prevAccess, result.AccessToken)
 	if result.AccessToken != "" {
-		raw["accessToken"] = result.AccessToken
+		target["accessToken"] = result.AccessToken
 	}
 	if result.RefreshToken != "" {
-		raw["refreshToken"] = result.RefreshToken
+		target["refreshToken"] = result.RefreshToken
 	}
 	if result.ExpiresIn > 0 {
-		raw["expiresIn"] = result.ExpiresIn
-		raw["expiresAt"] = time.Now().Add(time.Duration(result.ExpiresIn) * time.Second).UTC().Format(time.RFC3339)
+		target["expiresIn"] = result.ExpiresIn
+		target["expiresAt"] = time.Now().Add(time.Duration(result.ExpiresIn) * time.Second).UTC().Format(time.RFC3339)
 	}
 	if result.ProjectID != "" {
-		raw["projectId"] = result.ProjectID
-	}
-	if encoded, err := json.Marshal(raw); err == nil {
-		_ = h.Repo.UpdateConnectionData(conn.ID, string(encoded))
+		target["projectId"] = result.ProjectID
 	}
 }
