@@ -132,6 +132,36 @@ func TestUsageStats_AllOmitsPrevious(t *testing.T) {
 	}
 }
 
+// The two windows of a sliding comparison must not share an instant: the
+// current window owns [now-24h, now) and the comparison owns
+// [now-48h, now-24h), so a row that lands exactly on the seam belongs to
+// the current period and to the comparison never. A row counted in both
+// would make the delta meaningless.
+func TestUsageStats_CompareWindowsDoNotOverlap(t *testing.T) {
+	repo := setupCompareEnv(t)
+	now := time.Now()
+
+	// A row exactly on the seam: 24 hours ago. The current window owns it
+	// (its start is inclusive), so the comparison must not.
+	seedRowAt(t, repo, now.Add(-24*time.Hour), "gpt-5.5", 1000, 1000)
+	// A row just inside the comparison: 25 hours ago.
+	seedRowAt(t, repo, now.Add(-25*time.Hour), "gpt-5.5", 10, 5)
+
+	resp := statsWithCompare(t, repo, "period=24h&compare=previous&views=provider")
+	if resp.Previous == nil {
+		t.Fatal("previous = nil, want the aggregate of the 24h before")
+	}
+	if resp.TotalRequests != 1 {
+		t.Fatalf("totalRequests = %d, want 1 (the seam row is the current window's)", resp.TotalRequests)
+	}
+	if resp.Previous.TotalRequests != 1 {
+		t.Fatalf("previous.totalRequests = %d, want 1 (the seam row must not be in both)", resp.Previous.TotalRequests)
+	}
+	if resp.Previous.TotalPromptTokens != 10 {
+		t.Fatalf("previous.totalPromptTokens = %d, want 10 (the seam row is not the previous window's)", resp.Previous.TotalPromptTokens)
+	}
+}
+
 // A sliding window compares against the same-length window immediately
 // before it: the rows in the last 24 hours are the current period, the rows
 // in the 24 hours before those are the comparison.

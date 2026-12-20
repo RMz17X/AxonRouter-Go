@@ -37,12 +37,27 @@ type comparisonWindow struct {
 	daily bool
 	// days is the number of daily rows the window covers.
 	days int
-	// since and until bound a raw-history window: since exclusive, until
-	// inclusive, the same convention GetUsageHistoryBetween uses.
+	// since and until bound a raw-history window. The window owns
+	// [since, until): its first instant belongs to it and its last does not.
+	// The current window uses the same convention — its own start is
+	// inclusive — so the two periods tile the timeline without sharing an
+	// instant, and a delta is a difference between two disjoint spans.
 	since time.Time
 	until time.Time
 	// key names the window in the comparison cache.
 	key string
+}
+
+// ledgerBounds renders a half-open window as the (since, until] bounds the
+// ledger's range read takes.
+//
+// The ledger's timestamps have a one-second resolution, so a window that owns
+// [A, B) is exactly the rows with A <= timestamp < B. The range read is
+// (since, until], so the bounds move one second down: (A-1s, B-1s] holds
+// the same rows, and no row is counted twice or dropped at either edge.
+func ledgerBounds(since, until time.Time) (string, string) {
+	return since.Add(-time.Second).UTC().Format(time.RFC3339),
+		until.Add(-time.Second).UTC().Format(time.RFC3339)
 }
 
 // comparisonWindowFor derives the comparison window from the current one.
@@ -64,7 +79,10 @@ func comparisonWindowFor(window usagePeriod, now time.Time) (comparisonWindow, b
 	}
 
 	if window.shape.anchoredStart != "" {
-		// `today`: the same elapsed span, one day earlier.
+		// `today`: the same elapsed span, one day earlier. The current
+		// window owns [midnight, now), so the comparison owns
+		// [yesterday midnight, now-24h) — the same elapsed span of the day
+		// before, and a span that ends before the current one begins.
 		start := window.since.Add(-24 * time.Hour)
 		return comparisonWindow{
 			since: start,
@@ -77,6 +95,8 @@ func comparisonWindowFor(window usagePeriod, now time.Time) (comparisonWindow, b
 	if width <= 0 {
 		return comparisonWindow{}, false
 	}
+	// A sliding window owns [now-width, now), so the comparison owns
+	// [now-2*width, now-width): the equally long span right before it.
 	return comparisonWindow{
 		since: now.Add(-2 * width),
 		until: now.Add(-width),
@@ -104,10 +124,10 @@ type comparisonWindowCache struct {
 // comparisonWindowEntry is one cached comparison window.
 type comparisonWindowEntry struct {
 	agg *rawAggregate
-	// start and end are the window's bounds at the time of the last fold:
-	// start exclusive, end inclusive.
-	start string
-	end   string
+	// start and until are the window's bounds at the time of the last fold:
+	// the window owns [start, until).
+	start time.Time
+	until time.Time
 	// watermark is the newest timestamp in usageHistory at the time of the
 	// last fold. It is the same backwards-movement signal the sliding cache
 	// watches: a watermark that moved backwards means the history was
@@ -119,8 +139,8 @@ type comparisonWindowEntry struct {
 
 var comparisonWindows comparisonWindowCache
 
-// get returns a snapshot of the fold for the window (start, end].
-func (c *comparisonWindowCache) get(repo *db.Repo, key, start, end string, now time.Time) (*rawAggregate, error) {
+// get returns a snapshot of the fold for the window [since, until).
+func (c *comparisonWindowCache) get(repo *db.Repo, key string, window comparisonWindow, now time.Time) (*rawAggregate, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -135,8 +155,8 @@ func (c *comparisonWindowCache) get(repo *db.Repo, key, start, end string, now t
 	}
 
 	entry, ok := c.entries[key]
-	if !ok || now.Sub(entry.fetchedAt) > usageCacheTTL || !comparableWindow(entry, start, end) {
-		return c.rebuild(repo, key, start, end, now)
+	if !ok || now.Sub(entry.fetchedAt) > usageCacheTTL || !comparableWindow(entry, window.since, window.until) {
+		return c.rebuild(repo, key, window.since, window.until, now)
 	}
 
 	// The newest row in the whole table moved backwards, which no append-only
@@ -148,18 +168,20 @@ func (c *comparisonWindowCache) get(repo *db.Repo, key, start, end string, now t
 		return nil, err
 	}
 	if watermark < entry.watermark {
-		return c.rebuild(repo, key, start, end, now)
+		return c.rebuild(repo, key, window.since, window.until, now)
 	}
 
 	// The window slid forward: the rows that aged out of the front leave, and
 	// the rows that entered at the back arrive.
-	if start > entry.start {
-		if err := entry.agg.subtractOutOfWindow(repo, entry.start, start); err != nil {
+	if window.since.After(entry.start) {
+		from, to := ledgerBounds(entry.start, window.since)
+		if err := entry.agg.subtractOutOfWindow(repo, from, to); err != nil {
 			return nil, err
 		}
 	}
-	if end > entry.end {
-		rows, err := repo.GetUsageHistoryBetween(entry.end, end)
+	if window.until.After(entry.until) {
+		from, to := ledgerBounds(entry.until, window.until)
+		rows, err := repo.GetUsageHistoryBetween(from, to)
 		if err != nil {
 			return nil, err
 		}
@@ -168,8 +190,8 @@ func (c *comparisonWindowCache) get(repo *db.Repo, key, start, end string, now t
 			entry.agg.foldRow(row)
 		}
 	}
-	entry.start = start
-	entry.end = end
+	entry.start = window.since
+	entry.until = window.until
 	entry.watermark = watermark
 	entry.fetchedAt = now
 	return snapshotOf(entry.agg), nil
@@ -177,7 +199,7 @@ func (c *comparisonWindowCache) get(repo *db.Repo, key, start, end string, now t
 
 // rebuild folds the whole window and installs it as the entry. The caller must
 // hold c.mu.
-func (c *comparisonWindowCache) rebuild(repo *db.Repo, key, start, end string, now time.Time) (*rawAggregate, error) {
+func (c *comparisonWindowCache) rebuild(repo *db.Repo, key string, since, until time.Time, now time.Time) (*rawAggregate, error) {
 	// The watermark is read before the rows, for the same reason the sliding
 	// cache reads it first: a row written between the two reads is newer than
 	// the watermark, so the next delta re-reads it and nothing is silently
@@ -186,7 +208,8 @@ func (c *comparisonWindowCache) rebuild(repo *db.Repo, key, start, end string, n
 	if err != nil {
 		return nil, err
 	}
-	rows, err := repo.GetUsageHistoryBetween(start, end)
+	from, to := ledgerBounds(since, until)
+	rows, err := repo.GetUsageHistoryBetween(from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -197,8 +220,8 @@ func (c *comparisonWindowCache) rebuild(repo *db.Repo, key, start, end string, n
 	}
 	c.entries[key] = &comparisonWindowEntry{
 		agg:       agg,
-		start:     start,
-		end:       end,
+		start:     since,
+		until:     until,
 		watermark: watermark,
 		fetchedAt: now,
 	}
@@ -209,11 +232,11 @@ func (c *comparisonWindowCache) rebuild(repo *db.Repo, key, start, end string, n
 // new window. A window that does not overlap the cached one, or that moved
 // backwards, is rebuilt rather than advanced: the delta arithmetic only holds
 // for a window that slid forward over the same rows.
-func comparableWindow(entry *comparisonWindowEntry, start, end string) bool {
-	if start > entry.end || end < entry.start {
+func comparableWindow(entry *comparisonWindowEntry, since, until time.Time) bool {
+	if since.After(entry.until) || until.Before(entry.start) {
 		return false
 	}
-	if start < entry.start || end < entry.end {
+	if since.Before(entry.start) || until.Before(entry.until) {
 		return false
 	}
 	return true
@@ -275,10 +298,7 @@ func buildComparison(
 		}
 		applyDailyRows(&prev, previousRows, views, nodeNameMap, connMap, keyNames, resolveConnMap)
 	} else {
-		start := cw.since.UTC().Format(time.RFC3339)
-		end := cw.until.UTC().Format(time.RFC3339)
-
-		agg, err := comparisonWindows.get(repo, cw.key, start, end, now)
+		agg, err := comparisonWindows.get(repo, cw.key, cw, now)
 		if err != nil {
 			return nil, err
 		}
