@@ -38,3 +38,14 @@
   now written onto the blob the row carries now, and the caller's snapshot is
   still updated so the quota read that triggered the refresh presents the
   fresh access token instead of the stale one.
+- **The background refresher now takes the same per-connection lock.**
+  The five-minute background tick was the one refresh path that did not: it
+  exchanged the token with no lock and no re-read, so a tick that overlapped
+  a request path spent a token the request path had already rotated. The
+  answer was `invalid_grant`, and the tick then parked the account.
+  The tick now exchanges under `oauth.WithRefreshLock(conn.ID)` and re-reads
+  the row inside that lock. A tick whose snapshot has gone stale spends
+  nothing: when the stored refresh token differs from the tick's snapshot —
+  another path rotated it — or when the row's expiry moved out of the refresh
+  lead — another path renewed it, the tick skips the connection instead of
+  presenting a token the provider already invalidated.
