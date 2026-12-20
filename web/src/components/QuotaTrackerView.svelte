@@ -890,6 +890,12 @@
   // instead of the first twenty of thousands by priority. The in-page
   // sort stays as the live refinement on top of that order.
   const CREDIT_SORT_PROVIDERS = ['minimax-code', 'minimax-code-global']
+  // The remaining sort is a server-side order: the server ranks every
+  // account by the binding quota window it has stored, so the order is
+  // global instead of per fetched page. It is sent for the Codex filter
+  // only, because that is where the operator asks for it. The in-page
+  // sort stays as the live refinement on top of the server's order.
+  const REMAINING_SORT_MODES = ['remaining-asc', 'remaining-desc']
   async function fetchConnections(targetPage = page): Promise<ProviderConnection[]> {
     try {
       const params = new URLSearchParams({
@@ -903,6 +909,11 @@
       // always produced for them.
       if (CREDIT_SORT_PROVIDERS.includes(providerFilter)) {
         params.set('sort', 'credit-desc')
+      } else if (
+        providerFilter === 'codex' &&
+        REMAINING_SORT_MODES.includes(quotaSortMode)
+      ) {
+        params.set('sort', quotaSortMode)
       }
       if (providerFilter !== 'all') {
         params.set('provider', providerFilter)
@@ -1529,6 +1540,21 @@
     page = 1
   }
 
+  // The remaining order is decided by the server, so changing the sort
+  // mode has to ask for the connections again — the page that is already
+  // loaded is only the fetched slice of the global order. The in-page
+  // sort still refines what comes back.
+  //
+  // Changing the page already refetches through the pagination effect, so
+  // this only fetches when the page did not move.
+  function handleQuotaSortChange(): void {
+    if (page === 1) {
+      void fetchConnections(1)
+      return
+    }
+    page = 1
+  }
+
   function selectProviderFilter(next: string): void {
     if (shouldResetPage(providerFilter, next)) page = 1
     providerFilter = next
@@ -1678,6 +1704,7 @@
       {#if providerFilter === 'codex'}
         <select
           bind:value={quotaSortMode}
+          onchange={handleQuotaSortChange}
           class="h-8 rounded-lg border border-border-subtle bg-surface-2 px-2 text-xs text-text-main outline-none transition-colors hover:bg-surface-3"
           aria-label="Sort Codex quotas by remaining"
         >

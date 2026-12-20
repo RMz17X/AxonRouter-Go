@@ -19,7 +19,7 @@ type ClientUsagePageFilter struct {
 	Search        string   // raw search text; "" = no search filter
 	Supported     []string // usage-supported providers (the eligibility list)
 	APIKey        []string // providers also eligible with an API key
-	Sort          string   // "" | "priority" | "provider" | "credit-desc"
+	Sort          string   // "" | "priority" | "provider" | "credit-desc" | "remaining-desc" | "remaining-asc"
 	Page          int
 	PageSize      int
 }
@@ -29,6 +29,15 @@ type ClientUsagePageFilter struct {
 // the two MiniMax Code providers (see creditDescOrder); every other
 // provider keeps the established provider/priority order.
 const SortCreditDesc = "credit-desc"
+
+// SortRemainingDesc ranks accounts by their binding quota window — the
+// smallest remaining percentage across the account's stored quota rows —
+// most remaining first.
+const SortRemainingDesc = "remaining-desc"
+
+// SortRemainingAsc ranks accounts by the same binding quota window, least
+// remaining first.
+const SortRemainingAsc = "remaining-asc"
 
 // creditSortProviders are the providers whose quota rows carry a stored
 // credits balance. The sort is meaningless for every other provider, so
@@ -321,7 +330,8 @@ func (r *Repo) GetClientUsagePage(ctx context.Context, f ClientUsagePageFilter) 
 	join := ""
 	orderBy := order
 	columns := providerConnectionColumns
-	if f.Sort == SortCreditDesc {
+	switch f.Sort {
+	case SortCreditDesc:
 		if j := creditDescOrder(f.Provider); j != "" {
 			join = j
 			orderBy = creditDescOrderBy + ", " + order
@@ -331,6 +341,14 @@ func (r *Repo) GetClientUsagePage(ctx context.Context, f ClientUsagePageFilter) 
 			// unambiguous; without the join the bare list is unchanged.
 			columns = qualifiedProviderConnectionColumns()
 		}
+	case SortRemainingDesc, SortRemainingAsc:
+		// The remaining sort ranks every provider by the binding quota
+		// window stored in the snapshot table. The join is a LEFT JOIN, so
+		// an account whose quota was never read stays in the list — as the
+		// last one, because an unknown remaining amount is not a zero one.
+		join = quotaSnapshotOrderJoin
+		orderBy = quotaSnapshotOrderBy(f.Sort) + ", " + order
+		columns = qualifiedProviderConnectionColumns()
 	}
 	query := "SELECT " + columns + " FROM providerConnections" + join + where +
 		" ORDER BY " + orderBy + ", provider, COALESCE(priority, 0), COALESCE(name, ''), id LIMIT ? OFFSET ?"
