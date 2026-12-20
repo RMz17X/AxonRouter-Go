@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.158",
-  "releaseNotes": "v1.10.158: usage by API key now means the AxonRouter key and usage by account states its provider (PR #130, hard); Usage page period comparison with spike/new anomaly badges (PR #131, medium); MiniMax Code quota page lists richest accounts first across every page (PR #132, medium; PR #133, low, sends the sort parameter for the MiniMax filters only)."
+  "latestVersion": "1.10.159",
+  "releaseNotes": "v1.10.159: MiniMax quota richest-first ranks by the auto-claim sweep balance snapshot, accurate for every account (PR #134, medium); every provider's quota reading is now stored in quotaSnapshotState and accounts sort globally by remaining quota (PR #135, hard). Released early on operator order at 2 PRs."
 }

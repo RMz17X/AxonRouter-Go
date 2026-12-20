@@ -1,5 +1,72 @@
 # Changelog
 
+## [v1.10.159] - 2026-12-20
+
+### Added
+- **Every provider's quota reading is now stored, and the quota page can be
+  ordered by it.**
+  Until now only the MiniMax credits balance was persisted: the dashboard
+  quota read wrote one row per connection into `minimaxBalanceState`, and
+  every other provider (Antigravity, Codex, Claude, GLM, Kiro, all of them)
+  left nothing behind. The quota page therefore could not rank accounts by
+  how much quota they had left — the "% quota: low to high / high to low"
+  order sorted the twenty accounts of the fetched page only, so the account
+  with the least quota could sit on page 40 of the roster, and the operator
+  reading "who is about to run out" was reading one page of it.
+  Every successful quota read now stores one row per quota window in the new
+  `quotaSnapshotState` table (used, total, remaining, remaining percentage,
+  reset time, plan, and when it was read), for every provider, not only
+  MiniMax. A window that disappears upstream keeps its last row with a stale
+  timestamp, so "gone" stays distinguishable from "never read". The write is
+  best-effort: a failed store leaves the previous rows in place and never
+  fails the quota read that already has its answer, and a failed or empty
+  read stores nothing.
+- **The quota page orders accounts by their binding quota window, across
+  every page.**
+  `GET /api/providers/client` accepts `sort=remaining-desc` and
+  `sort=remaining-asc` for any provider filter. The order is decided in SQL
+  before the page is cut, by the connection's smallest remaining percentage
+  across its stored windows — the binding window, because an account with one
+  window at 90% and one at 12% can serve 12% more of the work. An account
+  whose quota was never read is unknown rather than empty, so it sorts behind
+  every account with a known remaining amount in both directions. The
+  existing provider/priority order stays as the tiebreak, the MiniMax
+  `credit-desc` order is unchanged, and a request with no sort parameter
+  renders the same statement as before.
+  The binding window is answered by a `(connectionId, remainingPct)` index
+  rather than by grouping the whole snapshot table: measured on the scratch
+  database with 6,269 accounts and 376,134 snapshot rows, the grouped form
+  took 367 ms (a sequential scan of the snapshot table) and the indexed form
+  40 ms, and the gap grows with the fleet. A test pins that plan, so a later
+  schema edit cannot silently reintroduce the scan.
+  The Codex sort select now asks the server for that order, so the ranking
+  covers the whole roster instead of the fetched page; the in-page sort
+  remains as the live refinement on top of it.
+
+### Fixed
+- **The quota page's richest-first order now knows every MiniMax account's
+  balance, not only the ones somebody opened the quota page for.**
+  The order reads the credits balance stored with the account's check-in
+  ledger, and that column was written only by a dashboard quota read. Every
+  account nobody had opened the quota page for had no stored balance, so it
+  ranked as unknown and landed at the bottom — with thousands of MiniMax
+  accounts behind one gateway, the solvent ones sat on a later page while
+  the operator looked for an account that could still pay.
+  The auto-claim sweep already reads every active MiniMax account's balance
+  on each run and stores it in the snapshot table the video lane ranks by.
+  The quota page did not read that table. The split was the bug: the sweep
+  knew the balance of every account, and the page ranked on the one store
+  the sweep never wrote.
+  The order now reads the sweep's snapshot first and falls back to the
+  check-in ledger, so an account the sweep has reached is ranked by the
+  amount the sweep last saw. The sweep's read and the page's read also
+  converge from now on: every balance the sweep records is written to both
+  stores, so the page's ranking keeps up with the sweep's instead of
+  drifting behind it.
+  An account whose balance is unknown still ranks last. An unknown balance
+  is not a zero balance, and the two are not interchangeable: one means
+  "not read yet", the other means "read, and there is nothing left".
+
 ## [v1.10.158] - 2026-12-20
 
 ### feat(quota): the MiniMax Code quota page lists the richest accounts first, across every page
