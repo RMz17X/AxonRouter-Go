@@ -16,6 +16,7 @@
   import Card from '../../lib/ui/Card.svelte'
   import { fmtNumberUS, fmtCost } from '../../lib/axonFormat'
   import { accountGroupProvider } from './accountProvider'
+  import { anomalyFor, deltaPct, formatDelta } from './compare'
   import type { StatsData, UsageItem } from './types'
 
   interface Props {
@@ -63,7 +64,7 @@
     failed = false
     const view = DIMENSIONS.find((d) => d.value === wantedDim)?.view ?? 'model'
     api
-      .getUsageStats(wantedPeriod, view)
+      .getUsageStats(wantedPeriod, view, true)
       .then((data) => {
         if (cancelled) return
         stats = (data ?? {}) as StatsData
@@ -98,6 +99,14 @@
     completionTokens: number
     cachedTokens: number
     cost: number
+    /** The same group's totals in the period before this one. */
+    previousTokens: number
+    previousCost: number
+    /** The change in the row's total against the previous period, rendered
+     * next to the total cell. Null when there is nothing to compare. */
+    deltaText: string | null
+    /** The anomaly flag for the group, decided on its token usage. */
+    anomaly: 'spike' | 'new' | null
   }
 
   function groupKeyOf(dim: Dimension, key: string, item: UsageItem): string {
@@ -129,6 +138,16 @@
     return item.provider || undefined
   }
 
+  // sourceMapOf picks the breakdown map a dimension reads. The Provider
+  // dimension reuses the model view: its groups are derived from the same
+  // leaf map, keyed by each leaf's provider instead of its model.
+  function sourceMapOf(dim: Dimension, payload: StatsData): Record<string, UsageItem> | undefined {
+    if (dim === 'model' || dim === 'provider') return payload.byModel
+    if (dim === 'account') return payload.byAccount
+    if (dim === 'apiKey') return payload.byApiKey
+    return payload.byEndpoint
+  }
+
   // The Account dimension states the provider of an account in its own
   // column (desktop) and on the group row (mobile), so an account row reads
   // as "account name + provider" without expanding it. The other dimensions
@@ -136,14 +155,14 @@
   const showProviderColumn = $derived(statsDim === 'account')
 
   const groups = $derived.by((): Group[] => {
-    const sourceMap =
-      statsDim === 'model' || statsDim === 'provider'
-        ? stats.byModel
-        : statsDim === 'account'
-          ? stats.byAccount
-          : statsDim === 'apiKey'
-            ? stats.byApiKey
-            : stats.byEndpoint
+    const sourceMap = sourceMapOf(statsDim, stats)
+    // The comparison is absent for the unbounded `all` period (the server has
+    // no predecessor to compare against) and for a payload that did not ask
+    // for one. Without a previous period there is no baseline, so no group
+    // gets a delta and no group gets an anomaly badge — "new" against an
+    // absent baseline would flag every group at once, which says nothing.
+    const previousPayload = stats.previous
+    const previousMap = previousPayload ? sourceMapOf(statsDim, previousPayload) : undefined
     const byGroup = new Map<string, Group>()
     for (const [key, item] of Object.entries(sourceMap || {})) {
       const gk = groupKeyOf(statsDim, key, item)
@@ -159,6 +178,10 @@
           completionTokens: 0,
           cachedTokens: 0,
           cost: 0,
+          previousTokens: 0,
+          previousCost: 0,
+          deltaText: null,
+          anomaly: null,
         }
         byGroup.set(gk, group)
       }
@@ -172,6 +195,16 @@
       group.cachedTokens += item.cachedTokens || 0
       group.cost += item.cost || 0
     }
+    // The previous period is grouped by the SAME rule, so a group and its
+    // counterpart line up even when the leaves differ (a model served by two
+    // providers in one period and one in the other).
+    for (const [key, item] of Object.entries(previousMap || {})) {
+      const gk = groupKeyOf(statsDim, key, item)
+      const group = byGroup.get(gk)
+      if (!group) continue
+      group.previousTokens += (item.promptTokens || 0) + (item.completionTokens || 0)
+      group.previousCost += item.cost || 0
+    }
     for (const group of byGroup.values()) {
       group.rows.sort((a, b) => (b.item.requests || 0) - (a.item.requests || 0))
       // The Account dimension names the group's provider in its own column: an
@@ -180,6 +213,15 @@
       if (!group.provider) {
         group.provider = accountGroupProvider(group.rows.map((r) => r.item))
       }
+      // The delta and the anomaly flag are decided on the total the mode
+      // shows: tokens in token mode, cost in cost mode for the delta, tokens
+      // for the flag in both. With no previous period there is nothing to
+      // compare against, so both stay empty.
+      if (!previousPayload) continue
+      const currentTotal = mode === 'tokens' ? group.promptTokens + group.completionTokens : group.cost
+      const previousTotal = mode === 'tokens' ? group.previousTokens : group.previousCost
+      group.deltaText = formatDelta(deltaPct(currentTotal, previousTotal))
+      group.anomaly = anomalyFor(group.promptTokens + group.completionTokens, group.previousTokens)
     }
     const dir = sortDir === 'asc' ? 1 : -1
     return [...byGroup.values()].sort((a, b) => {
@@ -408,6 +450,12 @@
                       </span>
                       <span class="truncate font-mono">{group.label}</span>
                     </button>
+                    {#if group.anomaly}
+                      <span class="ml-1.5 inline-flex items-center gap-0.5 rounded-brand border border-warning/30 bg-warning/10 px-1.5 py-0.5 align-middle text-[10px] font-semibold text-warning">
+                        <span class="material-symbols-outlined text-[12px]" aria-hidden="true">warning</span>
+                        {group.anomaly}
+                      </span>
+                    {/if}
                   </td>
                   {#if showProviderColumn}
                     <td class="py-2.5 px-4 text-text-muted">{group.provider || '—'}</td>
@@ -417,12 +465,22 @@
                     <td class="py-2.5 px-4 text-right font-mono">{tokenCell(group.promptTokens)}</td>
                     <td class="py-2.5 px-4 text-right font-mono">{tokenCell(group.cachedTokens, true)}</td>
                     <td class="py-2.5 px-4 text-right font-mono">{tokenCell(group.completionTokens)}</td>
-                    <td class="py-2.5 px-4 text-right font-mono font-semibold">{fmtNumberUS(group.promptTokens + group.completionTokens)}</td>
+                    <td class="py-2.5 px-4 text-right font-mono font-semibold">
+                      {fmtNumberUS(group.promptTokens + group.completionTokens)}
+                      {#if group.deltaText}
+                        <span class="ml-1 text-[10px] font-normal text-text-muted">{group.deltaText}</span>
+                      {/if}
+                    </td>
                   {:else}
                     <td class="py-2.5 px-4 text-right font-mono">{fmtCost(split.inCost)}</td>
                     <td class="py-2.5 px-4 text-right font-mono">{fmtCost(split.cachedCost)}</td>
                     <td class="py-2.5 px-4 text-right font-mono">{fmtCost(split.outCost)}</td>
-                    <td class="py-2.5 px-4 text-right font-mono font-semibold">{fmtCost(group.cost)}</td>
+                    <td class="py-2.5 px-4 text-right font-mono font-semibold">
+                      {fmtCost(group.cost)}
+                      {#if group.deltaText}
+                        <span class="ml-1 text-[10px] font-normal text-text-muted">{group.deltaText}</span>
+                      {/if}
+                    </td>
                   {/if}
                 </tr>
                 {#if expanded.has(group.key)}
@@ -476,6 +534,12 @@
                   {expanded.has(group.key) ? 'expand_more' : 'chevron_right'}
                 </span>
                 <span class="min-w-0 flex-1 truncate font-mono text-xs font-semibold text-text-main">{group.label}</span>
+                {#if group.anomaly}
+                  <span class="inline-flex shrink-0 items-center gap-0.5 rounded-brand border border-warning/30 bg-warning/10 px-1.5 py-0.5 text-[10px] font-semibold text-warning">
+                    <span class="material-symbols-outlined text-[12px]" aria-hidden="true">warning</span>
+                    {group.anomaly}
+                  </span>
+                {/if}
                 {#if showProviderColumn}
                   <span class="shrink-0 text-[11px] text-text-muted">{group.provider || '—'}</span>
                 {/if}
@@ -498,6 +562,9 @@
                   <div class="text-text-subtle">Total</div>
                   <div class="font-mono font-semibold text-text-main">
                     {mode === 'tokens' ? fmtNumberUS(group.promptTokens + group.completionTokens) : fmtCost(group.cost)}
+                    {#if group.deltaText}
+                      <span class="ml-1 text-[10px] font-normal text-text-muted">{group.deltaText}</span>
+                    {/if}
                   </div>
                 </div>
               </div>

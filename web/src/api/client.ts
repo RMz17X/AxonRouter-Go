@@ -2401,10 +2401,12 @@ export const api = {
    * Usage aggregates for a window. `views` names the breakdowns to build:
    * `none` is totals only (plus byProvider, which the totals are summed from),
    * and omitting it returns every breakdown — the shape this call always had.
+   * `compare` asks for the aggregate of the period immediately before this
+   * one alongside the current one, which the dashboard renders as a delta.
    */
-  getUsageStats: (period = 'today', views?: string) =>
+  getUsageStats: (period = 'today', views?: string, compare?: boolean) =>
     request<any>(
-      `/api/usage/stats?period=${encodeURIComponent(period)}${views ? `&views=${encodeURIComponent(views)}` : ''}`
+      `/api/usage/stats?period=${encodeURIComponent(period)}${views ? `&views=${encodeURIComponent(views)}` : ''}${compare ? '&compare=previous' : ''}`
     ),
   /** One chart point: bucket label (HH:MM or MMM D), totals, and the per-model-family token split. */
   getUsageChart: (period = '7d') =>
