@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.160",
-  "releaseNotes": "v1.10.160: an upstream 405 HTML edge page now rotates to the next account with a cooldown instead of killing the request (PR #137, hard). Released immediately on operator order."
+  "latestVersion": "1.10.161",
+  "releaseNotes": "v1.10.161: a 405 HTML account parks exactly one day on both failover paths and is never disabled (PR #138, hard); quota-read token refresh now exchanges under the connection refresh lock (PR #136, hard). Released immediately on operator order."
 }
