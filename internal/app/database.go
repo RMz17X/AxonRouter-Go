@@ -129,6 +129,16 @@ func ProvideDatabase(lc fx.Lifecycle, cfg *config.Config) (*sql.DB, error) {
 		}
 	}
 
+	// Quota snapshots for every provider: the dashboard quota read writes
+	// one row per quota window, and the quota page orders accounts by the
+	// binding window across every page instead of within one page.
+	if err := db.EnsureQuotaSnapshotStateTable(conn); err != nil {
+		_, statErr := conn.Exec("SELECT 1")
+		if statErr == nil {
+			return nil, fmt.Errorf("database quota snapshot state: %w", err)
+		}
+	}
+
 	lc.Append(fx.Hook{
 		OnStop: func(ctx context.Context) error {
 			return conn.Close()

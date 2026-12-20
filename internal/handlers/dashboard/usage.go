@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	json "encoding/json/v2"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -310,6 +311,7 @@ func (h *DashboardHandler) HandleGetConnectionUsage(w http.ResponseWriter, r *ht
 					rememberMiniMaxBalance(h.Repo, conn, retried)
 					applyMiniMaxClaimedCreditsFallback(h.Repo, conn.ID, retried.quotas)
 				}
+				persistQuotaSnapshots(fetchCtx, h.Repo, conn, retried)
 				h.maybeAutoReleaseQuotaLocks(fetchCtx, connID, retried.quotas)
 				h.writeUsageResponse(w, connID, retried.toResponse())
 				return
@@ -321,6 +323,7 @@ func (h *DashboardHandler) HandleGetConnectionUsage(w http.ResponseWriter, r *ht
 			rememberMiniMaxBalance(h.Repo, conn, res)
 			applyMiniMaxClaimedCreditsFallback(h.Repo, conn.ID, res.quotas)
 		}
+		persistQuotaSnapshots(fetchCtx, h.Repo, conn, res)
 		h.maybeAutoReleaseQuotaLocks(fetchCtx, connID, res.quotas)
 		h.writeUsageResponse(w, connID, res.toResponse())
 		return
@@ -364,6 +367,7 @@ func (h *DashboardHandler) HandleGetConnectionUsage(w http.ResponseWriter, r *ht
 			if res.message == "" {
 				h.maybeAutoReleaseQuotaLocks(fetchCtx, connID, res.quotas)
 			}
+			persistQuotaSnapshots(fetchCtx, h.Repo, conn, res)
 			h.writeUsageResponse(w, connID, res.toResponse())
 			return
 		}
@@ -504,5 +508,72 @@ func rememberMiniMaxBalance(repo *db.Repo, conn *models.ProviderConnection, res 
 	}
 	if err := repo.RecordMiniMaxCreditBalance(conn.ID, float64(shown)); err != nil {
 		log.Warn("usage", "minimax credit balance not stored", "conn", conn.ID, "error", err)
+	}
+}
+
+// persistQuotaSnapshots stores the quota rows the read just produced, for
+// every provider.
+//
+// Until now only the MiniMax credits balance was stored, so the quota page
+// could order the MiniMax accounts globally but had no way to rank any other
+// provider. The snapshot table holds one row per quota window, and the
+// remaining sort reads the binding window (the smallest remaining
+// percentage across an account's rows) out of it.
+//
+// Best-effort: a failed write leaves the previous rows in place and never
+// fails the dashboard read that already has its answer. A failed or empty
+// read writes nothing — there is no quota state to store.
+func persistQuotaSnapshots(ctx context.Context, repo *db.Repo, conn *models.ProviderConnection, res usageResult) {
+	if repo == nil || conn == nil || len(res.quotas) == 0 {
+		return
+	}
+	rows := make([]db.QuotaSnapshotRow, 0, len(res.quotas))
+	for name, raw := range res.quotas {
+		quota, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		// The "Plan" row is a plan label, not a window: it carries no
+		// amounts and would rank as an unknown window on its own.
+		if name == "Plan" {
+			continue
+		}
+		row := db.QuotaSnapshotRow{
+			QuotaName: name,
+			Used:      usageNum(quota["used"], 0),
+			Total:     usageNum(quota["total"], 0),
+			ResetAt:   usageResetTime(quota["resetAt"]),
+		}
+		// The remaining amount is the row's own amount when the provider
+		// reports one, and otherwise the reported percentage of the
+		// total — a provider that reports "90% left" of a 5000-unit
+		// balance means 4500 units left.
+		remaining, remainingKnown := usageNumOK(quota["remaining"])
+		if !remainingKnown {
+			if pct, ok := usageNumOK(quota["remainingPercentage"]); ok && row.Total > 0 {
+				remaining = pct / 100 * row.Total
+				remainingKnown = true
+			}
+		}
+		if remainingKnown {
+			row.Remaining = &remaining
+			// The percentage of the window that is left is computed only
+			// when the total is known and the amount is known. A zero
+			// total has no percentage to compute, and a zero percentage
+			// would read as "nothing left" — a different statement from
+			// "not known".
+			if row.Total > 0 {
+				pct := remaining / row.Total * 100
+				pct = math.Max(0, math.Min(100, pct))
+				row.RemainingPct = &pct
+			}
+		}
+		rows = append(rows, row)
+	}
+	if len(rows) == 0 {
+		return
+	}
+	if err := repo.UpsertQuotaSnapshots(ctx, conn.ID, conn.Provider, res.plan, rows); err != nil {
+		log.Warn("usage", "quota snapshot not stored", "provider", conn.Provider, "conn", conn.ID, "error", err)
 	}
 }
