@@ -13,8 +13,8 @@ func TestClassify405HTMLRotatesWithCooldown(t *testing.T) {
 	if !cls.ShouldFallback {
 		t.Fatalf("405 HTML must fall back to the next candidate: %+v", cls)
 	}
-	if cls.CooldownMs <= 0 {
-		t.Fatalf("405 HTML must cool the account down: %+v", cls)
+	if cls.CooldownMs != 24*60*60*1000 {
+		t.Fatalf("405 HTML cooldown must be exactly one day, got %dms", cls.CooldownMs)
 	}
 	if cls.DeactivateKey {
 		t.Fatalf("405 HTML must not deactivate the account: %+v", cls)

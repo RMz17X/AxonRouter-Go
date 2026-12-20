@@ -150,6 +150,12 @@ func cooldownSecForClassification(statusCode int, cls providers.ErrorClassificat
 	if cls.BannedAccount || cls.Exhausted || statusCode == http.StatusNotFound {
 		return ceilSeconds(time.Duration(cls.CooldownMs) * time.Millisecond)
 	}
+	// The 405-HTML sentence is exactly one day (owner rule, 2026-12-20):
+	// neither a reset reading scraped from the HTML page nor the generic
+	// ceiling may shorten or lengthen it.
+	if ue != nil && providers.IsUpstreamMethodNotAllowed(statusCode, ue.Body) {
+		return ceilSeconds(time.Duration(cls.CooldownMs) * time.Millisecond)
+	}
 	if cls.ModelScoped {
 		return ceilSeconds(time.Duration(cls.CooldownMs) * time.Millisecond)
 	}

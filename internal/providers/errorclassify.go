@@ -735,18 +735,19 @@ func ClassifyErrorWithPolicyAndBody(statusCode int, errorText string, body []byt
 	return ClassifyErrorWithPolicy(statusCode, errorText, backoffLevel, provider, policy)
 }
 
+// MethodNotAllowedCooldownMs is the sentence for the 405-HTML class:
+// exactly one day (owner rule, 2026-12-20). The account is safe — a 405
+// edge page says nothing about the credential, and only a 401 /
+// invalid_grant verdict may disable an account — so it is parked for a
+// day, never deactivated, and returns to rotation on its own.
+const MethodNotAllowedCooldownMs = 24 * 60 * 60 * 1000
+
 // classifyMethodNotAllowed classifies the 405-HTML class: a retryable
-// account failure with a transient cooldown.
-//
-// The cooldown is the transient class cooldown (the same one an unmatched
-// transient error gets), not the rate-limit backoff: the 405 carries no
-// window to learn from, so there is nothing to escalate on. The backoff
-// level still advances, so an account that keeps answering 405 cools down
-// for longer each time instead of being re-picked every 30 seconds.
+// account failure with a one-day cooldown and no deactivation.
 func classifyMethodNotAllowed(statusCode int, backoffLevel int) ErrorClassification {
 	return ErrorClassification{
 		ShouldFallback:  true,
-		CooldownMs:      TransientCooldownMs,
+		CooldownMs:      MethodNotAllowedCooldownMs,
 		NewBackoffLevel: min(backoffLevel+1, BackoffConfig.MaxLevel),
 	}
 }
