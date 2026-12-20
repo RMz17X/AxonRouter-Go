@@ -896,8 +896,11 @@
         page: String(targetPage),
         pageSize: String(pageSize),
         accountStatus: accountFilter,
-        sort: 'priority',
       })
+      // The sort parameter is sent for the MiniMax Code filters only — it is
+      // what asks the server for the global richest-first order. Every other
+      // filter sends no sort at all, so the server keeps the order it has
+      // always produced for them.
       if (CREDIT_SORT_PROVIDERS.includes(providerFilter)) {
         params.set('sort', 'credit-desc')
       }
