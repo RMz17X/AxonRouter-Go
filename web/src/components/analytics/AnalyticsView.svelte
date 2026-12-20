@@ -230,7 +230,10 @@
     const seq = ++loadStatsSeq
     isFetching = true
     try {
-      const res = await api.getUsageStats(targetPeriod, views)
+      // The KPI row shows the change against the period before this one, so
+      // the read asks for the comparison. The `all` period has no
+      // predecessor, and the server then sends no comparison at all.
+      const res = await api.getUsageStats(targetPeriod, views, true)
       if (res && seq === loadStatsSeq) {
         statsError = ''
         // A totals-only poll carries empty breakdown maps, so only the fields
@@ -253,6 +256,7 @@
                 errorProvider: res.errorProvider,
                 last10Minutes: res.last10Minutes,
                 pending: res.pending,
+                previous: res.previous,
               }
             : res
         if (Array.isArray(res.activeRequests)) {

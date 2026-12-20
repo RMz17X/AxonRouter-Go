@@ -32,6 +32,9 @@ type usagePeriod struct {
 	// measured back from now and move on every request. Deriving it later from
 	// the instant alone cannot tell those apart.
 	shape windowShape
+	// unbounded marks the `all` window: it has no predecessor, so a
+	// comparison against the period before it cannot be built.
+	unbounded bool
 }
 
 // allUsageDays bounds an unbounded period. usageDaily holds one row per calendar
@@ -57,7 +60,7 @@ func resolveUsagePeriod(raw string, now time.Time) usagePeriod {
 	case "24h":
 		return usagePeriod{since: now.Add(-24 * time.Hour), shape: slidingShape(24 * time.Hour)}
 	case "all":
-		return usagePeriod{daily: true, days: allUsageDays}
+		return usagePeriod{daily: true, days: allUsageDays, unbounded: true}
 	}
 
 	if n, ok := usagePeriodCount(raw, "d"); ok {
@@ -175,6 +178,19 @@ type UsageStatsResponse struct {
 	// last 30 minutes (see last30MinuteBuckets). It is deliberately not part
 	// of the SSE StreamPayload: the stats poll refreshes it.
 	Last10Minutes []MinuteRequestCount `json:"last10Minutes"`
+	// Previous is the aggregate of the period immediately before this one:
+	// the same totals and the same breakdown maps, so the dashboard can show
+	// a delta without a second request. It is present only when the caller
+	// asked for it (?compare=previous), and it is absent for the unbounded
+	// `all` period, which has no predecessor.
+	Previous *UsagePeriodComparison `json:"previous,omitempty"`
+}
+
+// wantsComparison reports whether the caller asked for the previous period's
+// aggregate. Only the explicit `previous` value asks for one: an unknown value
+// is ignored, so a typo costs the comparison rather than the response.
+func wantsComparison(raw string) bool {
+	return strings.TrimSpace(raw) == "previous"
 }
 
 // MinuteRequestCount is one per-minute bucket of the Request Stream series.
@@ -239,6 +255,257 @@ func readDailyAccounts(ba map[string]any, connMap, nodeNameMap map[string]string
 		out[accountKey] = cur
 	}
 	return out
+}
+
+// applyDailyRows folds daily rollup rows into a response.
+//
+// It is the daily half of the usage aggregation, shared by the current window
+// and by the comparison window, so both report the same numbers one period
+// apart. Only the breakdowns the caller asked for are materialised (see
+// usageStatsViews); byProvider is always folded because the totals are summed
+// from it.
+func applyDailyRows(
+	resp *UsageStatsResponse,
+	rows []string,
+	views usageStatsViews,
+	nodeNameMap, connMap, keyNames map[string]string,
+	resolveConnMap func([]string),
+) {
+	for _, rowJSON := range rows {
+		var dayData map[string]any
+		if err := json.Unmarshal([]byte(rowJSON), &dayData); err != nil {
+			continue
+		}
+
+		// The day's own error total. Sub-day windows overlay the
+		// ledger's error count instead; a daily window's start is
+		// zero, so that overlay never runs here and every daily
+		// window used to report totalErrors 0 (and a 100% success
+		// rate) no matter how many errors the rollup recorded.
+		resp.TotalErrors += getMapInt(dayData, "errors")
+
+		// byProvider
+		if bp, ok := dayData["byProvider"].(map[string]any); ok {
+			for prov, pVal := range bp {
+				if pm, ok := pVal.(map[string]any); ok {
+					cur := resp.ByProvider[prov]
+					// The rollup's per-provider "requests" counts
+					// success AND error folds (mergeDailyUsageError
+					// increments it too); normalize to successes so
+					// the shared totals stay successes + errors on
+					// both the raw and daily paths.
+					cur.Requests += getMapInt(pm, "requests") - getMapInt(pm, "errors")
+					cur.Errors += getMapInt(pm, "errors")
+					cur.PromptTokens += getMapInt64(pm, "promptTokens")
+					cur.CompletionTokens += getMapInt64(pm, "completionTokens")
+					cur.CachedTokens += getMapInt64(pm, "cachedTokens")
+					cur.Cost += getMapFloat(pm, "cost")
+					resp.ByProvider[prov] = cur
+				}
+			}
+		}
+
+		// byModel
+		if bm, ok := dayData["byModel"].(map[string]any); ok && views.model {
+			for mk, mVal := range bm {
+				if mm, ok := mVal.(map[string]any); ok {
+					rawModel, _ := mm["rawModel"].(string)
+					prov, _ := mm["provider"].(string)
+					if rawModel == "" {
+						parts := strings.Split(mk, "|")
+						rawModel = parts[0]
+						if len(parts) > 1 && prov == "" {
+							prov = parts[1]
+						}
+					}
+					statsKey := rawModel
+					if prov != "" {
+						statsKey = rawModel + " (" + prov + ")"
+					}
+					displayName := prov
+					if dn, ok := nodeNameMap[prov]; ok && dn != "" {
+						displayName = dn
+					}
+
+					cur := resp.ByModel[statsKey]
+					cur.RawModel = rawModel
+					cur.Provider = displayName
+					cur.Requests += getMapInt(mm, "requests") - getMapInt(mm, "errors")
+					cur.PromptTokens += getMapInt64(mm, "promptTokens")
+					cur.CompletionTokens += getMapInt64(mm, "completionTokens")
+					cur.CachedTokens += getMapInt64(mm, "cachedTokens")
+					cur.Cost += getMapFloat(mm, "cost")
+					resp.ByModel[statsKey] = cur
+				}
+			}
+		}
+
+		// byAccount. The bucket key carries the connection id and, for
+		// days folded by the current build, the model and provider
+		// the account served them on — the same grain the raw path
+		// uses, so an account that serves two models keeps both
+		// instead of the first one winning the whole day. A day
+		// folded by an older build keys on the connection id alone;
+		// its model and provider are read from the entry itself.
+		if ba, ok := dayData["byAccount"].(map[string]any); ok && views.account {
+			var acctIDs []string
+			for bucketKey, aVal := range ba {
+				if am, ok := aVal.(map[string]any); ok {
+					connID, _, _ := db.SplitDailyAccountKey(bucketKey)
+					if stored, ok := am["connectionId"].(string); ok && stored != "" {
+						connID = stored
+					}
+					if connID != "" {
+						acctIDs = append(acctIDs, connID)
+					}
+				}
+			}
+			resolveConnMap(acctIDs)
+			for key, item := range readDailyAccounts(ba, connMap, nodeNameMap) {
+				resp.ByAccount[key] = item
+			}
+		}
+
+		// byApiKey. The daily payload carries no per-request timestamp
+		// (the date is the row key), so LastUsed stays empty here — same
+		// as the other daily branches. The stored key is the CALLER's
+		// AxonRouter key: days folded by an older build carry the
+		// upstream credential there and cannot be re-attributed, and
+		// they keep reading as they were written.
+		if bak, ok := dayData["byApiKey"].(map[string]any); ok && views.apiKey {
+			for _, kVal := range bak {
+				km, ok := kVal.(map[string]any)
+				if !ok {
+					continue
+				}
+				rawModel, _ := km["rawModel"].(string)
+				prov, _ := km["provider"].(string)
+				apiKey, _ := km["apiKey"].(string)
+				displayName := prov
+				if dn, ok := nodeNameMap[prov]; ok && dn != "" {
+					displayName = dn
+				}
+				foldAPIKeyUsage(
+					resp, keyNames,
+					apiKey, rawModel, prov, displayName, "",
+					getMapInt(km, "requests"),
+					getMapInt64(km, "promptTokens"),
+					getMapInt64(km, "completionTokens"),
+					getMapInt64(km, "cachedTokens"),
+					getMapFloat(km, "cost"),
+				)
+			}
+		}
+
+		// byEndpoint
+		if be, ok := dayData["byEndpoint"].(map[string]any); ok && views.endpoint {
+			for epKey, eVal := range be {
+				if em, ok := eVal.(map[string]any); ok {
+					endpoint, _ := em["endpoint"].(string)
+					rawModel, _ := em["rawModel"].(string)
+					prov, _ := em["provider"].(string)
+					if endpoint == "" {
+						parts := strings.Split(epKey, "|")
+						endpoint = parts[0]
+						if len(parts) > 1 && rawModel == "" {
+							rawModel = parts[1]
+						}
+						if len(parts) > 2 && prov == "" {
+							prov = parts[2]
+						}
+					}
+					displayName := prov
+					if dn, ok := nodeNameMap[prov]; ok && dn != "" {
+						displayName = dn
+					}
+
+					cur := resp.ByEndpoint[epKey]
+					cur.Endpoint = endpoint
+					cur.RawModel = rawModel
+					cur.Provider = displayName
+					cur.Requests += getMapInt(em, "requests")
+					cur.PromptTokens += getMapInt64(em, "promptTokens")
+					cur.CompletionTokens += getMapInt64(em, "completionTokens")
+					cur.CachedTokens += getMapInt64(em, "cachedTokens")
+					cur.Cost += getMapFloat(em, "cost")
+					resp.ByEndpoint[epKey] = cur
+				}
+			}
+		}
+	}
+}
+
+// foldAPIKeyUsage folds one request into the byApiKey bucket. The bucket is
+// keyed by the stored key value, not by a freshly derived display mask: every
+// key an instance mints shares the same prefix, so a re-derived mask collapsed
+// a whole team key set into a single row and attributed one key's usage to
+// another (upstream v0.5.91, same class of fix).
+func foldAPIKeyUsage(
+	target *UsageStatsResponse,
+	keyNames map[string]string,
+	apiKey, rawModel, provider, providerDisplay, timestamp string,
+	requests int, promptTok, complTok, cachedTok int64, cost float64,
+) {
+	trimmed := strings.TrimSpace(apiKey)
+	if trimmed == "" || trimmed == "***" {
+		apiKey = "local-no-key"
+		trimmed = "local-no-key"
+	}
+	bucketKey := apiKey + "|" + rawModel + "|" + provider
+	cur := target.ByApiKey[bucketKey]
+	cur.RawModel = rawModel
+	cur.Provider = providerDisplay
+	masked := maskAPIKeyForStats(apiKey)
+	if masked == "" {
+		masked = "local-no-key"
+	}
+	cur.ApiKeyMasked = masked
+	cur.ApiKeyKey = masked
+	switch {
+	case keyNames[trimmed] != "":
+		cur.KeyName = keyNames[trimmed]
+	case keyNames[apiKey] != "":
+		cur.KeyName = keyNames[apiKey]
+	case trimmed == "local-no-key":
+		cur.KeyName = "Local (No Key)"
+	default:
+		if masked != "local-no-key" {
+			cur.KeyName = masked
+		} else {
+			cur.KeyName = "Local (No Key)"
+		}
+	}
+	cur.Requests += requests
+	cur.PromptTokens += promptTok
+	cur.CompletionTokens += complTok
+	cur.CachedTokens += cachedTok
+	cur.Cost += cost
+	if timestamp > cur.LastUsed {
+		cur.LastUsed = timestamp
+	}
+	target.ByApiKey[bucketKey] = cur
+}
+
+// finalizeTotals derives the headline totals from the provider buckets.
+//
+// Bucket Requests are successes on both paths: usageHistory holds no failure
+// rows at all, and the daily fold normalizes the rollup's success+error
+// "requests" down by its errors. The headline total is therefore successes +
+// errors, with TotalErrors counting failed REQUESTS.
+func finalizeTotals(resp *UsageStatsResponse) {
+	successfulRequests := 0
+	for _, p := range resp.ByProvider {
+		successfulRequests += p.Requests
+		resp.TotalPromptTokens += p.PromptTokens
+		resp.TotalCompletionTokens += p.CompletionTokens
+		resp.TotalCachedTokens += p.CachedTokens
+		resp.TotalCost += p.Cost
+	}
+	resp.TotalRequests = successfulRequests + resp.TotalErrors
+	if resp.TotalRequests > 0 {
+		rate := math.Round(float64(successfulRequests)/float64(resp.TotalRequests)*1000) / 10
+		resp.SuccessRate = &rate
+	}
 }
 
 // HandleUsageStats aggregates usage over the window named by ?period. Besides the
@@ -414,214 +681,13 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 		// every key an instance mints shares the same prefix, so a re-derived
 		// mask collapsed a whole team key set into a single row and attributed
 		// one key's usage to another (upstream v0.5.91, same class of fix).
-		addAPIKeyUsage := func(apiKey, rawModel, provider, providerDisplay, timestamp string, requests int, promptTok, complTok, cachedTok int64, cost float64) {
-			trimmed := strings.TrimSpace(apiKey)
-			if trimmed == "" || trimmed == "***" {
-				apiKey = "local-no-key"
-				trimmed = "local-no-key"
-			}
-			bucketKey := apiKey + "|" + rawModel + "|" + provider
-			cur := resp.ByApiKey[bucketKey]
-			cur.RawModel = rawModel
-			cur.Provider = providerDisplay
-			masked := maskAPIKeyForStats(apiKey)
-			if masked == "" {
-				masked = "local-no-key"
-			}
-			cur.ApiKeyMasked = masked
-			cur.ApiKeyKey = masked
-			switch {
-			case keyNames[trimmed] != "":
-				cur.KeyName = keyNames[trimmed]
-			case keyNames[apiKey] != "":
-				cur.KeyName = keyNames[apiKey]
-			case trimmed == "local-no-key":
-				cur.KeyName = "Local (No Key)"
-			default:
-				if masked != "local-no-key" {
-					cur.KeyName = masked
-				} else {
-					cur.KeyName = "Local (No Key)"
-				}
-			}
-			cur.Requests += requests
-			cur.PromptTokens += promptTok
-			cur.CompletionTokens += complTok
-			cur.CachedTokens += cachedTok
-			cur.Cost += cost
-			if timestamp > cur.LastUsed {
-				cur.LastUsed = timestamp
-			}
-			resp.ByApiKey[bucketKey] = cur
-		}
-
 		if window.daily {
 			dailyRows, err := repo.GetUsageDailyRecent(window.days)
 			if err != nil {
 				writeDashboardError(w, http.StatusInternalServerError, "Failed to fetch usage stats")
 				return
 			}
-			for _, rowJSON := range dailyRows {
-				var dayData map[string]any
-				if err := json.Unmarshal([]byte(rowJSON), &dayData); err != nil {
-					continue
-				}
-
-				// The day's own error total. Sub-day windows overlay the
-				// ledger's error count below; a daily window's start is
-				// zero, so that overlay never runs here and every daily
-				// window used to report totalErrors 0 (and a 100% success
-				// rate) no matter how many errors the rollup recorded.
-				resp.TotalErrors += getMapInt(dayData, "errors")
-
-				// byProvider
-				if bp, ok := dayData["byProvider"].(map[string]any); ok {
-					for prov, pVal := range bp {
-						if pm, ok := pVal.(map[string]any); ok {
-							cur := resp.ByProvider[prov]
-							// The rollup's per-provider "requests" counts
-							// success AND error folds (mergeDailyUsageError
-							// increments it too); normalize to successes so
-							// the shared totals below stay successes +
-							// errors on both the raw and daily paths.
-							cur.Requests += getMapInt(pm, "requests") - getMapInt(pm, "errors")
-							cur.Errors += getMapInt(pm, "errors")
-							cur.PromptTokens += getMapInt64(pm, "promptTokens")
-							cur.CompletionTokens += getMapInt64(pm, "completionTokens")
-							cur.CachedTokens += getMapInt64(pm, "cachedTokens")
-							cur.Cost += getMapFloat(pm, "cost")
-							resp.ByProvider[prov] = cur
-						}
-					}
-				}
-
-				// byModel
-				if bm, ok := dayData["byModel"].(map[string]any); ok && views.model {
-					for mk, mVal := range bm {
-						if mm, ok := mVal.(map[string]any); ok {
-							rawModel, _ := mm["rawModel"].(string)
-							prov, _ := mm["provider"].(string)
-							if rawModel == "" {
-								parts := strings.Split(mk, "|")
-								rawModel = parts[0]
-								if len(parts) > 1 && prov == "" {
-									prov = parts[1]
-								}
-							}
-							statsKey := rawModel
-							if prov != "" {
-								statsKey = rawModel + " (" + prov + ")"
-							}
-							displayName := prov
-							if dn, ok := nodeNameMap[prov]; ok && dn != "" {
-								displayName = dn
-							}
-
-							cur := resp.ByModel[statsKey]
-							cur.RawModel = rawModel
-							cur.Provider = displayName
-							cur.Requests += getMapInt(mm, "requests") - getMapInt(mm, "errors")
-							cur.PromptTokens += getMapInt64(mm, "promptTokens")
-							cur.CompletionTokens += getMapInt64(mm, "completionTokens")
-							cur.CachedTokens += getMapInt64(mm, "cachedTokens")
-							cur.Cost += getMapFloat(mm, "cost")
-							resp.ByModel[statsKey] = cur
-						}
-					}
-				}
-
-				// byAccount. The bucket key carries the connection id and, for
-				// days folded by the current build, the model and provider
-				// the account served them on — the same grain the raw path
-				// uses, so an account that serves two models keeps both
-				// instead of the first one winning the whole day. A day
-				// folded by an older build keys on the connection id alone;
-				// its model and provider are read from the entry itself.
-				if ba, ok := dayData["byAccount"].(map[string]any); ok && views.account {
-					var acctIDs []string
-					for bucketKey, aVal := range ba {
-						if am, ok := aVal.(map[string]any); ok {
-							connID, _, _ := db.SplitDailyAccountKey(bucketKey)
-							if stored, ok := am["connectionId"].(string); ok && stored != "" {
-								connID = stored
-							}
-							if connID != "" {
-								acctIDs = append(acctIDs, connID)
-							}
-						}
-					}
-					resolveConnMap(acctIDs)
-					for key, item := range readDailyAccounts(ba, connMap, nodeNameMap) {
-						resp.ByAccount[key] = item
-					}
-				}
-
-				// byApiKey. The daily payload carries no per-request timestamp
-				// (the date is the row key), so LastUsed stays empty here — same
-				// as the other daily branches. The stored key is the CALLER's
-				// AxonRouter key: days folded by an older build carry the
-				// upstream credential there and cannot be re-attributed, and
-				// they keep reading as they were written.
-				if bak, ok := dayData["byApiKey"].(map[string]any); ok && views.apiKey {
-					for _, kVal := range bak {
-						km, ok := kVal.(map[string]any)
-						if !ok {
-							continue
-						}
-						rawModel, _ := km["rawModel"].(string)
-						prov, _ := km["provider"].(string)
-						apiKey, _ := km["apiKey"].(string)
-						displayName := prov
-						if dn, ok := nodeNameMap[prov]; ok && dn != "" {
-							displayName = dn
-						}
-						addAPIKeyUsage(
-							apiKey, rawModel, prov, displayName, "",
-							getMapInt(km, "requests"),
-							getMapInt64(km, "promptTokens"),
-							getMapInt64(km, "completionTokens"),
-							getMapInt64(km, "cachedTokens"),
-							getMapFloat(km, "cost"),
-						)
-					}
-				}
-
-				// byEndpoint
-				if be, ok := dayData["byEndpoint"].(map[string]any); ok && views.endpoint {
-					for epKey, eVal := range be {
-						if em, ok := eVal.(map[string]any); ok {
-							endpoint, _ := em["endpoint"].(string)
-							rawModel, _ := em["rawModel"].(string)
-							prov, _ := em["provider"].(string)
-							if endpoint == "" {
-								parts := strings.Split(epKey, "|")
-								endpoint = parts[0]
-								if len(parts) > 1 && rawModel == "" {
-									rawModel = parts[1]
-								}
-								if len(parts) > 2 && prov == "" {
-									prov = parts[2]
-								}
-							}
-							displayName := prov
-							if dn, ok := nodeNameMap[prov]; ok && dn != "" {
-								displayName = dn
-							}
-
-							cur := resp.ByEndpoint[epKey]
-							cur.Endpoint = endpoint
-							cur.RawModel = rawModel
-							cur.Provider = displayName
-							cur.Requests += getMapInt(em, "requests")
-							cur.PromptTokens += getMapInt64(em, "promptTokens")
-							cur.CompletionTokens += getMapInt64(em, "completionTokens")
-							cur.CachedTokens += getMapInt64(em, "cachedTokens")
-							cur.Cost += getMapFloat(em, "cost")
-							resp.ByEndpoint[epKey] = cur
-						}
-					}
-				}
-			}
+			applyDailyRows(&resp, dailyRows, views, nodeNameMap, connMap, keyNames, resolveConnMap)
 		} else {
 			// Sub-day windows read raw history: a daily rollup cannot express
 			// "since 14:00 yesterday".
@@ -693,18 +759,18 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 		// total is therefore successes + errors, with TotalErrors
 		// counting failed REQUESTS (see GetRequestDetailsErrorCountSince
 		// for the raw path and the daily fold for rollups).
-		successfulRequests := 0
-		for _, p := range resp.ByProvider {
-			successfulRequests += p.Requests
-			resp.TotalPromptTokens += p.PromptTokens
-			resp.TotalCompletionTokens += p.CompletionTokens
-			resp.TotalCachedTokens += p.CachedTokens
-			resp.TotalCost += p.Cost
-		}
-		resp.TotalRequests = successfulRequests + resp.TotalErrors
-		if resp.TotalRequests > 0 {
-			rate := math.Round(float64(successfulRequests)/float64(resp.TotalRequests)*1000) / 10
-			resp.SuccessRate = &rate
+		finalizeTotals(&resp)
+
+		// ?compare=previous adds the aggregate of the period immediately
+		// before this one. The payload gains one optional object; a caller
+		// that does not ask for it gets exactly the response it always got.
+		if wantsComparison(r.URL.Query().Get("compare")) {
+			previous, err := buildComparison(repo, window, now, views, nodeNameMap, connMap, keyNames, resolveConnMap)
+			if err != nil {
+				writeDashboardError(w, http.StatusInternalServerError, "Failed to fetch usage stats")
+				return
+			}
+			resp.Previous = previous
 		}
 
 		// Build recent requests list (20 deduped from usageHistory)

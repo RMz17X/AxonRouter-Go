@@ -176,6 +176,10 @@ export interface StatsData {
   /** Request Stream series: per-minute counts over the last 30 minutes,
    * oldest first, always 30 entries regardless of the selected period. */
   last10Minutes?: { timestamp: string; requests: number }[]
+  /** The aggregate of the period immediately before the selected one. The
+   * server sends it only when the caller asks for the comparison, so it is
+   * absent for the `all` period and for every request that does not ask. */
+  previous?: StatsData
 }
 
 export const PERIODS: { value: PeriodPreset; label: string }[] = [
