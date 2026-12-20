@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.159",
-  "releaseNotes": "v1.10.159: MiniMax quota richest-first ranks by the auto-claim sweep balance snapshot, accurate for every account (PR #134, medium); every provider's quota reading is now stored in quotaSnapshotState and accounts sort globally by remaining quota (PR #135, hard). Released early on operator order at 2 PRs."
+  "latestVersion": "1.10.160",
+  "releaseNotes": "v1.10.160: an upstream 405 HTML edge page now rotates to the next account with a cooldown instead of killing the request (PR #137, hard). Released immediately on operator order."
 }
