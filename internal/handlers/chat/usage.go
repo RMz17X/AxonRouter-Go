@@ -330,7 +330,7 @@ func (h *ChatHandler) LogFailure(
 	failureID, failureProvider := reqID, info.Provider
 	failureModel, failureConn := info.Model, info.ConnectionID
 	failureData := string(reqData)
-	failureAPIKey, failureEndpoint := info.APIKey, info.Endpoint
+	failureEndpoint := info.Endpoint
 
 	logDetail := shouldLogRequestDetail(h.Repo, true)
 
@@ -354,7 +354,7 @@ func (h *ChatHandler) LogFailure(
 			model:        failureModel,
 			endpoint:     failureEndpoint,
 			connectionID: failureConn,
-			apiKey:       failureAPIKey,
+			clientKey:    maskedClientKey(ctx),
 			failed:       true,
 		})
 	}
@@ -525,10 +525,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	// token budget is measured from what THAT client spent, and
 	// usageHistory.apiKey holds the provider credential — which attributed every
 	// request to a backend account and left the budget reading zero forever.
-	clientKey := ""
-	if caller := middleware.AuthenticatedApiKeyFromContext(ctx); caller != nil {
-		clientKey = maskAPIKey(caller.Key)
-	}
+	clientKey := maskedClientKey(ctx)
 	// The persistence units below leave the response goroutine: the
 	// ledger rows ride the usage writer's ledger lane (batched, never
 	// droppable), the daily aggregate accumulates in memory. Everything
@@ -688,7 +685,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		model:        info.Model,
 		endpoint:     info.Endpoint,
 		connectionID: info.ConnectionID,
-		apiKey:       info.APIKey,
+		clientKey:    clientKey,
 		promptTokens: usage.PromptTokens,
 		completion:   usage.CompletionTokens,
 		cachedTokens: cachedTokens,
@@ -777,13 +774,31 @@ func extractContent(content any) string {
 	}
 }
 
+// maskedClientKey returns the masked AxonRouter key the CALLER presented, or
+// an empty string for a keyless call.
+//
+// It is the attribution the per-key usage breakdown groups on: "usage by API
+// key" is about the gateway's own keys, never the provider account's
+// credential. The ledger row keeps the upstream credential in its own column
+// for the provider's books.
+func maskedClientKey(ctx context.Context) string {
+	if caller := middleware.AuthenticatedApiKeyFromContext(ctx); caller != nil {
+		return maskAPIKey(caller.Key)
+	}
+	return ""
+}
+
 // mergeDailyUsage folds one successful request's contribution into the
 // parsed day blob. It is the fold the batched accumulator in
 // usage_daily.go applies per delta. (The one-shot ChatHandler wrappers
 // that also called it were deleted in council round 2, R2-C-N1: no
 // production caller remained — all traffic folds through the
 // accumulator.)
-func mergeDailyUsage(data map[string]any, provider, model, endpoint, connectionID, apiKey string, promptTokens, completionTokens, cachedTokens int, cost float64) {
+//
+// clientKey is the masked AxonRouter key the CALLER presented. The byApiKey
+// breakdown groups on it, because "usage by API key" means the gateway's own
+// key and never the provider account's credential.
+func mergeDailyUsage(data map[string]any, provider, model, endpoint, connectionID, clientKey string, promptTokens, completionTokens, cachedTokens int, cost float64) {
 	data["requests"] = getJSONInt(data, "requests") + 1
 	data["promptTokens"] = getJSONInt(data, "promptTokens") + promptTokens
 	data["completionTokens"] = getJSONInt(data, "completionTokens") + completionTokens
@@ -823,9 +838,13 @@ func mergeDailyUsage(data map[string]any, provider, model, endpoint, connectionI
 	byModel[modelKey] = mm
 	data["byModel"] = byModel
 
-	// byApiKey
-	apiKeyVal := maskAPIKey(apiKey)
-	if apiKeyVal == "" {
+	// byApiKey. The bucket keys on the CALLER's key, not on the upstream
+	// credential: the dashboard's "usage by API key" is about the gateway's
+	// own keys, and an upstream credential must never appear in that
+	// dimension. An empty clientKey means the request carried no caller
+	// attribution (a keyless call), and belongs in the keyless bucket.
+	apiKeyVal := maskAPIKey(clientKey)
+	if apiKeyVal == "" || apiKeyVal == "***" {
 		apiKeyVal = "local-no-key"
 	}
 	akKey := apiKeyVal + "|" + model + "|" + provider
@@ -863,10 +882,14 @@ func mergeDailyUsage(data map[string]any, provider, model, endpoint, connectionI
 	byEndpoint[epKey] = ep
 	data["byEndpoint"] = byEndpoint
 
-	// byAccount
+	// byAccount. The grain is connection + model + provider, the same one the
+	// raw path folds on: an account that serves two models is two buckets, so
+	// the day keeps both instead of letting the first model/provider win for
+	// the whole day.
 	if connectionID != "" {
 		byAccount := getJSONMap(data, "byAccount")
-		acc := getJSONMap(byAccount, connectionID)
+		accKey := db.DailyAccountKey(connectionID, model, provider)
+		acc := getJSONMap(byAccount, accKey)
 		acc["requests"] = getJSONInt(acc, "requests") + 1
 		acc["promptTokens"] = getJSONInt(acc, "promptTokens") + promptTokens
 		acc["completionTokens"] = getJSONInt(acc, "completionTokens") + completionTokens
@@ -878,7 +901,10 @@ func mergeDailyUsage(data map[string]any, provider, model, endpoint, connectionI
 		if acc["provider"] == nil {
 			acc["provider"] = provider
 		}
-		byAccount[connectionID] = acc
+		if acc["connectionId"] == nil {
+			acc["connectionId"] = connectionID
+		}
+		byAccount[accKey] = acc
 		data["byAccount"] = byAccount
 	}
 

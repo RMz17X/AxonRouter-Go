@@ -43,7 +43,7 @@ func (r *Repo) RollupUsageHistoryBeforeDate(ctx context.Context, cutoff string) 
 
 	rows, err := r.QueryContext(ctx, `
 		SELECT timestamp, COALESCE(provider, ''), COALESCE(model, ''), COALESCE(connectionId, ''),
-		       COALESCE(apiKey, ''), COALESCE(endpoint, ''), COALESCE(promptTokens, 0),
+		       COALESCE(apiKey, ''), COALESCE(clientKey, ''), COALESCE(endpoint, ''), COALESCE(promptTokens, 0),
 		       COALESCE(completionTokens, 0), COALESCE(cost, 0.0), COALESCE(status, 'ok'),
 		       COALESCE(tokens, '{}')
 		FROM usageHistory
@@ -63,10 +63,10 @@ func (r *Repo) RollupUsageHistoryBeforeDate(ctx context.Context, cutoff string) 
 	skipDaily := make(map[string]bool)
 
 	for rows.Next() {
-		var ts, provider, model, connID, apiKey, endpoint, status, tokensJSON string
+		var ts, provider, model, connID, apiKey, clientKey, endpoint, status, tokensJSON string
 		var prompt, compl int
 		var cost float64
-		if err := rows.Scan(&ts, &provider, &model, &connID, &apiKey, &endpoint, &prompt, &compl, &cost, &status, &tokensJSON); err != nil {
+		if err := rows.Scan(&ts, &provider, &model, &connID, &apiKey, &clientKey, &endpoint, &prompt, &compl, &cost, &status, &tokensJSON); err != nil {
 			return 0, fmt.Errorf("scan usageHistory for rollup: %w", err)
 		}
 
@@ -92,7 +92,7 @@ func (r *Repo) RollupUsageHistoryBeforeDate(ctx context.Context, cutoff string) 
 		}
 
 		cached := extractCachedTokens(tokensJSON)
-		mergeDailyUsageItem(agg, provider, model, endpoint, connID, apiKey, prompt, compl, cached, cost, status)
+		mergeDailyUsageItem(agg, provider, model, endpoint, connID, apiKey, clientKey, prompt, compl, cached, cost, status)
 	}
 	if err := rows.Err(); err != nil {
 		return 0, fmt.Errorf("iterate usageHistory for rollup: %w", err)
@@ -261,7 +261,13 @@ func getNestedMap(m map[string]any, key string) map[string]any {
 // apiKey arrives already masked, the way the ledger writer stores it.
 // Masking it again is a no-op (the mask of a mask is the mask), so the
 // per-key bucket carries the same key the live path wrote.
-func mergeDailyUsageItem(data map[string]any, provider, model, endpoint, connectionID, apiKey string, promptTokens, completionTokens, cachedTokens int, cost float64, status string) {
+//
+// clientKey is the AxonRouter key the CALLER presented, also masked. It is
+// what the byApiKey breakdown groups on: "usage by API key" means the
+// gateway's own key, never the provider account's credential. A row written
+// before the caller attribution existed carries an empty clientKey, and lands
+// in the keyless bucket.
+func mergeDailyUsageItem(data map[string]any, provider, model, endpoint, connectionID, apiKey, clientKey string, promptTokens, completionTokens, cachedTokens int, cost float64, status string) {
 	if !isSuccessStatus(status) {
 		mergeDailyUsageErrorItem(data, provider, model)
 		return
@@ -306,9 +312,13 @@ func mergeDailyUsageItem(data map[string]any, provider, model, endpoint, connect
 	byModel[modelKey] = mm
 	data["byModel"] = byModel
 
-	// byApiKey
-	apiKeyVal := handlerutil.MaskAPIKey(apiKey)
-	if apiKeyVal == "" {
+	// byApiKey. The bucket keys on the CALLER's key (clientKey), not on the
+	// upstream credential: the dashboard's "usage by API key" is about the
+	// gateway's own keys. An empty clientKey means the row carries no caller
+	// attribution (written before #365, or a keyless call) and belongs in the
+	// keyless bucket.
+	apiKeyVal := handlerutil.MaskAPIKey(clientKey)
+	if apiKeyVal == "" || apiKeyVal == "***" {
 		apiKeyVal = "local-no-key"
 	}
 	akKey := apiKeyVal + "|" + model + "|" + provider
@@ -346,10 +356,13 @@ func mergeDailyUsageItem(data map[string]any, provider, model, endpoint, connect
 	byEndpoint[epKey] = ep
 	data["byEndpoint"] = byEndpoint
 
-	// byAccount
+	// byAccount. The grain is connection + model + provider, the same one the
+	// raw path and the live daily fold use: an account that serves two models
+	// is two buckets, so the day keeps both.
 	if connectionID != "" {
 		byAccount := getNestedMap(data, "byAccount")
-		acc := getNestedMap(byAccount, connectionID)
+		accKey := DailyAccountKey(connectionID, model, provider)
+		acc := getNestedMap(byAccount, accKey)
 		acc["requests"] = getMapIntVal(acc, "requests") + 1
 		acc["promptTokens"] = getMapIntVal(acc, "promptTokens") + promptTokens
 		acc["completionTokens"] = getMapIntVal(acc, "completionTokens") + completionTokens
@@ -361,7 +374,10 @@ func mergeDailyUsageItem(data map[string]any, provider, model, endpoint, connect
 		if acc["provider"] == nil {
 			acc["provider"] = provider
 		}
-		byAccount[connectionID] = acc
+		if acc["connectionId"] == nil {
+			acc["connectionId"] = connectionID
+		}
+		byAccount[accKey] = acc
 		data["byAccount"] = byAccount
 	}
 

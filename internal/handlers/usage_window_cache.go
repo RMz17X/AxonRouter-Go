@@ -193,11 +193,16 @@ func accountKey(model, provider, connectionID string) string {
 
 // apiKeyBucketKey composes the byApiKey bucket key. The empty and "***" stored
 // values are the same bucket: every request served without a key.
-func apiKeyBucketKey(apiKey string) string {
-	if apiKey == "" || apiKey == "***" {
+//
+// The key is the AxonRouter key the CALLER presented (row.ClientKey), never
+// the upstream provider credential: "usage by API key" is about the gateway's
+// own keys. A row with no caller attribution (written before #365, or a
+// keyless call) lands in the keyless bucket.
+func apiKeyBucketKey(clientKey string) string {
+	if clientKey == "" || clientKey == "***" {
 		return "local-no-key"
 	}
-	return apiKey
+	return clientKey
 }
 
 // foldRow folds one history row into the aggregate.
@@ -233,12 +238,12 @@ func (a *rawAggregate) foldRow(row db.UsageHistoryRow) {
 		}
 	}
 
-	keyKey := apiKeyBucketKey(row.APIKey) + "|" + row.Model + "|" + row.Provider
+	keyKey := apiKeyBucketKey(row.ClientKey) + "|" + row.Model + "|" + row.Provider
 	bucket(a.byAPIKey, keyKey).add(row, promptTok, complTok, cachedTok)
 	a.apiKeyMeta[keyKey] = rawMeta{
 		rawModel: row.Model,
 		provider: row.Provider,
-		apiKey:   apiKeyBucketKey(row.APIKey),
+		apiKey:   apiKeyBucketKey(row.ClientKey),
 	}
 
 	if row.Endpoint != "" {
@@ -302,7 +307,7 @@ func (a *rawAggregate) unfoldRow(row db.UsageHistoryRow) {
 		}
 	}
 
-	keyKey := apiKeyBucketKey(row.APIKey) + "|" + row.Model + "|" + row.Provider
+	keyKey := apiKeyBucketKey(row.ClientKey) + "|" + row.Model + "|" + row.Provider
 	t = bucket(a.byAPIKey, keyKey)
 	subtractFrom(t, row, promptTok, complTok, cachedTok)
 	if t.requests <= 0 {
@@ -570,6 +575,10 @@ func friendlyAccountName(connectionID string, connMap map[string]string) string 
 // apiKeyDisplayName resolves the label an API key is shown under. keyNames
 // indexes both the stored key and its mask, because the shared database holds
 // rows written by both this build and the Next.js dashboard.
+//
+// The key it names is the CALLER's AxonRouter key: the breakdown is about the
+// gateway's own keys, so the name is the one the dashboard lists under its
+// API keys page. A keyless request reads as "Local (No Key)".
 func apiKeyDisplayName(storedKey string, keyNames map[string]string) string {
 	trimmed := strings.TrimSpace(storedKey)
 	switch {

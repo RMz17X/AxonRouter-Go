@@ -16,6 +16,11 @@ import (
 // declared but never filled — the dashboard's per-key table was permanently
 // empty. Two keys minted by one instance share the same `sk-{machineId}` head,
 // so the buckets have to stay distinct and be named after their configured key.
+//
+// The breakdown groups on the CALLER's key (usageHistory.clientKey), not on
+// the upstream provider credential: the rows below carry two different
+// upstream credentials and one caller key each, and the buckets must follow
+// the caller key.
 func TestUsageStats_ByApiKey(t *testing.T) {
 	database, cleanup := setupTestDB(t)
 	defer cleanup()
@@ -37,18 +42,24 @@ func TestUsageStats_ByApiKey(t *testing.T) {
 		t.Fatalf("test premise broken: both keys mask to %q", maskA)
 	}
 
+	// The upstream credential is deliberately different from the caller key:
+	// the breakdown must follow the caller key.
+	const upstreamA = "sk-upstream-aaaaaaaaaaaa-bbbb"
+	const upstreamB = "sk-upstream-bbbbbbbbbbbb-cccc"
+
 	rows := []struct {
-		key     string
-		prompt  int
-		complet int
+		upstream  string
+		clientKey string
+		prompt    int
+		complet   int
 	}{
-		{maskA, 10, 5},
-		{maskA, 20, 6},
-		{maskB, 30, 7},
-		{"", 40, 8}, // a local call with no key
+		{upstreamA, maskA, 10, 5},
+		{upstreamA, maskA, 20, 6},
+		{upstreamB, maskB, 30, 7},
+		{upstreamA, "", 40, 8}, // a local call with no key
 	}
 	for _, row := range rows {
-		if err := repo.InsertUsageHistory("openai", "gpt-5.5", "conn-1", row.key, "/v1/chat/completions", row.prompt, row.complet, 0.5, "success", 0, "{}", "{}"); err != nil {
+		if err := repo.InsertUsageHistory("openai", "gpt-5.5", "conn-1", row.upstream, "/v1/chat/completions", row.prompt, row.complet, 0.5, "success", 0, "{}", "{}", row.clientKey); err != nil {
 			t.Fatalf("insert usage history: %v", err)
 		}
 	}

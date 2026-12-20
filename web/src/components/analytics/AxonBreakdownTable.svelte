@@ -15,6 +15,7 @@
   import { api } from '../../api/client'
   import Card from '../../lib/ui/Card.svelte'
   import { fmtNumberUS, fmtCost } from '../../lib/axonFormat'
+  import { accountGroupProvider } from './accountProvider'
   import type { StatsData, UsageItem } from './types'
 
   interface Props {
@@ -90,6 +91,7 @@
   interface Group {
     key: string
     label: string
+    provider: string
     rows: DetailRow[]
     requests: number
     promptTokens: number
@@ -127,6 +129,12 @@
     return item.provider || undefined
   }
 
+  // The Account dimension states the provider of an account in its own
+  // column (desktop) and on the group row (mobile), so an account row reads
+  // as "account name + provider" without expanding it. The other dimensions
+  // keep their current layout.
+  const showProviderColumn = $derived(statsDim === 'account')
+
   const groups = $derived.by((): Group[] => {
     const sourceMap =
       statsDim === 'model' || statsDim === 'provider'
@@ -144,6 +152,7 @@
         group = {
           key: gk,
           label: gk,
+          provider: '',
           rows: [],
           requests: 0,
           promptTokens: 0,
@@ -153,6 +162,9 @@
         }
         byGroup.set(gk, group)
       }
+      // The first leaf's provider names the group: an account belongs to one
+      // provider, and the column states which.
+      if (!group.provider && item.provider) group.provider = item.provider
       group.rows.push({ key, item, label: detailLabelOf(statsDim, key, item), sub: detailSubOf(statsDim, item) })
       group.requests += item.requests || 0
       group.promptTokens += item.promptTokens || 0
@@ -162,6 +174,12 @@
     }
     for (const group of byGroup.values()) {
       group.rows.sort((a, b) => (b.item.requests || 0) - (a.item.requests || 0))
+      // The Account dimension names the group's provider in its own column: an
+      // account belongs to one provider, and the row must say which without
+      // being expanded.
+      if (!group.provider) {
+        group.provider = accountGroupProvider(group.rows.map((r) => r.item))
+      }
     }
     const dir = sortDir === 'asc' ? 1 : -1
     return [...byGroup.values()].sort((a, b) => {
@@ -339,6 +357,9 @@
                     <span class="material-symbols-outlined text-[14px]" aria-hidden="true">{sortIcon('name')}</span>
                   </button>
                 </th>
+                {#if showProviderColumn}
+                  <th class="py-3 px-4">Provider</th>
+                {/if}
                 <th class="py-3 px-4" aria-sort={ariaSort('requests')}>
                   <button type="button" class="inline-flex w-full items-center justify-end gap-1 text-[10px] font-semibold uppercase tracking-wider cursor-pointer select-none hover:text-text-main {sortKey === 'requests' ? 'text-text-main' : 'text-text-muted'}" onclick={() => toggleSort('requests')}>
                     Requests
@@ -388,6 +409,9 @@
                       <span class="truncate font-mono">{group.label}</span>
                     </button>
                   </td>
+                  {#if showProviderColumn}
+                    <td class="py-2.5 px-4 text-text-muted">{group.provider || '—'}</td>
+                  {/if}
                   <td class="py-2.5 px-4 text-right font-mono font-semibold text-text-main">{fmtNumberUS(group.requests)}</td>
                   {#if mode === 'tokens'}
                     <td class="py-2.5 px-4 text-right font-mono">{tokenCell(group.promptTokens)}</td>
@@ -409,6 +433,9 @@
                         <span class="font-mono">{row.label}</span>
                         {#if row.sub}<span class="ml-1.5 text-[11px] text-text-subtle">{row.sub}</span>{/if}
                       </td>
+                      {#if showProviderColumn}
+                        <td class="py-2 px-4 text-text-muted">{row.item.provider || '—'}</td>
+                      {/if}
                       <td class="py-2 px-4 text-right font-mono text-text-muted">{fmtNumberUS(row.item.requests)}</td>
                       {#if mode === 'tokens'}
                         <td class="py-2 px-4 text-right font-mono text-text-muted">{tokenCell(row.item.promptTokens)}</td>
@@ -425,7 +452,7 @@
                   {/each}
                   {#if group.rows.length > DETAIL_CAP}
                     <tr>
-                      <td colspan="6" class="py-2 px-4 pl-11 text-[11px] text-text-subtle">Showing first 100 — refine filters</td>
+                      <td colspan={showProviderColumn ? 7 : 6} class="py-2 px-4 pl-11 text-[11px] text-text-subtle">Showing first 100 — refine filters</td>
                     </tr>
                   {/if}
                 {/if}
@@ -449,6 +476,9 @@
                   {expanded.has(group.key) ? 'expand_more' : 'chevron_right'}
                 </span>
                 <span class="min-w-0 flex-1 truncate font-mono text-xs font-semibold text-text-main">{group.label}</span>
+                {#if showProviderColumn}
+                  <span class="shrink-0 text-[11px] text-text-muted">{group.provider || '—'}</span>
+                {/if}
                 <span class="font-mono text-xs text-text-main">{fmtNumberUS(group.requests)} req</span>
               </button>
               <div class="mt-2 grid grid-cols-4 gap-2 pl-6 text-[11px]">

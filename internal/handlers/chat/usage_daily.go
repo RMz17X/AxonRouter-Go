@@ -47,7 +47,12 @@ type dailyUsageDelta struct {
 	model        string
 	endpoint     string
 	connectionID string
-	apiKey       string
+	// clientKey is the masked AxonRouter key the CALLER presented (#365). The
+	// per-key breakdown groups on it: "usage by API key" means the gateway's
+	// own key, not the upstream provider credential. The upstream credential
+	// is not folded into the daily aggregate at all — it belongs to the
+	// provider account, which the byAccount dimension reports.
+	clientKey    string
 	promptTokens int
 	completion   int
 	cachedTokens int
@@ -170,7 +175,7 @@ func applyDailyDeltas(repo *db.Repo, deltas []dailyUsageDelta) (unlanded []daily
 				} else if d.failed {
 					mergeDailyUsageError(data, d.provider, d.model)
 				} else {
-					mergeDailyUsage(data, d.provider, d.model, d.endpoint, d.connectionID, d.apiKey, d.promptTokens, d.completion, d.cachedTokens, d.cost)
+					mergeDailyUsage(data, d.provider, d.model, d.endpoint, d.connectionID, d.clientKey, d.promptTokens, d.completion, d.cachedTokens, d.cost)
 				}
 			}
 			dataJSON, err := json.Marshal(data)

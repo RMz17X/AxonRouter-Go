@@ -184,6 +184,63 @@ type MinuteRequestCount struct {
 	Requests  int    `json:"requests"`
 }
 
+// readDailyAccounts reads a daily blob's byAccount map into the response's
+// account buckets.
+//
+// Two key shapes live in the same map. A day folded by the current build keys
+// on connection + model + provider (the grain the raw path uses), so an
+// account that served two models keeps both buckets. A day folded by an older
+// build keys on the connection id alone, and its model and provider are read
+// from the entry's own fields — those days are not re-attributed, they keep
+// reading as they were written.
+func readDailyAccounts(ba map[string]any, connMap, nodeNameMap map[string]string) map[string]AccountUsageItem {
+	out := make(map[string]AccountUsageItem)
+	for bucketKey, aVal := range ba {
+		am, ok := aVal.(map[string]any)
+		if !ok {
+			continue
+		}
+		connID, keyModel, keyProvider := db.SplitDailyAccountKey(bucketKey)
+		rawModel, _ := am["rawModel"].(string)
+		prov, _ := am["provider"].(string)
+		if rawModel == "" {
+			rawModel = keyModel
+		}
+		if prov == "" {
+			prov = keyProvider
+		}
+		if stored, ok := am["connectionId"].(string); ok && stored != "" {
+			connID = stored
+		}
+		accName := connMap[connID]
+		if accName == "" {
+			if len(connID) > 8 {
+				accName = "Account " + connID[:8] + "..."
+			} else {
+				accName = "Account " + connID
+			}
+		}
+		accountKey := rawModel + " (" + prov + " - " + accName + ")"
+		displayName := prov
+		if dn, ok := nodeNameMap[prov]; ok && dn != "" {
+			displayName = dn
+		}
+
+		cur := out[accountKey]
+		cur.RawModel = rawModel
+		cur.Provider = displayName
+		cur.ConnectionID = connID
+		cur.AccountName = accName
+		cur.Requests += getMapInt(am, "requests")
+		cur.PromptTokens += getMapInt64(am, "promptTokens")
+		cur.CompletionTokens += getMapInt64(am, "completionTokens")
+		cur.CachedTokens += getMapInt64(am, "cachedTokens")
+		cur.Cost += getMapFloat(am, "cost")
+		out[accountKey] = cur
+	}
+	return out
+}
+
 // HandleUsageStats aggregates usage over the window named by ?period. Besides the
 // dashboard presets ("today", "24h", "7d", "30d", "60d", "all") it accepts any
 // <n>d or <n>h window, so the selector is not limited to a fixed set.
@@ -317,6 +374,15 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 		// uniform across the shared database: rows this build writes keep only
 		// the masked key, while rows the Next.js dashboard wrote keep the full
 		// one. Index both forms so a stored row resolves either way.
+		//
+		// The breakdown groups on the CALLER's key (usageHistory.clientKey),
+		// so the names resolved here are the gateway's own keys — the ones the
+		// dashboard lists under its API keys page.
+		//
+		// The ledger stores the caller key in handlerutil.MaskAPIKey's form
+		// (8-char head, "***", 4-char tail), while maskAPIKeyForStats derives a
+		// slightly different mask for short keys. Both spellings are indexed,
+		// so a stored row resolves to its key's name either way.
 		keyNames := make(map[string]string)
 		if keys, err := repo.GetApiKeys(); err == nil {
 			for _, k := range keys {
@@ -329,9 +395,15 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 					if m := maskAPIKeyForStats(trimmed); m != "" {
 						keyNames[m] = *k.Name
 					}
+					if m := handlerutil.MaskAPIKey(trimmed); m != "" {
+						keyNames[m] = *k.Name
+					}
 				}
 				keyNames[k.Key] = *k.Name
 				if m := maskAPIKeyForStats(k.Key); m != "" {
+					keyNames[m] = *k.Name
+				}
+				if m := handlerutil.MaskAPIKey(k.Key); m != "" {
 					keyNames[m] = *k.Name
 				}
 			}
@@ -458,49 +530,38 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 					}
 				}
 
-				// byAccount
+				// byAccount. The bucket key carries the connection id and, for
+				// days folded by the current build, the model and provider
+				// the account served them on — the same grain the raw path
+				// uses, so an account that serves two models keeps both
+				// instead of the first one winning the whole day. A day
+				// folded by an older build keys on the connection id alone;
+				// its model and provider are read from the entry itself.
 				if ba, ok := dayData["byAccount"].(map[string]any); ok && views.account {
 					var acctIDs []string
-					for connID := range ba {
-						acctIDs = append(acctIDs, connID)
+					for bucketKey, aVal := range ba {
+						if am, ok := aVal.(map[string]any); ok {
+							connID, _, _ := db.SplitDailyAccountKey(bucketKey)
+							if stored, ok := am["connectionId"].(string); ok && stored != "" {
+								connID = stored
+							}
+							if connID != "" {
+								acctIDs = append(acctIDs, connID)
+							}
+						}
 					}
 					resolveConnMap(acctIDs)
-					for connID, aVal := range ba {
-						if am, ok := aVal.(map[string]any); ok {
-							rawModel, _ := am["rawModel"].(string)
-							prov, _ := am["provider"].(string)
-							accName := connMap[connID]
-							if accName == "" {
-								if len(connID) > 8 {
-									accName = "Account " + connID[:8] + "..."
-								} else {
-									accName = "Account " + connID
-								}
-							}
-							accountKey := rawModel + " (" + prov + " - " + accName + ")"
-							displayName := prov
-							if dn, ok := nodeNameMap[prov]; ok && dn != "" {
-								displayName = dn
-							}
-
-							cur := resp.ByAccount[accountKey]
-							cur.RawModel = rawModel
-							cur.Provider = displayName
-							cur.ConnectionID = connID
-							cur.AccountName = accName
-							cur.Requests += getMapInt(am, "requests")
-							cur.PromptTokens += getMapInt64(am, "promptTokens")
-							cur.CompletionTokens += getMapInt64(am, "completionTokens")
-							cur.CachedTokens += getMapInt64(am, "cachedTokens")
-							cur.Cost += getMapFloat(am, "cost")
-							resp.ByAccount[accountKey] = cur
-						}
+					for key, item := range readDailyAccounts(ba, connMap, nodeNameMap) {
+						resp.ByAccount[key] = item
 					}
 				}
 
 				// byApiKey. The daily payload carries no per-request timestamp
 				// (the date is the row key), so LastUsed stays empty here — same
-				// as the other daily branches.
+				// as the other daily branches. The stored key is the CALLER's
+				// AxonRouter key: days folded by an older build carry the
+				// upstream credential there and cannot be re-attributed, and
+				// they keep reading as they were written.
 				if bak, ok := dayData["byApiKey"].(map[string]any); ok && views.apiKey {
 					for _, kVal := range bak {
 						km, ok := kVal.(map[string]any)

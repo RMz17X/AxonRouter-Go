@@ -11,7 +11,7 @@ import (
 
 // usageHistoryColumns is the projection every usageHistory reader shares.
 const usageHistoryColumns = `SELECT timestamp, COALESCE(provider, ''), COALESCE(model, ''), COALESCE(connectionId, ''),
-	       COALESCE(apiKey, ''), COALESCE(endpoint, ''), COALESCE(promptTokens, 0),
+	       COALESCE(apiKey, ''), COALESCE(clientKey, ''), COALESCE(endpoint, ''), COALESCE(promptTokens, 0),
 	       COALESCE(completionTokens, 0), COALESCE(cost, 0.0), COALESCE(status, 'ok'), COALESCE(tokens, '{}')
 		FROM usageHistory`
 
@@ -35,6 +35,37 @@ const (
 		LIMIT ?
 	`
 )
+
+// DailyAccountKey composes the byAccount bucket key of a daily aggregate.
+//
+// The grain is connection + model + provider, the same one the raw path folds
+// on: an account that serves two models is two buckets, so the day keeps both
+// models instead of letting the first one win for the whole day.
+//
+// The connection id leads the key so a reader can recover it from the key
+// alone, and the legacy key (the connection id on its own) stays readable:
+// SplitDailyAccountKey tells the two shapes apart.
+func DailyAccountKey(connectionID, model, provider string) string {
+	return connectionID + "|" + model + "|" + provider
+}
+
+// SplitDailyAccountKey reads a byAccount bucket key back into its parts.
+//
+// A legacy key is the connection id on its own; it yields the connection id
+// and empty model/provider, and the caller then reads those from the entry's
+// own fields. A new key carries all three, in the order DailyAccountKey
+// wrote them.
+func SplitDailyAccountKey(key string) (connectionID, model, provider string) {
+	parts := strings.SplitN(key, "|", 3)
+	connectionID = parts[0]
+	if len(parts) > 1 {
+		model = parts[1]
+	}
+	if len(parts) > 2 {
+		provider = parts[2]
+	}
+	return connectionID, model, provider
+}
 
 // GetUsageDaily returns the daily usage JSON data for a given date key.
 func (r *Repo) GetUsageDaily(dateKey string) (string, error) {
@@ -237,12 +268,19 @@ func (r *Repo) FoldUsageDaily(dateKey string, fold func(existing string) (string
 }
 
 // UsageHistoryRow represents a record from the usageHistory table.
+//
+// APIKey is the UPSTREAM provider credential, masked. ClientKey is the
+// AxonRouter API key the CALLER presented, also masked (#365). The two are
+// different things: the per-key usage breakdown groups on ClientKey, because
+// "usage by API key" means the gateway's own key, not the backend account's
+// credential.
 type UsageHistoryRow struct {
 	Timestamp        string
 	Provider         string
 	Model            string
 	ConnectionID     string
 	APIKey           string
+	ClientKey        string
 	Endpoint         string
 	PromptTokens     int
 	CompletionTokens int
@@ -589,7 +627,7 @@ func (r *Repo) GetUsageHistorySince(cutoff string) ([]UsageHistoryRow, error) {
 		var row UsageHistoryRow
 		if err := rows.Scan(
 			&row.Timestamp, &row.Provider, &row.Model, &row.ConnectionID,
-			&row.APIKey, &row.Endpoint, &row.PromptTokens, &row.CompletionTokens,
+			&row.APIKey, &row.ClientKey, &row.Endpoint, &row.PromptTokens, &row.CompletionTokens,
 			&row.Cost, &row.Status, &row.Tokens,
 		); err != nil {
 			return nil, fmt.Errorf("scan usageHistory since %s: %w", cutoff, err)
@@ -654,7 +692,7 @@ func (r *Repo) GetUsageHistoryBetween(since, until string) ([]UsageHistoryRow, e
 	for rows.Next() {
 		var row UsageHistoryRow
 		if err := rows.Scan(&row.Timestamp, &row.Provider, &row.Model, &row.ConnectionID,
-			&row.APIKey, &row.Endpoint, &row.PromptTokens, &row.CompletionTokens,
+			&row.APIKey, &row.ClientKey, &row.Endpoint, &row.PromptTokens, &row.CompletionTokens,
 			&row.Cost, &row.Status, &row.Tokens); err != nil {
 			return nil, fmt.Errorf("scan usageHistory between %s and %s: %w", since, until, err)
 		}
@@ -679,7 +717,7 @@ func (r *Repo) GetRecentUsageHistory(limit int) ([]UsageHistoryRow, error) {
 		var row UsageHistoryRow
 		if err := rows.Scan(
 			&row.Timestamp, &row.Provider, &row.Model, &row.ConnectionID,
-			&row.APIKey, &row.Endpoint, &row.PromptTokens, &row.CompletionTokens,
+			&row.APIKey, &row.ClientKey, &row.Endpoint, &row.PromptTokens, &row.CompletionTokens,
 			&row.Cost, &row.Status, &row.Tokens,
 		); err != nil {
 			return nil, fmt.Errorf("scan recent usageHistory: %w", err)
