@@ -200,17 +200,33 @@ func qualifiedProviderConnectionColumns() string {
 // creditDescOrder renders the ORDER BY fragment that ranks accounts by
 // their stored credits balance, richest first.
 //
-// The balance lives in minimaxClaimState, which is a ledger keyed by
-// connection id — one row per connection, not per provider, so the
-// join is a plain LEFT JOIN on the connection id. The LEFT JOIN is what
-// keeps every account in the page: an account whose balance has never
-// been read has no ledger row at all, and an INNER JOIN would silently
-// drop it from the list.
+// The balance lives in two places, and the split is why the order was
+// wrong for almost every account:
+//
+//   - minimaxBalanceState is the snapshot the auto-claim sweep refreshes
+//     for every active MiniMax account, and the table the video lane
+//     ranks by. It is populated for the whole fleet.
+//   - minimaxClaimState.creditBalance is the ledger column the quota
+//     page reads. It was written only by a dashboard quota read, so it
+//     was NULL for every account nobody had opened the quota page for.
+//
+// Both are keyed by connection id — one row per connection, not per
+// provider — so the joins are plain LEFT JOINs on the connection id. The
+// LEFT JOIN is what keeps every account in the page: an account with
+// neither row must not be dropped from the list.
+//
+// The snapshot join projects only the two columns it is joined for.
+// minimaxBalanceState carries a provider column of its own, and joining
+// the table whole makes the statement's unqualified provider reference
+// (the provider filter, the search clause) ambiguous between the two
+// tables — the database rejects that with "column reference provider is
+// ambiguous". The projection keeps the second table from carrying a
+// competing column into the statement's namespace.
 //
 // NULLS LAST is the ordering rule that matters: an unknown balance is
 // not a zero balance. A never-read account sorts after every account
-// with a known balance, rather than tying with the genuinely broke
-// ones at the bottom.
+// with a known balance, rather than tying with the genuinely broke ones
+// at the bottom.
 //
 // The fragment is applied before the provider/priority order, so it
 // decides the page's membership; the established order stays as the
@@ -220,12 +236,25 @@ func creditDescOrder(provider string) string {
 	if provider == "" || !creditSortProviders[provider] {
 		return ""
 	}
-	return " LEFT JOIN minimaxClaimState mcs ON mcs.connectionId = providerConnections.id"
+	return " LEFT JOIN minimaxClaimState mcs ON mcs.connectionId = providerConnections.id" +
+		" LEFT JOIN (SELECT connectionId, balance FROM minimaxBalanceState) mbs" +
+		" ON mbs.connectionId = providerConnections.id"
 }
 
-// creditDescOrderBy is the ordering expression paired with the join
-// above. NULLS LAST puts unknown balances after every known one.
-const creditDescOrderBy = "mcs.creditBalance DESC NULLS LAST"
+// creditDescOrderBy is the ordering expression paired with the joins
+// above.
+//
+// The snapshot is read first: it is the store the sweep keeps fresh for
+// every account, so it is the one that knows the balance of an account
+// nobody opened the quota page for. The ledger column is the fallback
+// for an account the sweep has not reached, so a balance read from the
+// dashboard still counts.
+//
+// COALESCE is what makes the two stores one number: an account with a
+// snapshot uses the snapshot's amount, an account with only a ledger
+// value uses that, and an account with neither stays NULL — which
+// NULLS LAST puts after every known balance.
+const creditDescOrderBy = "COALESCE(mbs.balance, mcs.creditBalance) DESC NULLS LAST"
 
 func (r *Repo) countClientUsage(ctx context.Context, f ClientUsagePageFilter, level int) (int, error) {
 	where, args := clientUsageWhere(f, level)

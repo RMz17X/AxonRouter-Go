@@ -25,8 +25,13 @@ func TestClientUsagePageCreditDescOrdering(t *testing.T) {
 
 	// The credits ledger is an AxonRouter-only table the boot creates
 	// separately from the core schema, so the test provisions it here.
+	// The balance snapshot table comes with it: the credit order reads
+	// the snapshot first and the ledger as its fallback.
 	if err := db.EnsureMinimaxClaimStateTable(repo.RawDB()); err != nil {
 		t.Fatalf("EnsureMinimaxClaimStateTable: %v", err)
+	}
+	if err := db.EnsureMiniMaxBalanceStateTable(repo.RawDB()); err != nil {
+		t.Fatalf("EnsureMiniMaxBalanceStateTable: %v", err)
 	}
 
 	// More accounts than the page holds, so a page-1 result that starts
@@ -135,6 +140,9 @@ func TestClientUsagePageCreditDescLeavesOtherProvidersAlone(t *testing.T) {
 
 	if err := db.EnsureMinimaxClaimStateTable(repo.RawDB()); err != nil {
 		t.Fatalf("EnsureMinimaxClaimStateTable: %v", err)
+	}
+	if err := db.EnsureMiniMaxBalanceStateTable(repo.RawDB()); err != nil {
+		t.Fatalf("EnsureMiniMaxBalanceStateTable: %v", err)
 	}
 
 	for _, id := range []string{"plain-a", "plain-b", "plain-c"} {
