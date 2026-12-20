@@ -589,6 +589,60 @@ func IsUnsupportedMediaError(statusCode int, body []byte) bool {
 	return false
 }
 
+// IsUpstreamMethodNotAllowed reports whether an upstream answered 405 with
+// something that is NOT a JSON API error — an HTML edge error page, a
+// plain-text gateway notice — which makes the failure a fact about that
+// account's route rather than a verdict on the request.
+//
+// The distinction matters because the two readings need opposite handling.
+// A 405 carrying a JSON API error is a client-shaped refusal: the request
+// asked for something the endpoint does not offer, and every account would
+// answer the same way. A 405 carrying an HTML page is an edge answering
+// from the wrong route — the MiniMax Code case measured live on
+// 2026-12-20 returned `<!doctypehtml>…errors.aliyun.com…` for one account
+// while a plain chat completion to the same model answered 200 seconds
+// later. That account is unusable for now; the request is fine.
+//
+// So the HTML form is classified as a retryable account failure (rotate to
+// the next candidate, cool this one down), and the JSON form is left
+// exactly as it was (request-scoped, no cooldown).
+func IsUpstreamMethodNotAllowed(statusCode int, body []byte) bool {
+	if statusCode != http.StatusMethodNotAllowed {
+		return false
+	}
+	return looksLikeHTMLPage(body)
+}
+
+// looksLikeHTMLPage reports whether a body is an HTML document rather than
+// an API payload.
+//
+// The check is deliberately loose: the edge pages in the wild arrive with
+// mangled markup (`<!doctypehtml>` with the space eaten), with the document
+// truncated by the read limit, and with the content-type header claiming
+// text/html or nothing at all. What is reliably true is that the body
+// carries HTML tag syntax and no JSON object.
+func looksLikeHTMLPage(body []byte) bool {
+	if len(body) == 0 {
+		return false
+	}
+	trimmed := strings.TrimSpace(string(body))
+	if trimmed == "" {
+		return false
+	}
+	// A JSON body is never an HTML page, whatever the content-type header
+	// claims. This is what keeps the genuine API refusals out.
+	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		return false
+	}
+	lower := strings.ToLower(trimmed)
+	for _, marker := range []string{"<!doctype html", "<!doctypehtml", "<html", "<head", "<body", "<title"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 // GetQuotaCooldown calculates exponential backoff cooldown for rate limits.
 // Level 0 → 2s, Level 1 → 2s, Level 2 → 4s, Level 3 → 8s, ... capped at MaxMs.
 func GetQuotaCooldown(backoffLevel int) int {
@@ -669,7 +723,32 @@ func ClassifyErrorWithPolicyAndBody(statusCode int, errorText string, body []byt
 	if strings.EqualFold(ResolveAlias(provider), "free-pi") {
 		return ClassifyErrorWithBody(statusCode, errorText, body, backoffLevel, provider)
 	}
+	// A 405 that is not a JSON API error is an account-level failure: the
+	// upstream answered from the wrong route with an HTML error page, so the
+	// request is fine and this account is not. It is classified before the
+	// policy rules and before the request-scoped 4xx rule below, because both
+	// of those read a 405 as a verdict on the request and would leave the
+	// account in the rotation with nothing written about it.
+	if IsUpstreamMethodNotAllowed(statusCode, body) {
+		return classifyMethodNotAllowed(statusCode, backoffLevel)
+	}
 	return ClassifyErrorWithPolicy(statusCode, errorText, backoffLevel, provider, policy)
+}
+
+// classifyMethodNotAllowed classifies the 405-HTML class: a retryable
+// account failure with a transient cooldown.
+//
+// The cooldown is the transient class cooldown (the same one an unmatched
+// transient error gets), not the rate-limit backoff: the 405 carries no
+// window to learn from, so there is nothing to escalate on. The backoff
+// level still advances, so an account that keeps answering 405 cools down
+// for longer each time instead of being re-picked every 30 seconds.
+func classifyMethodNotAllowed(statusCode int, backoffLevel int) ErrorClassification {
+	return ErrorClassification{
+		ShouldFallback:  true,
+		CooldownMs:      TransientCooldownMs,
+		NewBackoffLevel: min(backoffLevel+1, BackoffConfig.MaxLevel),
+	}
 }
 
 // ClassifyErrorWithPolicy classifies an error checking custom provider policy rules first.
