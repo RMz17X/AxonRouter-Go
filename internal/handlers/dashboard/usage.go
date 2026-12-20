@@ -457,9 +457,20 @@ func applyMiniMaxClaimedCreditsFallback(repo *db.Repo, connID string, quotas map
 }
 
 // rememberMiniMaxBalance writes the credits row the quota read just produced
-// into the snapshot table the video lane ranks by. Best-effort: a failed
-// write leaves the previous snapshot in place and never fails the dashboard
+// into the snapshot table the video lane ranks by, and into the claim-state
+// ledger the quota page's richest-first order reads. Best-effort: a failed
+// write leaves the previous value in place and never fails the dashboard
 // read that already has its answer.
+//
+// The two stores are written from the same read on purpose. The sweep
+// refreshes every active MiniMax account's balance, but it only reached the
+// snapshot table — so the quota page's order, which read the ledger, ranked
+// almost every account as unknown even though the sweep knew the balance.
+// Writing both here makes the sweep's knowledge reach the quota page.
+//
+// The ledger write goes through RecordMiniMaxCreditBalance, which touches
+// only the balance columns: the check-in ledger's claim date, streak day and
+// points stay exactly as they were.
 func rememberMiniMaxBalance(repo *db.Repo, conn *models.ProviderConnection, res usageResult) {
 	if repo == nil || conn == nil {
 		return
@@ -474,5 +485,24 @@ func rememberMiniMaxBalance(repo *db.Repo, conn *models.ProviderConnection, res 
 	balance := int64(usageNum(credits["total"], 0))
 	if err := repo.UpdateMiniMaxBalance(conn.ID, conn.Provider, balance, res.plan); err != nil {
 		log.Warn("usage", "minimax balance snapshot not stored", "conn", conn.ID, "error", err)
+	}
+	// The ledger holds the amount the quota page displays, not the raw
+	// read. An account whose live balance reads zero but which earned
+	// check-in points displays those points, so the ledger must hold the
+	// points too: writing the raw zero would store a zero where the page
+	// shows the claimed points, and the ranking would call a solvent
+	// account broke.
+	//
+	// This is the same contract recordMiniMaxCreditBalance applies on
+	// the dashboard read path, so the two writers cannot disagree about
+	// what an account's balance is.
+	shown := balance
+	if shown <= 0 {
+		if pts := repo.GetMinimaxClaimPoints(conn.ID); pts > 0 {
+			shown = int64(pts)
+		}
+	}
+	if err := repo.RecordMiniMaxCreditBalance(conn.ID, float64(shown)); err != nil {
+		log.Warn("usage", "minimax credit balance not stored", "conn", conn.ID, "error", err)
 	}
 }

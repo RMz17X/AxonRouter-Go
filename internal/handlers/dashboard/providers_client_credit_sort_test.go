@@ -23,6 +23,9 @@ func TestProvidersClientCreditSort(t *testing.T) {
 	if err := db.EnsureMinimaxClaimStateTable(repo.RawDB()); err != nil {
 		t.Fatalf("EnsureMinimaxClaimStateTable: %v", err)
 	}
+	if err := db.EnsureMiniMaxBalanceStateTable(repo.RawDB()); err != nil {
+		t.Fatalf("EnsureMiniMaxBalanceStateTable: %v", err)
+	}
 	h := &DashboardHandler{Repo: repo}
 
 	// The seed order sets the priorities: the first row seeded has the
