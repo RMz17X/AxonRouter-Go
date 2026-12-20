@@ -382,7 +382,7 @@ func (h *ChatHandler) handleAccountFallback(
 		if slices.Contains(excludeIDs, c.ID) {
 			continue
 		}
-		connObj, connData, err := h.getBestConnectionWithContext(ctx, provider, c.ID, nil, model, excludedPools)
+		connObj, connData, err := h.getBestConnectionWithContext(ctx, provider, c.ID, excludeIDs, model, excludedPools)
 		if err != nil || connObj == nil {
 			if lastErr == nil && err != nil {
 				lastErr = err
@@ -587,7 +587,7 @@ func (h *ChatHandler) handleAccountFallback(
 		if isClientCanceled(ctx, lastErr) {
 			return clientClosedError()
 		}
-		if errors.As(lastErr, &ue) && providers.RetryableStatusCodes[ue.StatusCode] {
+		if errors.As(lastErr, &ue) && (providers.RetryableStatusCodes[ue.StatusCode] || providers.IsUpstreamMethodNotAllowed(ue.StatusCode, ue.Body)) {
 			if handlerutil.IsProbeContext(ctx) {
 				excludeIDs = append(excludeIDs, connObj.ID)
 				continue
