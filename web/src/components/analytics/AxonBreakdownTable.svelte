@@ -156,7 +156,13 @@
 
   const groups = $derived.by((): Group[] => {
     const sourceMap = sourceMapOf(statsDim, stats)
-    const previousMap = sourceMapOf(statsDim, stats.previous ?? {})
+    // The comparison is absent for the unbounded `all` period (the server has
+    // no predecessor to compare against) and for a payload that did not ask
+    // for one. Without a previous period there is no baseline, so no group
+    // gets a delta and no group gets an anomaly badge — "new" against an
+    // absent baseline would flag every group at once, which says nothing.
+    const previousPayload = stats.previous
+    const previousMap = previousPayload ? sourceMapOf(statsDim, previousPayload) : undefined
     const byGroup = new Map<string, Group>()
     for (const [key, item] of Object.entries(sourceMap || {})) {
       const gk = groupKeyOf(statsDim, key, item)
@@ -209,7 +215,9 @@
       }
       // The delta and the anomaly flag are decided on the total the mode
       // shows: tokens in token mode, cost in cost mode for the delta, tokens
-      // for the flag in both.
+      // for the flag in both. With no previous period there is nothing to
+      // compare against, so both stay empty.
+      if (!previousPayload) continue
       const currentTotal = mode === 'tokens' ? group.promptTokens + group.completionTokens : group.cost
       const previousTotal = mode === 'tokens' ? group.previousTokens : group.previousCost
       group.deltaText = formatDelta(deltaPct(currentTotal, previousTotal))

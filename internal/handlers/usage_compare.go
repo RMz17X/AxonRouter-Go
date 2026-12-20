@@ -106,8 +106,14 @@ type comparisonWindowEntry struct {
 	agg *rawAggregate
 	// start and end are the window's bounds at the time of the last fold:
 	// start exclusive, end inclusive.
-	start     string
-	end       string
+	start string
+	end   string
+	// watermark is the newest timestamp in usageHistory at the time of the
+	// last fold. It is the same backwards-movement signal the sliding cache
+	// watches: a watermark that moved backwards means the history was
+	// truncated, restored or replaced, so the cached totals may describe rows
+	// that no longer exist.
+	watermark string
 	fetchedAt time.Time
 }
 
@@ -133,6 +139,18 @@ func (c *comparisonWindowCache) get(repo *db.Repo, key, start, end string, now t
 		return c.rebuild(repo, key, start, end, now)
 	}
 
+	// The newest row in the whole table moved backwards, which no append-only
+	// writer produces: the history was truncated, restored or replaced, so the
+	// cached fold may describe rows that no longer exist. The same signal the
+	// sliding cache watches, watched here for the same reason.
+	watermark, err := repo.GetUsageHistoryWatermark()
+	if err != nil {
+		return nil, err
+	}
+	if watermark < entry.watermark {
+		return c.rebuild(repo, key, start, end, now)
+	}
+
 	// The window slid forward: the rows that aged out of the front leave, and
 	// the rows that entered at the back arrive.
 	if start > entry.start {
@@ -152,6 +170,7 @@ func (c *comparisonWindowCache) get(repo *db.Repo, key, start, end string, now t
 	}
 	entry.start = start
 	entry.end = end
+	entry.watermark = watermark
 	entry.fetchedAt = now
 	return snapshotOf(entry.agg), nil
 }
@@ -159,6 +178,14 @@ func (c *comparisonWindowCache) get(repo *db.Repo, key, start, end string, now t
 // rebuild folds the whole window and installs it as the entry. The caller must
 // hold c.mu.
 func (c *comparisonWindowCache) rebuild(repo *db.Repo, key, start, end string, now time.Time) (*rawAggregate, error) {
+	// The watermark is read before the rows, for the same reason the sliding
+	// cache reads it first: a row written between the two reads is newer than
+	// the watermark, so the next delta re-reads it and nothing is silently
+	// dropped.
+	watermark, err := repo.GetUsageHistoryWatermark()
+	if err != nil {
+		return nil, err
+	}
 	rows, err := repo.GetUsageHistoryBetween(start, end)
 	if err != nil {
 		return nil, err
@@ -168,7 +195,13 @@ func (c *comparisonWindowCache) rebuild(repo *db.Repo, key, start, end string, n
 	for _, row := range rows {
 		agg.foldRow(row)
 	}
-	c.entries[key] = &comparisonWindowEntry{agg: agg, start: start, end: end, fetchedAt: now}
+	c.entries[key] = &comparisonWindowEntry{
+		agg:       agg,
+		start:     start,
+		end:       end,
+		watermark: watermark,
+		fetchedAt: now,
+	}
 	return snapshotOf(agg), nil
 }
 
@@ -228,11 +261,17 @@ func buildComparison(
 		if err != nil {
 			return nil, err
 		}
-		var previousRows []string
-		if len(rows) > cw.days {
-			for _, row := range rows[cw.days:] {
-				previousRows = append(previousRows, row.Data)
-			}
+		// A daily window's length IS its row count, so a predecessor with
+		// fewer rows is a shorter period, not an equal one: comparing seven
+		// days against the three days that happen to be on record would
+		// report a +133% spike that never happened. When the predecessor is
+		// not a full window, there is no comparison to report.
+		if len(rows) < 2*cw.days {
+			return nil, nil
+		}
+		previousRows := make([]string, 0, cw.days)
+		for _, row := range rows[cw.days:] {
+			previousRows = append(previousRows, row.Data)
 		}
 		applyDailyRows(&prev, previousRows, views, nodeNameMap, connMap, keyNames, resolveConnMap)
 	} else {
@@ -286,6 +325,11 @@ const detailTimestampLayout = "2006-01-02T15:04:05.000Z"
 // the difference of two counts: everything since the window opened minus
 // everything since it closed. Both reads see the same snapshot, so the
 // difference is exact.
+//
+// The difference can be negative in one case: a request that failed BEFORE
+// the window opened and succeeded inside it is counted in the "since the
+// window closed" read but not in the "since the window opened" one. Such a
+// request is not this window's failure, so a negative count reads as none.
 func errorCountBetween(start, end string) int {
 	from, err := detailstore.ErrorCountSince(start)
 	if err != nil {
@@ -295,7 +339,10 @@ func errorCountBetween(start, end string) int {
 	if err != nil {
 		return 0
 	}
-	return from - until
+	if diff := from - until; diff > 0 {
+		return diff
+	}
+	return 0
 }
 
 // errorCountByProviderBetween counts the failed requests inside a bounded

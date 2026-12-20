@@ -206,9 +206,9 @@ func TestUsageStats_Compare7dWindow(t *testing.T) {
 	repo := setupCompareEnv(t)
 	now := time.Now()
 
-	// Nine daily rows: the seven newest are the current window, the two
+	// Fourteen daily rows: the seven newest are the current window, the seven
 	// before them are the comparison.
-	for day := 0; day < 9; day++ {
+	for day := 0; day < 14; day++ {
 		seedDaily(t, repo, now.AddDate(0, 0, -day), (day+1)*10, 0)
 	}
 
@@ -220,12 +220,32 @@ func TestUsageStats_Compare7dWindow(t *testing.T) {
 	if resp.TotalPromptTokens != 280 {
 		t.Fatalf("totalPromptTokens = %d, want 280 (the current 7 days)", resp.TotalPromptTokens)
 	}
-	// The comparison holds the rows of days 7 and 8: 80+90.
-	if resp.Previous.TotalPromptTokens != 170 {
-		t.Fatalf("previous.totalPromptTokens = %d, want 170 (the 7 days before)", resp.Previous.TotalPromptTokens)
+	// The comparison holds the rows of days 7..13: 80+90+...+140.
+	if resp.Previous.TotalPromptTokens != 770 {
+		t.Fatalf("previous.totalPromptTokens = %d, want 770 (the 7 days before)", resp.Previous.TotalPromptTokens)
 	}
-	if resp.Previous.TotalRequests != 2 {
-		t.Fatalf("previous.totalRequests = %d, want 2", resp.Previous.TotalRequests)
+	if resp.Previous.TotalRequests != 7 {
+		t.Fatalf("previous.totalRequests = %d, want 7", resp.Previous.TotalRequests)
+	}
+}
+
+// A daily window whose predecessor is shorter than the window itself has no
+// equal-length period to compare against. Comparing seven days against the
+// three days that happen to be on record would report a +133% spike that
+// never happened, so the comparison is left out.
+func TestUsageStats_Compare7dOmitsShortPredecessor(t *testing.T) {
+	repo := setupCompareEnv(t)
+	now := time.Now()
+
+	// Only three daily rows: the current 7-day window is short, and there is
+	// no full seven-day predecessor behind it.
+	for day := 0; day < 3; day++ {
+		seedDaily(t, repo, now.AddDate(0, 0, -day), (day+1)*10, 0)
+	}
+
+	resp := statsWithCompare(t, repo, "period=7d&compare=previous&views=provider")
+	if resp.Previous != nil {
+		t.Fatalf("previous = %+v, want nil when the predecessor is shorter than the window", resp.Previous)
 	}
 }
 
