@@ -13,6 +13,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"axonrouter/proxy/internal/db"
+	"axonrouter/proxy/internal/log"
 )
 
 // MiniMax Code account usage — credits balance, plan tier, and M Plan rate
@@ -62,6 +67,11 @@ func accountRefused(err error) bool { return errors.Is(err, errMiniMaxCodeRefuse
 // fetchMiniMaxCodeUsage reads credits, plan and M Plan windows for one
 // connection, returning the normalized {plan, quotas} shape the dashboard
 // parser consumes.
+//
+// The context may carry a credit-balance recorder (see withMiniMaxCreditRecorder):
+// when it does, the balance this read produced is stored against the
+// connection, so the quota page can rank the accounts by it. A context
+// without one simply does not persist anything — the read still answers.
 func fetchMiniMaxCodeUsage(ctx context.Context, provider, accessToken, userID string) usageResult {
 	site, ok := miniMaxCodeSites[provider]
 	if !ok || strings.TrimSpace(accessToken) == "" {
@@ -131,6 +141,13 @@ func fetchMiniMaxCodeUsage(ctx context.Context, provider, accessToken, userID st
 		}
 	}
 
+	// The credits row the read just produced is the balance to store: it
+	// is the amount the quota page displays, whether it came from the
+	// account's own balance or from the claimed check-in points. A read
+	// that produced no credits row stores nothing — an unknown balance
+	// must stay unknown rather than become a stored zero.
+	recordMiniMaxCreditBalance(ctx, provider, quotas)
+
 	result := usageResult{
 		plan:   miniMaxCodePlanLabel(plan.hasTokenPlan, plan.tier),
 		quotas: quotas,
@@ -143,7 +160,119 @@ func fetchMiniMaxCodeUsage(ctx context.Context, provider, accessToken, userID st
 	return result
 }
 
-// MiniMaxBalance reads one connection's credits balance and plan. It is the
+// miniMaxCreditTarget is where a MiniMax balance is stored: the
+// repository that owns the ledger, and the connection the balance
+// belongs to.
+type miniMaxCreditTarget struct {
+	repo         *db.Repo
+	connectionID string
+}
+
+// miniMaxCreditTargetKey is the context key an explicit target rides on.
+type miniMaxCreditTargetKey struct{}
+
+// withMiniMaxCreditTarget attaches a storage target to the context, so a
+// MiniMax read stores the balance it observes for that connection.
+func withMiniMaxCreditTarget(ctx context.Context, repo *db.Repo, connectionID string) context.Context {
+	if repo == nil || connectionID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, miniMaxCreditTargetKey{}, &miniMaxCreditTarget{
+		repo:         repo,
+		connectionID: connectionID,
+	})
+}
+
+// miniMaxCreditTargetOf resolves where the balance this read observed
+// has to be stored.
+//
+// The read happens deep in the provider dispatch, which has no
+// repository and no connection id of its own, so the target is resolved
+// from the request the read runs under:
+//
+//   - an explicit target on the context wins (the callers that know
+//     both the repository and the connection);
+//   - otherwise the connection id comes from the route
+//     (/api/usage/{connectionId}) and the repository from the
+//     process-wide database handle — the same handle the dashboard's
+//     own repository wraps.
+//
+// A context that yields neither stores nothing: an unreadable target
+// must never turn into a stored zero.
+func miniMaxCreditTargetOf(ctx context.Context) *miniMaxCreditTarget {
+	if ctx == nil {
+		return nil
+	}
+	if t, _ := ctx.Value(miniMaxCreditTargetKey{}).(*miniMaxCreditTarget); t != nil {
+		return t
+	}
+	connectionID := chi.URLParamFromCtx(ctx, "connectionId")
+	if connectionID == "" {
+		return nil
+	}
+	repo := miniMaxCreditRepo()
+	if repo == nil {
+		return nil
+	}
+	return &miniMaxCreditTarget{repo: repo, connectionID: connectionID}
+}
+
+// miniMaxCreditRepo resolves the repository that owns the balance
+// ledger. The handle is the process-wide database connection — the very
+// handle the dashboard's own repository wraps — so this is the same
+// ledger, not a second one.
+//
+// It is resolved per call rather than cached: the process-wide handle is
+// swapped in tests, and a cached repository would keep pointing at the
+// closed one. The resolution is a mutex-guarded pointer read, which
+// costs nothing next to the upstream call it accompanies.
+func miniMaxCreditRepo() *db.Repo {
+	conn, err := db.GetConnection()
+	if err != nil || conn == nil {
+		return nil
+	}
+	return db.NewRepo(conn)
+}
+
+// recordMiniMaxCreditBalance stores the balance the read observed for
+// the connection the context is bound to.
+//
+// The stored amount is the one the quota page will show. The dashboard
+// applies its claimed-credits fallback after this read — an account
+// whose live balance reads zero but which earned check-in points
+// displays those points — so the fallback is applied to a COPY of the
+// rows here, and the copy's credits row is what gets stored. The rows
+// this function returns are left exactly as they are.
+//
+// Best-effort, like the rest of the quota read: a failed write leaves
+// the previous balance in place and never fails the read that already
+// has its answer. A read that produced no credits row at all stores
+// nothing — an unknown balance must stay unknown rather than become a
+// stored zero.
+func recordMiniMaxCreditBalance(ctx context.Context, provider string, quotas map[string]any) {
+	target := miniMaxCreditTargetOf(ctx)
+	if target == nil || target.repo == nil {
+		return
+	}
+	if provider != "minimax-code" && provider != "minimax-code-global" {
+		return
+	}
+	shown := make(map[string]any, len(quotas))
+	for k, v := range quotas {
+		shown[k] = v
+	}
+	applyMiniMaxClaimedCreditsFallback(target.repo, target.connectionID, shown)
+	credits, ok := shown["Credits"].(map[string]any)
+	if !ok {
+		return
+	}
+	balance := usageNum(credits["total"], 0)
+	if err := target.repo.RecordMiniMaxCreditBalance(target.connectionID, balance); err != nil {
+		log.Warn("usage", "minimax credit balance not stored", "conn", target.connectionID, "error", err)
+	}
+}
+
+// miniMaxBalance reads one connection's credits balance and plan. It is the
 // seam the media lane uses to refresh the snapshot after a paid video or
 // image request. Media cannot import this package (dashboard imports media),
 // so the router injects this function into the media handler.

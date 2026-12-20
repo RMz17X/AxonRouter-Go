@@ -885,6 +885,11 @@
     return conn.name?.trim() || conn.email?.trim() || conn.displayName?.trim() || null
   }
   // ─── Data loading ──────────────────────────────────────────────────────────
+  // The MiniMax Code accounts are ranked by their stored credits balance
+  // server-side, so the page leads with the accounts that can still pay
+  // instead of the first twenty of thousands by priority. The in-page
+  // sort stays as the live refinement on top of that order.
+  const CREDIT_SORT_PROVIDERS = ['minimax-code', 'minimax-code-global']
   async function fetchConnections(targetPage = page): Promise<ProviderConnection[]> {
     try {
       const params = new URLSearchParams({
@@ -893,6 +898,9 @@
         accountStatus: accountFilter,
         sort: 'priority',
       })
+      if (CREDIT_SORT_PROVIDERS.includes(providerFilter)) {
+        params.set('sort', 'credit-desc')
+      }
       if (providerFilter !== 'all') {
         params.set('provider', providerFilter)
       }

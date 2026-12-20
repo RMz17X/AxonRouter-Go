@@ -19,8 +19,31 @@ type ClientUsagePageFilter struct {
 	Search        string   // raw search text; "" = no search filter
 	Supported     []string // usage-supported providers (the eligibility list)
 	APIKey        []string // providers also eligible with an API key
+	Sort          string   // "" | "priority" | "provider" | "credit-desc"
 	Page          int
 	PageSize      int
+}
+
+// SortCreditDesc is the sort mode that ranks MiniMax Code accounts by
+// their stored credits balance, richest first. It is honoured only for
+// the two MiniMax Code providers (see creditDescOrder); every other
+// provider keeps the established provider/priority order.
+const SortCreditDesc = "credit-desc"
+
+// creditSortProviders are the providers whose quota rows carry a stored
+// credits balance. The sort is meaningless for every other provider, so
+// the mode is ignored there rather than half-applied.
+var creditSortProviders = map[string]bool{
+	"minimax-code":        true,
+	"minimax-code-global": true,
+}
+
+// CreditSortProvider reports whether the credit-desc sort mode applies
+// to a provider. The handler asks before it puts the mode in the
+// filter, so a caller that asks for the mode on any other provider
+// keeps the established order.
+func CreditSortProvider(provider string) bool {
+	return creditSortProviders[provider]
 }
 
 // ClientUsagePage is one filtered page plus the counts at each filter
@@ -161,6 +184,49 @@ func providerOrderCase(providers []string, args *[]any) string {
 	return sb.String()
 }
 
+// qualifiedProviderConnectionColumns is providerConnectionColumns with
+// every column bound to providerConnections. It is what the credit sort
+// path selects: the join to minimaxClaimState adds a second table that
+// carries its own updatedAt, and an unqualified column list would be
+// ambiguous.
+func qualifiedProviderConnectionColumns() string {
+	parts := strings.Split(providerConnectionColumns, ", ")
+	for i, p := range parts {
+		parts[i] = "providerConnections." + p
+	}
+	return strings.Join(parts, ", ")
+}
+
+// creditDescOrder renders the ORDER BY fragment that ranks accounts by
+// their stored credits balance, richest first.
+//
+// The balance lives in minimaxClaimState, which is a ledger keyed by
+// connection id — one row per connection, not per provider, so the
+// join is a plain LEFT JOIN on the connection id. The LEFT JOIN is what
+// keeps every account in the page: an account whose balance has never
+// been read has no ledger row at all, and an INNER JOIN would silently
+// drop it from the list.
+//
+// NULLS LAST is the ordering rule that matters: an unknown balance is
+// not a zero balance. A never-read account sorts after every account
+// with a known balance, rather than tying with the genuinely broke
+// ones at the bottom.
+//
+// The fragment is applied before the provider/priority order, so it
+// decides the page's membership; the established order stays as the
+// tiebreak among equal balances, which keeps the page boundaries
+// stable.
+func creditDescOrder(provider string) string {
+	if provider == "" || !creditSortProviders[provider] {
+		return ""
+	}
+	return " LEFT JOIN minimaxClaimState mcs ON mcs.connectionId = providerConnections.id"
+}
+
+// creditDescOrderBy is the ordering expression paired with the join
+// above. NULLS LAST puts unknown balances after every known one.
+const creditDescOrderBy = "mcs.creditBalance DESC NULLS LAST"
+
 func (r *Repo) countClientUsage(ctx context.Context, f ClientUsagePageFilter, level int) (int, error) {
 	where, args := clientUsageWhere(f, level)
 	var n int
@@ -219,8 +285,26 @@ func (r *Repo) GetClientUsagePage(ctx context.Context, f ClientUsagePageFilter) 
 
 	where, args := clientUsageWhere(f, 2)
 	order := providerOrderCase(f.Supported, &args)
-	query := "SELECT " + providerConnectionColumns + " FROM providerConnections" + where +
-		" ORDER BY " + order + ", provider, COALESCE(priority, 0), COALESCE(name, ''), id LIMIT ? OFFSET ?"
+	// The credit sort is a join plus one ordering expression ahead of the
+	// established provider/priority order, and only for the two MiniMax
+	// Code providers. Every other provider and every other sort mode
+	// renders the same statement as before, byte for byte.
+	join := ""
+	orderBy := order
+	columns := providerConnectionColumns
+	if f.Sort == SortCreditDesc {
+		if j := creditDescOrder(f.Provider); j != "" {
+			join = j
+			orderBy = creditDescOrderBy + ", " + order
+			// The join adds a second table to the statement, and both
+			// tables carry an updatedAt column. The column list is
+			// qualified for this path so the statement stays
+			// unambiguous; without the join the bare list is unchanged.
+			columns = qualifiedProviderConnectionColumns()
+		}
+	}
+	query := "SELECT " + columns + " FROM providerConnections" + join + where +
+		" ORDER BY " + orderBy + ", provider, COALESCE(priority, 0), COALESCE(name, ''), id LIMIT ? OFFSET ?"
 	args = append(args, f.PageSize, offset)
 	conns, err := r.listProviderConnectionsContext(ctx, query, args)
 	if err != nil {
