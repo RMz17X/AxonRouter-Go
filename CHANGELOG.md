@@ -1,5 +1,15 @@
 # Changelog
 
+## [v1.10.164] - 2026-12-22
+
+### Fixed
+- **Lebrel streaming turns now rotate past exhausted accounts.** A streamed
+  turn that met an empty account wrote the exhausted error in-band and
+  stopped, even though only the SSE preamble had reached the client. A
+  preamble-only failure now rotates on the same stream, parks the empty
+  account until the next 00:00 UTC, and ends with exactly one error frame
+  plus [DONE] only when the pool is truly exhausted (PR #142).
+
 ## [v1.10.163] - 2026-12-22
 
 ### Fixed
