@@ -46,7 +46,7 @@ var (
 		"all lebrel accounts are out of pictures",
 	}
 
-	// The bridge refused our credential: the bridge key does not match the
+	// The upstream refused our credential: the bridge key does not match the
 	// one the bridge was started with. The connection cannot serve until the
 	// operator re-keys it — nothing to lock, nothing to retry.
 	lebrelAuthMarkers = []string{
@@ -54,6 +54,25 @@ var (
 		"invalid api key",
 		"invalid bridge key",
 		"unauthorized",
+	}
+
+	// One account in the pool ran out of credit.
+	//
+	// The balance belongs to ONE account: the upstream answers
+	// "Insufficient credit balance to reserve this request" for the account
+	// that tried to spend, and the other accounts still have their balance.
+	// So the account is parked until the daily reset and the request
+	// rotates on — the pool CONNECTION is never disabled, because one
+	// account's empty balance says nothing about the connection's key.
+	//
+	// The generic spent-credential rules answer 402 and 401/403 credit text
+	// with DeactivateKey, which retires the whole connection over one
+	// account's balance. That is what this branch replaces.
+	lebrelCreditMarkers = []string{
+		"insufficient credit",
+		"insufficient balance",
+		"insufficient_quota",
+		"insufficient quota",
 	}
 
 	// The bridge could not sign any account in: the pool's sessions all
@@ -109,6 +128,26 @@ func classifyLebrel(statusCode int, lowerError, provider string) (ErrorClassific
 	// in already-lowercased text, but tests and future callers should not have
 	// to know that.
 	lowerError = strings.ToLower(lowerError)
+
+	// An account ran out of credit. The branch comes FIRST: the refusal
+	// arrives as 402 and as 403, and both statuses are claimed by a later
+	// branch — the 403 would be read as a dead session, and the generic
+	// spent-credential rules would retire the whole connection.
+	//
+	// The verdict parks the ACCOUNT until the daily reset and never retires
+	// the connection: the balance belongs to one account, and the other
+	// accounts in the pool still have theirs. The request rotates on.
+	for _, marker := range lebrelCreditMarkers {
+		if strings.Contains(lowerError, marker) {
+			return ErrorClassification{
+				ShouldFallback: true,
+				Exhausted:      true,
+				CooldownMs:     lebrelDailyResetCooldownMs(),
+				DeactivateKey:  false,
+				ModelScoped:    false,
+			}, true
+		}
+	}
 
 	// The upstream refused the REQUEST. Nothing is parked: the refusal says
 	// nothing about the model, the account or the credential, so a cooldown

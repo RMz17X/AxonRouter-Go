@@ -303,6 +303,75 @@ func TestUnopenableSealedBodyKeepsTheRawRefusal(t *testing.T) {
 	}
 }
 
+// A credit refusal is NOT a session refusal.
+//
+// The upstream answers an empty balance with 403 as often as with 402. Read
+// as a dead session, the lane signs in again, the account still has no
+// credit, and the second refusal marks the account dead — a permanent loss
+// for a balance that comes back at the daily reset.
+func TestLebrelCreditRefusalIsNotASessionRefusal(t *testing.T) {
+	refusal := `{"error":{"code":"insufficient_credit","message":"Insufficient credit balance to reserve this request"}}`
+	_, srv := newSealedErrorUpstream(t, http.StatusForbidden, refusal, false)
+	client := NewClient(WithBaseURL(srv.URL))
+	_, err := client.Chat(t.Context(), map[string]string{SessionCookieName: "the-session-value"},
+		[]Message{{Role: "user", Content: "hi"}}, "lebrel/glm-5.3-flash-uncensored", 16)
+	if err == nil {
+		t.Fatal("the refusal was not reported as an error")
+	}
+	if !errorsIs(err, ErrInsufficientCredit) {
+		t.Errorf("the refusal does not match ErrInsufficientCredit: %v", err)
+	}
+	if errorsIs(err, ErrSessionExpired) {
+		t.Errorf("a credit refusal was read as a session refusal: %v", err)
+	}
+}
+
+// A genuine session refusal is still a session refusal.
+//
+// The credit marker only wins where it is present: a refusal that says
+// nothing about the balance keeps the old reading, so the re-login path is
+// untouched.
+func TestLebrelGenuineSessionRefusalIsStillASessionRefusal(t *testing.T) {
+	refusal := `{"error":{"code":"session_expired","message":"session expired"}}`
+	_, srv := newSealedErrorUpstream(t, http.StatusForbidden, refusal, false)
+	client := NewClient(WithBaseURL(srv.URL))
+	_, err := client.Chat(t.Context(), map[string]string{SessionCookieName: "the-session-value"},
+		[]Message{{Role: "user", Content: "hi"}}, "lebrel/glm-5.3-flash-uncensored", 16)
+	if err == nil {
+		t.Fatal("the refusal was not reported as an error")
+	}
+	if !errorsIs(err, ErrSessionExpired) {
+		t.Errorf("the refusal does not match ErrSessionExpired: %v", err)
+	}
+	if errorsIs(err, ErrInsufficientCredit) {
+		t.Errorf("a session refusal was read as a credit refusal: %v", err)
+	}
+}
+
+// Every wording the upstream uses for an empty balance is a credit refusal.
+//
+// The status is not dependable, so the marker is the text — and all four
+// wordings have to be recognised.
+func TestLebrelCreditRefusalMarkersAreRecognised(t *testing.T) {
+	for _, marker := range []string{
+		"insufficient credit",
+		"insufficient balance",
+		"insufficient_quota",
+		"insufficient quota",
+	} {
+		t.Run(marker, func(t *testing.T) {
+			err := &UpstreamError{StatusCode: http.StatusPaymentRequired,
+				Message: "Insufficient " + marker}
+			if !errorsIs(err, ErrInsufficientCredit) {
+				t.Errorf("%q was not read as a credit refusal", marker)
+			}
+			if errorsIs(err, ErrSessionExpired) {
+				t.Errorf("%q was read as a session refusal", marker)
+			}
+		})
+	}
+}
+
 // asUpstreamError is errors.As, spelled out so the test file does not need
 // the errors import twice over.
 func asUpstreamError(err error, target **UpstreamError) bool {

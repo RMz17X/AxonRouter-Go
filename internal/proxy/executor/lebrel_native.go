@@ -500,6 +500,14 @@ func lebrelNativeRun(ctx context.Context, client *http.Client, req *Request, poo
 	upstream := lebrelNewUpstreamClient(client)
 	accountTimeout := lebrelAccountTimeout()
 	lastErr := error(nil)
+	// creditLocked holds the accounts this run parked for lack of credit.
+	//
+	// The set is run-local because the park is about ONE account's empty
+	// balance: the account is out of credit until the daily reset, and the
+	// request moves on to the next candidate. It is also what keeps the
+	// upstream-wide unlock below from handing the empty account straight
+	// back.
+	creditLocked := map[string]bool{}
 	for _, account := range candidates {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -523,6 +531,16 @@ func lebrelNativeRun(ctx context.Context, client *http.Client, req *Request, poo
 		// out of turns for the rest of the day.
 		if errors.Is(err, lebrel.ErrRequestRejected) {
 			return nil, err
+		}
+		// An account with an empty balance is not a broken account. Its
+		// session is fine and its cookie works; the balance comes back at
+		// the daily reset. So the account is parked until then and the
+		// request moves on to the next candidate — no re-login, and no
+		// death mark, because a dead account never comes back at all.
+		if errors.Is(err, lebrel.ErrInsufficientCredit) {
+			lebrelLockForCredit(pool, account.Email, err, now)
+			creditLocked[account.Email] = true
+			continue
 		}
 		lastErr = err
 		// A session that expired is the account's problem, and it is
@@ -555,6 +573,14 @@ func lebrelNativeRun(ctx context.Context, client *http.Client, req *Request, poo
 			if errors.Is(err, lebrel.ErrRequestRejected) {
 				return nil, err
 			}
+			// The renewed session ran into an empty balance. The account
+			// is out of credit, not out of session: park it until the
+			// daily reset and take the next candidate.
+			if errors.Is(err, lebrel.ErrInsufficientCredit) {
+				lebrelLockForCredit(pool, account.Email, err, now)
+				creditLocked[account.Email] = true
+				continue
+			}
 			lastErr = retryErr
 			// The renewed cookie was refused too. The account is dead:
 			// the password does not buy a working session.
@@ -582,8 +608,34 @@ func lebrelNativeRun(ctx context.Context, client *http.Client, req *Request, poo
 	// for something the accounts did not do.
 	if len(candidates) >= len(accounts) && len(accounts) > 1 {
 		pool.UnlockAll()
+		// The unlock above is for a failure every account shared. An account
+		// that is out of CREDIT is a different case: its balance is its
+		// own, and handing it straight back would spend another turn to
+		// learn the same thing. The credit park is re-applied here.
+		for email := range creditLocked {
+			pool.Lock(email, "lebrel: insufficient credit", lebrelDailyReset(now))
+		}
 	}
 	return nil, lastErr
+}
+
+// lebrelLockForCredit parks an account that ran out of credit until the
+// daily reset.
+//
+// The park is a pause, not a death: the balance comes back at 00:00 UTC, and
+// the account is in the rotation again afterwards.
+func lebrelLockForCredit(pool *lebrel.Pool, email string, err error, now time.Time) {
+	if pool == nil {
+		return
+	}
+	pool.Lock(email, err.Error(), lebrelDailyReset(now))
+}
+
+// lebrelDailyReset is the instant the upstream's free allowance comes back:
+// the next 00:00 UTC.
+func lebrelDailyReset(now time.Time) time.Time {
+	utc := now.UTC()
+	return time.Date(utc.Year(), utc.Month(), utc.Day(), 0, 0, 0, 0, time.UTC).Add(24 * time.Hour)
 }
 
 // lebrelPerAccountTimeoutEnv names the environment variable that overrides

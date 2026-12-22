@@ -135,6 +135,16 @@ var ErrSessionExpired = errors.New("lebrel: the session expired")
 // its daily allowance.
 var ErrAccountExhausted = errors.New("lebrel: every account is out of turns until the daily reset")
 
+// ErrInsufficientCredit is returned when the upstream refuses the turn for
+// lack of credit.
+//
+// It is a property of the ACCOUNT's balance, not of the session and not of
+// the request: the account is alive, its cookie works, and a re-login would
+// buy nothing. The caller parks the account until the daily reset and moves
+// on to the next candidate — and the pool connection is never disabled
+// because one account's balance is empty.
+var ErrInsufficientCredit = errors.New("lebrel: the account has insufficient credit")
+
 // ErrRequestRejected is returned when the upstream refuses the REQUEST.
 //
 // The upstream's agent route answers `agent_request_failed` for a request it
@@ -191,11 +201,47 @@ func (e *UpstreamError) Is(target error) bool {
 		// model failure, so a router parks the model instead of failing
 		// every request and locking every account in the pool.
 		return isModelRefusal(e.Code, e.Message, string(e.Body))
+	case ErrInsufficientCredit:
+		// The refusal is recognized by its TEXT, at any status: the
+		// upstream answers an empty balance with 402, with 403, and with
+		// wording that carries no code at all.
+		return isCreditRefusal(e.Code, e.Message, string(e.Body))
 	case ErrSessionExpired:
+		// A credit refusal is NOT a session refusal, whatever the status
+		// says. The upstream answers an empty balance with 403 as often
+		// as with 402, and a 403 read as a dead session sends the lane
+		// down the re-login path: it signs in again, the account still
+		// has no credit, and the second refusal marks the account dead.
+		// An account with an empty balance is alive — it comes back at
+		// the daily reset — so the credit marker wins over the status.
+		if isCreditRefusal(e.Code, e.Message, string(e.Body)) {
+			return false
+		}
 		return e.StatusCode == http.StatusUnauthorized || e.StatusCode == http.StatusForbidden ||
 			isSessionExpiry(e.Code, e.Message, string(e.Body))
 	case ErrRequestRejected:
 		return isRequestRefusal(e.Code, e.Message, string(e.Body))
+	}
+	return false
+}
+
+// isCreditRefusal reports whether the upstream refused the turn for lack of
+// credit.
+//
+// The upstream's own wording is the marker, because the status is not
+// dependable: the same refusal arrives as 402 and as 403 depending on the
+// route that served it.
+func isCreditRefusal(code, message, body string) bool {
+	low := strings.ToLower(code + " " + message + " " + body)
+	for _, marker := range []string{
+		"insufficient credit",
+		"insufficient balance",
+		"insufficient_quota",
+		"insufficient quota",
+	} {
+		if strings.Contains(low, marker) {
+			return true
+		}
 	}
 	return false
 }

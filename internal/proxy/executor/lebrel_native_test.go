@@ -1,11 +1,222 @@
 package executor
 
 import (
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	json "encoding/json/v2"
+
 	"axonrouter/proxy/internal/lebrel"
 )
+
+// The credit refusal rotates the pool.
+//
+// An account with an empty balance is alive: its cookie works and its
+// balance comes back at the daily reset. The lane parks it until the reset
+// and asks the next candidate — it does not sign in again and it does not
+// mark the account dead, because a dead account never comes back at all.
+func TestLebrelCreditRefusalRotatesToTheNextAccount(t *testing.T) {
+	lebrelCreditServer(t, []string{"tok-empty"}, "the second account answers")
+	client, transport := lebrelCreditClient(t)
+	accounts := []lebrel.Account{
+		{Email: "empty@example.com", Password: "pw-empty",
+			Cookies: map[string]string{lebrel.SessionCookieName: "tok-empty"}},
+		{Email: "good@example.com", Password: "pw-good",
+			Cookies: map[string]string{lebrel.SessionCookieName: "tok-good"}},
+	}
+	pool := lebrel.NewPool(accounts)
+	req := &Request{Ctx: t.Context(), Client: client, Provider: "lebrel", ConnectionID: "lebrel-credit-rotate"}
+	chat, err := lebrelNativeRun(t.Context(), client, req, pool, accounts,
+		[]lebrel.Message{{Role: "user", Content: "hi"}}, lebrel.ModelDeepSeek, 16)
+	if err != nil {
+		t.Fatalf("lebrelNativeRun() error = %v", err)
+	}
+	if chat.account != "good@example.com" {
+		t.Errorf("the answer came from %q, want good@example.com", chat.account)
+	}
+	if !strings.Contains(chat.text, "the second account answers") {
+		t.Errorf("the answer text is %q, want the second account's answer", chat.text)
+	}
+	// The empty account is parked, not dead. A dead account never comes
+	// back; a parked one comes back at the daily reset.
+	if got := pool.DeadCount(); got != 0 {
+		t.Errorf("the pool holds %d dead accounts, want 0 — a credit refusal is not a dead account", got)
+	}
+	now := time.Now()
+	if got := pool.LockedCount(now); got != 1 {
+		t.Errorf("the pool holds %d locked accounts, want 1 — the empty account is parked", got)
+	}
+	// The park runs to the next UTC midnight: the account is out of the
+	// rotation now and back in it after the reset.
+	if got := len(pool.Candidates(now)); got != 1 {
+		t.Errorf("the pool offers %d accounts now, want 1", got)
+	}
+	if got := len(pool.Candidates(lebrelCreditTestReset(now))); got != 2 {
+		t.Errorf("the pool offers %d accounts after the daily reset, want 2", got)
+	}
+	// No re-login was attempted: a credit refusal is not a session
+	// refusal, so the lane must not spend a sign-in on an account whose
+	// balance is empty.
+	if got := transport.reloginAttempts(); got != 0 {
+		t.Errorf("the lane attempted %d sign-ins, want 0", got)
+	}
+}
+
+// A pool where every account is out of credit stays parked.
+//
+// The upstream-wide unlock below is for a failure every account SHARED.
+// An empty balance belongs to one account, so the credit park survives the
+// unlock: handing the empty account straight back would spend another turn
+// to learn the same thing.
+func TestLebrelCreditParkSurvivesThePoolUnlock(t *testing.T) {
+	lebrelCreditServer(t, []string{"tok-a", "tok-b"}, "never answered")
+	client, transport := lebrelCreditClient(t)
+	accounts := []lebrel.Account{
+		{Email: "a@example.com", Password: "pw-a",
+			Cookies: map[string]string{lebrel.SessionCookieName: "tok-a"}},
+		{Email: "b@example.com", Password: "pw-b",
+			Cookies: map[string]string{lebrel.SessionCookieName: "tok-b"}},
+	}
+	pool := lebrel.NewPool(accounts)
+	req := &Request{Ctx: t.Context(), Client: client, Provider: "lebrel", ConnectionID: "lebrel-credit-unlock"}
+	_, err := lebrelNativeRun(t.Context(), client, req, pool, accounts,
+		[]lebrel.Message{{Role: "user", Content: "hi"}}, lebrel.ModelDeepSeek, 16)
+	if err == nil {
+		t.Fatal("the run answered although every account was out of credit")
+	}
+	if !errors.Is(err, lebrel.ErrAccountExhausted) {
+		t.Errorf("error = %v, want ErrAccountExhausted", err)
+	}
+	now := time.Now()
+	if got := pool.LockedCount(now); got != 2 {
+		t.Errorf("the pool holds %d locked accounts, want 2 — the credit park survives the unlock", got)
+	}
+	if got := pool.DeadCount(); got != 0 {
+		t.Errorf("the pool holds %d dead accounts, want 0", got)
+	}
+	if got := transport.reloginAttempts(); got != 0 {
+		t.Errorf("the lane attempted %d sign-ins, want 0", got)
+	}
+}
+
+// lebrelCreditTestReset is the next 00:00 UTC.
+//
+// The test spells the instant out instead of calling the lane's own
+// helper, so a wrong park length is caught here rather than hidden by a
+// helper that has the same mistake.
+func lebrelCreditTestReset(now time.Time) time.Time {
+	utc := now.UTC()
+	return time.Date(utc.Year(), utc.Month(), utc.Day(), 0, 0, 0, 0, time.UTC).Add(24 * time.Hour)
+}
+
+// lebrelCreditServer is a fake upstream that refuses the accounts whose
+// session token is in creditTokens for lack of credit, and answers the
+// others.
+//
+// The refusal is sealed the way the upstream seals its refusals, so the
+// lane reads the upstream's own words.
+func lebrelCreditServer(t *testing.T, creditTokens []string, answer string) *httptest.Server {
+	t.Helper()
+	up := newLebrelFakeUpstream(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case lebrel.EncryptionPath:
+			up.serveEncryptionMeta(w)
+		case lebrel.ChatEncryptedPath:
+			clientEnc, err := hex.DecodeString(r.Header.Get(lebrel.EncHeader))
+			if err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			cookie := r.Header.Get("Cookie")
+			refused := false
+			for _, token := range creditTokens {
+				if strings.Contains(cookie, token) {
+					refused = true
+					break
+				}
+			}
+			var body []byte
+			if refused {
+				encoded, err := json.Marshal(map[string]any{"error": map[string]any{
+					"code":    "insufficient_credit",
+					"message": "Insufficient credit balance to reserve this request",
+				}})
+				if err != nil {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				body = encoded
+			} else {
+				body = []byte(lebrelFakeAnswer(answer))
+			}
+			sealed, err := up.sealResponse(clientEnc, body)
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set(lebrel.NonceHeader, hex.EncodeToString(up.respNonce))
+			w.Header().Set("Content-Type", "application/json")
+			if refused {
+				w.WriteHeader(http.StatusForbidden)
+			} else {
+				w.WriteHeader(http.StatusOK)
+			}
+			_, _ = w.Write(sealed)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	previous := lebrelNativeBaseURL
+	lebrelNativeBaseURL = srv.URL
+	t.Cleanup(func() { lebrelNativeBaseURL = previous })
+	return srv
+}
+
+// lebrelCreditTransport keeps the test off the network and counts the
+// sign-ins the lane attempts.
+//
+// The only request the lane can make outside the fake upstream is the
+// sign-in, so every off-machine request is a re-login attempt.
+type lebrelCreditTransport struct {
+	mu       sync.Mutex
+	relogins int
+}
+
+// RoundTrip sends the request to the fake upstream, or refuses to leave
+// the machine.
+func (t *lebrelCreditTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	host := req.URL.Hostname()
+	if host != "127.0.0.1" && host != "localhost" {
+		t.mu.Lock()
+		t.relogins++
+		t.mu.Unlock()
+		return nil, fmt.Errorf("lebrel: the test must not reach %s", host)
+	}
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+// reloginAttempts returns how many sign-ins the lane attempted.
+func (t *lebrelCreditTransport) reloginAttempts() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.relogins
+}
+
+// lebrelCreditClient builds the client the lane talks through.
+func lebrelCreditClient(t *testing.T) (*http.Client, *lebrelCreditTransport) {
+	t.Helper()
+	transport := &lebrelCreditTransport{}
+	return &http.Client{Transport: transport, Timeout: 10 * time.Second}, transport
+}
 
 // A connection without accounts is a bridge connection: the plain OpenAI
 // forwarder serves it, exactly as before the native lane existed.
