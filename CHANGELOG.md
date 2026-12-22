@@ -1,5 +1,15 @@
 # Changelog
 
+## [v1.10.163] - 2026-12-22
+
+### Fixed
+- **A Lebrel account out of credit now parks and the request rotates.**
+  The upstream answers an empty balance with 403 as often as 402, and
+  read as a dead session the lane signed in again, still got no credit,
+  and marked the account dead permanently. Insufficient credit now
+  parks that account until the next UTC reset, rotates to the next
+  pool account, and never deactivates the pool connection (PR #140).
+
 ## [v1.10.162] - 2026-12-21
 
 ### Fixed
