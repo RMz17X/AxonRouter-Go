@@ -353,6 +353,14 @@ func (h *ChatHandler) handleAccountFallback(
 	if providers.ResolveAlias(provider) == "tokenharbor" {
 		maxAccountAttempts = 2
 	}
+	if providers.ResolveAlias(provider) == providers.LebrelID {
+		// A Lebrel row is ONE session account, and an account out of credit
+		// stays out until the next 00:00 UTC. The pool is walked account by
+		// account, so the budget has to cover a pool of accounts that are
+		// all spent — ten attempts stopped the walk while healthy accounts
+		// were still waiting. The first-byte budget stays the time bound.
+		maxAccountAttempts = 25
+	}
 	// A deactivated account is removed from the pool for good, so it is not
 	// evidence that the pool is exhausted: keep rotating through the next
 	// accounts instead of surfacing the first ten dead keys to the client.
@@ -452,7 +460,7 @@ func (h *ChatHandler) handleAccountFallback(
 			log.DebugCtx(attemptCtx, "fallback", "connection unusable, rotating",
 				"conn", connObj.ID, "provider", provider, "model", model, "error", err)
 			continue
-		} else if errors.Is(err, internalproxy.ErrResponseStarted) {
+		} else if errors.Is(err, internalproxy.ErrResponseStarted) && !errors.Is(err, internalproxy.ErrStreamPreambleOnly) {
 			// The response was committed before this attempt failed — the
 			// native Lebrel lane writes an SSE preamble before its first
 			// upstream turn. Rotating to another account would write a second
@@ -587,7 +595,9 @@ func (h *ChatHandler) handleAccountFallback(
 		if isClientCanceled(ctx, lastErr) {
 			return clientClosedError()
 		}
-		if errors.As(lastErr, &ue) && (providers.RetryableStatusCodes[ue.StatusCode] || providers.IsUpstreamMethodNotAllowed(ue.StatusCode, ue.Body)) {
+		if errors.As(lastErr, &ue) && (providers.RetryableStatusCodes[ue.StatusCode] ||
+			providers.IsUpstreamMethodNotAllowed(ue.StatusCode, ue.Body) ||
+			lebrelParkableRefusal(provider, ue)) {
 			if handlerutil.IsProbeContext(ctx) {
 				excludeIDs = append(excludeIDs, connObj.ID)
 				continue
@@ -762,12 +772,68 @@ func (h *ChatHandler) handleAccountFallback(
 		if isClientCanceled(ctx, lastErr) {
 			return clientClosedError()
 		}
+		// The terminal guard for a streamed turn.
+		//
+		// A streaming failure that carried only the preamble leaves the
+		// response committed with an empty body: the status is gone, but the
+		// client has read no answer. Every rotation above has been tried, so
+		// the turn ends here — and it ends with exactly ONE in-band error
+		// frame plus [DONE], whatever path led to this point.
+		//
+		// The error is marked ErrResponseStarted as well: the response IS
+		// committed now, so the callers above must not write a second body
+		// onto it.
+		if isStream && errors.Is(lastErr, internalproxy.ErrStreamPreambleOnly) && ctx.Err() == nil {
+			var ue *upstreamError
+			if errors.As(lastErr, &ue) && len(ue.Body) > 0 {
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", ue.Body)
+			}
+			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			return errors.Join(lastErr, internalproxy.ErrResponseStarted)
+		}
 		return opencodeClosureError(provider, model, lastErr)
 	}
 	if sawConnInFlightCap {
 		return &upstreamError{StatusCode: http.StatusTooManyRequests, Body: []byte(`{"error":{"message":"all connections for this provider are at their in-flight limit","type":"rate_limit_error","code":429}}`)}
 	}
 	return fmt.Errorf("no available connections for provider: %s", provider)
+}
+
+// lebrelParkableRefusal reports whether an upstream refusal is a Lebrel
+// verdict about an ACCOUNT's empty allowance — and therefore a verdict the
+// account loop can park, exclude and rotate on.
+//
+// The native Lebrel lane answers a pool with no usable account with HTTP
+// 502 and the code `all_accounts_exhausted`, and an account with an empty
+// balance with the upstream's own credit wording. Both are facts about the
+// ACCOUNT, and both clear at the next 00:00 UTC, so the connection is
+// parked until then, excluded from this turn and skipped by the next one.
+//
+// The condition is provider-scoped on purpose: the same words coming from
+// another provider must not pick up Lebrel's allowance semantics.
+func lebrelParkableRefusal(provider string, ue *upstreamError) bool {
+	if ue == nil {
+		return false
+	}
+	if providers.ResolveAlias(provider) != providers.LebrelID {
+		return false
+	}
+	body := strings.ToLower(string(ue.Body))
+	for _, marker := range []string{
+		"all_accounts_exhausted",
+		"insufficient credit",
+		"insufficient balance",
+		"insufficient_quota",
+		"insufficient quota",
+	} {
+		if strings.Contains(body, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 // opencodeClosureError turns a free-tier refusal that survived the executor's

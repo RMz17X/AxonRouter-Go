@@ -1247,7 +1247,9 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 							lastErr = ue
 							break
 						}
-						if providers.RetryableStatusCodes[ue.StatusCode] || providers.IsUpstreamMethodNotAllowed(ue.StatusCode, ue.Body) {
+						if providers.RetryableStatusCodes[ue.StatusCode] ||
+							providers.IsUpstreamMethodNotAllowed(ue.StatusCode, ue.Body) ||
+							lebrelParkableRefusal(modelInfo.Provider, ue) {
 							h.comboLockRetryable(ctx, &excludeIDs, connID, modelInfo.Provider, modelInfo.Model, attemptPoolID(connData), ue)
 						}
 						if ue.StatusCode == http.StatusServiceUnavailable || ue.StatusCode == http.StatusBadGateway || ue.StatusCode == http.StatusGatewayTimeout {
@@ -1306,12 +1308,17 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 			if !entrySuccess {
 				h.clearFailedSmartSticky(ctx, entry)
 			}
-			if !entrySuccess && cw.IsCommitted() {
+			if !entrySuccess && cw.IsCommitted() && !cw.OnlyPreamble() {
 				// A member committed the response and then failed: the native
 				// Lebrel lane writes its SSE preamble before the upstream turn,
 				// so a slow member answers the edge immediately and can still
 				// fail afterwards. The status is gone, which leaves no member
 				// able to serve this request.
+				//
+				// A PREAMBLE-ONLY failure is not that: only comment bytes
+				// went out, so the client has read no answer and the next
+				// connection, member or fallback combo can still serve the
+				// request on this same stream.
 				log.Error("combo", "member failed after headers committed, not trying another member", "error", lastErr)
 				return
 			}
@@ -1390,6 +1397,16 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 	if !isRoot {
 		// As a child fallback combo, do not commit terminal error to cw so the parent
 		// combo can continue trying its remaining fallbackCombos.
+		return
+	}
+
+	if cw.OnlyPreamble() && lastErr != nil {
+		// The turn ended with only the preamble on the wire: the status is
+		// gone, but the client has read no answer, so the failure is
+		// relayed in-band — exactly ONE error frame plus [DONE]. The
+		// response is committed now, so the caller must not write a second
+		// body onto it.
+		writeComboStreamPreambleFailure(cw, lastErr)
 		return
 	}
 
@@ -1842,7 +1859,9 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 							lastErr = ue
 							break
 						}
-						if providers.RetryableStatusCodes[ue.StatusCode] || providers.IsUpstreamMethodNotAllowed(ue.StatusCode, ue.Body) {
+						if providers.RetryableStatusCodes[ue.StatusCode] ||
+							providers.IsUpstreamMethodNotAllowed(ue.StatusCode, ue.Body) ||
+							lebrelParkableRefusal(modelInfo.Provider, ue) {
 							h.comboLockRetryable(ctx, &excludeIDs, connID, modelInfo.Provider, modelInfo.Model, attemptPoolID(connData), ue)
 						}
 						if ue.StatusCode == http.StatusServiceUnavailable || ue.StatusCode == http.StatusBadGateway || ue.StatusCode == http.StatusGatewayTimeout {
@@ -1881,12 +1900,17 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 			if !entrySuccess {
 				h.clearFailedSmartSticky(ctx, entry)
 			}
-			if !entrySuccess && cw.IsCommitted() {
+			if !entrySuccess && cw.IsCommitted() && !cw.OnlyPreamble() {
 				// A member committed the response and then failed: the native
 				// Lebrel lane writes its SSE preamble before the upstream turn,
 				// so a slow member answers the edge immediately and can still
 				// fail afterwards. The status is gone, which leaves no member
 				// able to serve this request.
+				//
+				// A PREAMBLE-ONLY failure is not that: only comment bytes
+				// went out, so the client has read no answer and the next
+				// connection, member or fallback combo can still serve the
+				// request on this same stream.
 				log.Error("combo", "member failed after headers committed, not trying another member", "error", lastErr)
 				return
 			}
@@ -1966,6 +1990,14 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 		return
 	}
 
+	if cw.OnlyPreamble() && lastErr != nil {
+		// The turn ended with only the preamble on the wire: the status is
+		// gone, but the client has read no answer, so the failure is
+		// relayed in-band — exactly ONE error frame plus [DONE].
+		writeComboStreamPreambleFailure(cw, lastErr)
+		return
+	}
+
 	if cw.IsCommitted() {
 		return
 	}
@@ -1984,6 +2016,29 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 	logTerminalUpstreamFailure(ctx, "/v1/messages", "combo", comboName,
 		fmt.Errorf("all combo models failed: no valid entries"), false)
 	handlerutil.WriteJSONError(cw, http.StatusServiceUnavailable, "all combo models failed: no valid entries")
+}
+
+// writeComboStreamPreambleFailure ends a stream that carries only the
+// preamble.
+//
+// The response is committed with an empty body: the status is gone, but the
+// client has read no answer, so the failure has to travel in-band. The
+// shape is the one an OpenAI-compatible client already parses for a failed
+// stream — ONE error frame and then [DONE].
+//
+// Exactly one frame: a second one would be a second answer on a stream the
+// client has already been told to stop reading.
+func writeComboStreamPreambleFailure(cw *committedResponseWriter, lastErr *upstreamError) {
+	if cw == nil || lastErr == nil {
+		return
+	}
+	if len(lastErr.Body) > 0 {
+		_, _ = fmt.Fprintf(cw, "data: %s\n\n", lastErr.Body)
+	}
+	_, _ = fmt.Fprint(cw, "data: [DONE]\n\n")
+	if f, ok := cw.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
 }
 
 // entryExcludes returns the connections one combo entry must not select: the
@@ -2028,6 +2083,13 @@ func comboMemberAttemptCap(provider string) int {
 		// retryable failure is a drought, not variance, and the next
 		// combo member deserves the request's remaining budget.
 		return 3
+	}
+	if resolved == providers.LebrelID {
+		// A Lebrel row is ONE session account, and an account out of credit
+		// stays out until the next 00:00 UTC. The member's account-attempt
+		// budget has to cover a pool of accounts that are all spent — ten
+		// attempts stopped the walk while healthy accounts were waiting.
+		return 25
 	}
 	return 10
 }

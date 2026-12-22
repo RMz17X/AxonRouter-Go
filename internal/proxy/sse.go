@@ -24,6 +24,23 @@ import (
 // to stop instead of failing over.
 var ErrResponseStarted = errors.New("response already started")
 
+// ErrStreamPreambleOnly reports that a failure happened after the response
+// was committed, but before any DATA frame reached the client.
+//
+// The native Lebrel lane opens a streaming turn with an SSE COMMENT — the
+// preamble every client ignores — because the upstream turn is slow and the
+// edge answers a silent origin with 504. A comment is not an event: the
+// client has read no answer yet, so the status is gone but the body is
+// still empty.
+//
+// That is the difference from ErrResponseStarted, and it is what makes the
+// rotation possible. ErrResponseStarted means the client may already be
+// reading a frame, so a second account would write a second body onto the
+// same response. ErrStreamPreambleOnly means only comment bytes went out,
+// so the next account can still serve the request on the same stream: the
+// preamble is the only thing on the wire, and the answer has not started.
+var ErrStreamPreambleOnly = errors.New("stream carries only the preamble")
+
 // WriteSSEHeaders sets standard SSE headers on the response and writes HTTP 200.
 // Returns the http.Flusher if the ResponseWriter supports it.
 //
