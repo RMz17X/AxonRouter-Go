@@ -113,11 +113,18 @@ func forwardLebrelNative(w http.ResponseWriter, req *Request) error {
 	if err != nil {
 		upstreamErr := lebrelUpstreamError(err)
 		if req.IsStream {
-			// The client was told 200 when the turn started, so the failure can
-			// only be relayed: it finishes the stream in-band and the returned
-			// error still records the failed turn.
-			writeLebrelStreamFailure(streamWriter, upstreamErr)
-			return errors.Join(proxy.ErrResponseStarted, upstreamErr)
+			// The client was told 200 when the turn started, but only the
+			// SSE COMMENT went out: no data frame carries an answer yet.
+			//
+			// So the failure is NOT written in-band here. Writing the error
+			// chunk and [DONE] would end the stream while another account
+			// could still have served the turn — the client would see the
+			// exhausted error and stop, even though the request was
+			// answerable. The failure is handed back marked as
+			// preamble-only, and the fallback chain rotates on the SAME
+			// stream; the terminal error is written once, by whoever
+			// finishes the chain.
+			return errors.Join(proxy.ErrStreamPreambleOnly, upstreamErr)
 		}
 		return upstreamErr
 	}
