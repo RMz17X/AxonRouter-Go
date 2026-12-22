@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.162",
-  "releaseNotes": "v1.10.162: 405 rotation pinned end to end by tests on the incident lane (PR #139, low). Released on operator order to move production off v1.10.160."
+  "latestVersion": "1.10.163",
+  "releaseNotes": "v1.10.163: Lebrel insufficient credit parks the account until daily reset and rotates to the next pool account (PR #140)."
 }
