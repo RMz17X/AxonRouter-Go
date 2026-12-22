@@ -52,6 +52,30 @@ func TestClassifyLebrel(t *testing.T) {
 			wantFB:      true,
 		},
 		{
+			// An account ran out of credit. The balance belongs to ONE
+			// account: the other accounts in the pool still have theirs,
+			// so the account is parked until the daily reset and the
+			// request rotates on. The connection is NOT retired — one
+			// account's empty balance says nothing about the pool's key.
+			name:        "an account out of credit parks the ACCOUNT and rotates, never the connection",
+			status:      http.StatusPaymentRequired,
+			body:        `{"error":{"code":"insufficient_credit","message":"Insufficient credit balance to reserve this request"}}`,
+			wantOK:      true,
+			wantExhaust: true,
+			wantFB:      true,
+		},
+		{
+			// The upstream answers an empty balance with 403 as often as
+			// with 402. A 403 is a status a later branch claims, so the
+			// credit branch has to come first.
+			name:        "the same verdict on a 403 parks the account too",
+			status:      http.StatusForbidden,
+			body:        `{"error":{"code":"insufficient_credit","message":"Insufficient credit balance to reserve this request"}}`,
+			wantOK:      true,
+			wantExhaust: true,
+			wantFB:      true,
+		},
+		{
 			name:      "a refused bridge key retires the connection",
 			status:    http.StatusUnauthorized,
 			body:      `{"error":{"code":"invalid_api_key","message":"invalid bridge key"}}`,
@@ -134,6 +158,38 @@ func TestClassifyLebrel(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestClassifyLebrelCreditParksTheAccountAndNotTheConnection pins the
+// credit verdict on its own.
+//
+// The generic spent-credential rules answer 402 and 401/403 credit text
+// with DeactivateKey, which retires the whole native pool connection over
+// ONE account's empty balance. This branch replaces that: the account is
+// parked until the daily reset and the connection keeps serving.
+func TestClassifyLebrelCreditParksTheAccountAndNotTheConnection(t *testing.T) {
+	for _, status := range []int{http.StatusPaymentRequired, http.StatusForbidden, http.StatusUnauthorized} {
+		body := `{"error":{"code":"insufficient_credit","message":"Insufficient credit balance to reserve this request"}}`
+		cls, ok := classifyLebrel(status, body, "lebrel")
+		if !ok {
+			t.Fatalf("status %d: the credit verdict did not fire", status)
+		}
+		if !cls.ShouldFallback {
+			t.Errorf("status %d: ShouldFallback = false, want true — the request rotates on", status)
+		}
+		if !cls.Exhausted {
+			t.Errorf("status %d: Exhausted = false, want true — the account leaves the rotation", status)
+		}
+		if cls.DeactivateKey {
+			t.Errorf("status %d: DeactivateKey = true, want false — one account's balance must not retire the connection", status)
+		}
+		if cls.ModelScoped {
+			t.Errorf("status %d: ModelScoped = true, want false — the model still serves", status)
+		}
+		if want := lebrelDailyResetCooldownMs(); cls.CooldownMs != want {
+			t.Errorf("status %d: CooldownMs = %d, want %d (the next UTC midnight)", status, cls.CooldownMs, want)
+		}
 	}
 }
 
