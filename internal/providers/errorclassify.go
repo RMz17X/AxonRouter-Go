@@ -827,6 +827,49 @@ func ClassifyError(statusCode int, errorText string, backoffLevel int) ErrorClas
 	return ClassifyErrorForProvider(statusCode, errorText, backoffLevel, "")
 }
 
+// paidCreditMarkers are the sentences an upstream sends when the account's
+// plan cannot serve the requested model: the model needs a paid tier and the
+// free layer does not carry it.
+//
+// The sentence is a verdict about the ACCOUNT's plan, not about the request:
+// the same request is served by another account of the pool that carries the
+// paid tier. With no rule for it the sentence fell through to the transient
+// fallback, the account stayed in the rotation, and the turn died on a
+// request another account could have answered.
+var paidCreditMarkers = []string{
+	"requires paid credit",
+	"not available on the free layer",
+}
+
+// classifyPaidCredit classifies the paid-credit refusal: the account's plan
+// cannot serve the model, so the account is parked on the quota cooldown and
+// the request rotates to the next candidate.
+//
+// The account is NOT deactivated. The sentence says the plan is short of the
+// paid tier, not that the credential is dead, and those are different
+// verdicts with different consequences: a dead credential leaves routing for
+// good (classifySpentCredential), while a plan that cannot pay comes back
+// with the tier.
+//
+// The cooldown is the quota-exhausted sentence (an hour), the same class the
+// "insufficient credit" rule uses: this is a spent budget, not a throttle, so
+// it must not heal itself on the transient timer.
+func classifyPaidCredit(statusCode int, lowerError string, backoffLevel int) (ErrorClassification, bool) {
+	if lowerError == "" {
+		return ErrorClassification{}, false
+	}
+	for _, marker := range paidCreditMarkers {
+		if strings.Contains(lowerError, marker) {
+			return ErrorClassification{
+				ShouldFallback:  true,
+				CooldownMs:      QuotaExhaustedCooldownMs,
+				NewBackoffLevel: backoffLevel,
+			}, true
+		}
+	}
+	return ErrorClassification{}, false
+}
+
 // ClassifyErrorForProvider is ClassifyError with provider-scoped rules
 // applied: provider is the canonical provider id the request routed to
 // (aliases are resolved here, so `cbai` matches the codebuddy-intl rules).
@@ -890,6 +933,17 @@ func ClassifyErrorForProvider(statusCode int, errorText string, backoffLevel int
 	// model, an exhausted account pool parks the model until the daily reset,
 	// and a refused bridge credential retires the connection.
 	if cls, ok := classifyLebrel(statusCode, lowerError, provider); ok {
+		return cls
+	}
+	// A plan that cannot pay for the model: the account is parked on the
+	// quota cooldown and the request rotates to the next candidate.
+	//
+	// It is claimed BEFORE the spent-credential rule below, because that rule
+	// reads a 402 as a dead credential and deactivates the account. The two
+	// sentences are different verdicts: "requires paid credit" says the
+	// PLAN cannot serve the model, not that the credential is dead, and an
+	// account that comes back with the paid tier must not be retired.
+	if cls, ok := classifyPaidCredit(statusCode, lowerError, backoffLevel); ok {
 		return cls
 	}
 	// A finished credential is not a throttle: `402 Payment Required`, or a
