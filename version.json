@@ -1,5 +1,5 @@
 {
   "downloadUrl": "https://github.com/RMz17X/AxonRouter-Go/releases/latest",
-  "latestVersion": "1.10.165",
-  "releaseNotes": "v1.10.165: a paid-credit / free-layer refusal parks the account on the one-hour quota cooldown and rotates to the next candidate, never disabled (PR #144, medium). Released on operator order."
+  "latestVersion": "1.10.166",
+  "releaseNotes": "v1.10.166: free-pi synced to free-pi-cli 0.6.45 (catalog, capabilities, error codes, developer-role normalization, SSE refusal preservation, suggested-models SSRF guard) (PR #145, medium). Released on operator order."
 }
