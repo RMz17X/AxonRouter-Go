@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"time"
@@ -63,7 +64,7 @@ func (r FreePiRefusal) MessageText() string {
 // skipped rather than failing the parse.
 func ParseFreePiRefusal(body []byte) (FreePiRefusal, bool) {
 	var out FreePiRefusal
-	start := strings.IndexByte(string(body), '{')
+	start := bytes.IndexByte(body, '{')
 	if start < 0 {
 		return out, false
 	}
@@ -83,18 +84,27 @@ func ParseFreePiRefusal(body []byte) (FreePiRefusal, bool) {
 var freePiDefaultCooldowns = map[string]int{
 	"model_at_capacity":             120,
 	"model_requires_credits":        1800,
+	"credits_required":              1800,
+	"premium_only":                  1800,
+	"premium_required":              1800,
 	"premium_allowance":             1800,
+	"insufficient_premium_credits":  1800,
 	"reward_required":               3600,
 	"upstream_error":                60,
 	"upstream_rate_limited":         60,
+	"rate_limited":                  60,
 	"concurrent":                    10,
 	"concurrent_session":            15,
 	"queue_wait":                    60,
 	"rolling_cap":                   300,
 	"hourly_ceiling":                600,
 	"daily_cap":                     3600,
+	"cap_hit":                       600,
 	"global_cap":                    600,
 	"guest_allowance":               86400,
+	"guest_login_required":          3600,
+	"guest_unavailable":             3600,
+	"site_suspended":                3600,
 	"insufficient_credits":          1800,
 	"unauthorized":                  3600,
 	"expired_token":                 3600,
@@ -111,6 +121,7 @@ var freePiDefaultCooldowns = map[string]int{
 	"misconfigured":                 3600,
 	"not_found":                     3600,
 	"already_used":                  60,
+	"attribution_unavailable":       60,
 	"request_aborted":               5,
 	"video_unavailable_for_account": 3600,
 	"budget_exceeded":               600,
@@ -119,6 +130,8 @@ var freePiDefaultCooldowns = map[string]int{
 	"first_prompt_too_long":         0,
 	"context_too_long":              0,
 	"context_too_long_for_fallback": 0,
+	"context_ceiling":               0,
+	"context_length_exceeded":       0,
 }
 
 // freePiRequestScopedCodes are verdicts about this request, not about the model
@@ -127,11 +140,18 @@ var freePiDefaultCooldowns = map[string]int{
 var freePiRequestScopedCodes = map[string]bool{
 	"context_too_long":              true,
 	"context_too_long_for_fallback": true,
+	"context_ceiling":               true,
+	"context_length_exceeded":       true,
 	"first_prompt_too_long":         true,
 	"bad_request":                   true,
 	"payload_too_large":             true,
+	"content_rejected":              true,
+	"image_input_disabled":          true,
+	"image_input_not_allowed":       true,
+	"image_screen_unavailable":      true,
 	"invalid_format":                true,
 	"invalid_key":                   true,
+	"invalid_request":               true,
 	"invalid_type":                  true,
 	"invalid_value":                 true,
 }

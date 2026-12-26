@@ -103,23 +103,31 @@ func TestFreePiModelsRouteAndResolve(t *testing.T) {
 // format of the family its name comes from.
 func TestFreePiCapabilities(t *testing.T) {
 	tests := []struct {
-		name    string
-		model   string
-		wantCtx int
+		name       string
+		model      string
+		wantCtx    int
+		wantVision bool
 	}{
-		{name: "explicit map entry", model: "particle", wantCtx: 420000},
-		{name: "deepseek v4.1 family rule", model: "deepseek-v4.1-flash", wantCtx: 420000},
-		{name: "explicit entry beats the family rule", model: "deepseek-v4.1-flash-1017-ultrafast", wantCtx: 200000},
-		{name: "smallest advertised window", model: "gpt-oss-20b", wantCtx: 131072},
-		{name: "qwen window", model: "qwen3.7-flash", wantCtx: 185000},
-		{name: "unlisted seat gets the unknown-model default", model: "solar-pro-4", wantCtx: 262144},
-		{name: "provider prefix is stripped first", model: "free-pi/particle", wantCtx: 420000},
+		{name: "explicit map entry", model: "particle", wantCtx: 850000, wantVision: true},
+		{name: "deepseek v4.1 family rule", model: "deepseek-v4.1-flash", wantCtx: 850000, wantVision: true},
+		{name: "explicit entry beats the family rule", model: "deepseek-v4.1-flash-1017-ultrafast", wantCtx: 200000, wantVision: true},
+		{name: "smallest advertised window", model: "gpt-oss-20b", wantCtx: 131072, wantVision: false},
+		{name: "qwen window", model: "qwen3.7-flash", wantCtx: 185000, wantVision: true},
+		{name: "solar mini raised window", model: "solar-mini-4", wantCtx: 445000, wantVision: false},
+		{name: "claude opus window and vision", model: "claude-opus-5.6", wantCtx: 850000, wantVision: true},
+		{name: "gpt-6.3 astra window and vision", model: "gpt-6.3-astra", wantCtx: 195000, wantVision: true},
+		{name: "savant long context window", model: "savant-1.4", wantCtx: 3400000, wantVision: false},
+		{name: "unlisted seat gets the unknown-model default", model: "solar-pro-4", wantCtx: 262144, wantVision: false},
+		{name: "provider prefix is stripped first", model: "free-pi/particle", wantCtx: 850000, wantVision: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := GetCapabilitiesForModel("free-pi", tt.model)
 			if got.ContextWindow != tt.wantCtx {
 				t.Errorf("ContextWindow = %d, want %d", got.ContextWindow, tt.wantCtx)
+			}
+			if got.Vision != tt.wantVision {
+				t.Errorf("Vision = %v, want %v", got.Vision, tt.wantVision)
 			}
 			if got.MaxOutput != freePiMaxOutput {
 				t.Errorf("MaxOutput = %d, want %d", got.MaxOutput, freePiMaxOutput)
@@ -134,7 +142,7 @@ func TestFreePiCapabilities(t *testing.T) {
 	}
 
 	// The alias resolves to the same block.
-	if got := GetCapabilitiesForModel("fp", "particle"); got.ContextWindow != 420000 {
-		t.Errorf("fp/particle ContextWindow = %d, want 420000", got.ContextWindow)
+	if got := GetCapabilitiesForModel("fp", "particle"); got.ContextWindow != 850000 || !got.Vision {
+		t.Errorf("fp/particle = (ctx=%d, vision=%v), want (850000, true)", got.ContextWindow, got.Vision)
 	}
 }

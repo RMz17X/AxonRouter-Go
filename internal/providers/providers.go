@@ -1173,10 +1173,8 @@ var KnownProviders = map[string]ProviderConfig{
 		// authenticated with the freepi.ai session JWT as a bearer token. The
 		// CLI also sends x-client-version, x-session-id and an ad-context
 		// header; x-client-version and the ad-context opt-out are reproduced
-		// here (a gateway serves no ads). x-session-id is deliberately omitted:
-		// it is the CLI's local pi-session id, a per-session value a gateway
-		// cannot fake honestly, and the backend treats it as session
-		// telemetry — revisit only if a live call proves otherwise.
+		// here (a gateway serves no ads), and x-session-id carries one stable
+		// UUID generated per gateway process (freePiSessionID).
 		BaseURL:    FreePiChatURL,
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",

@@ -13,8 +13,8 @@ import (
 
 // free-pi (https://freepi.ai) is a free, ad-supported distribution of the pi
 // coding agent. Its CLI is an OpenAI-completions client in front of one backend,
-// so the gateway only needs the wire facts the CLI itself uses — all read out of
-// free-pi-cli 0.6.28 (`dist/main-krzbwn3d.js`, module `src/provider.ts`) and
+// so the gateway only needs the wire facts the CLI itself uses — synced against
+// free-pi-cli 0.6.45 (`dist/main-e0mx8d17.js`, module `src/provider.ts`) and
 // confirmed against the live service:
 //
 //	baseUrl  completionsBaseUrl(FREEPI_BASE_URL) → https://api.freepi.ai/v1
@@ -47,8 +47,8 @@ const (
 	// FreePiClientVersion is the x-client-version the CLI sends. The backend
 	// uses it to answer /client-version with a min/latest gate, so a value below
 	// `min` would be refused; it tracks the free-pi-cli release this provider was
-	// ported against and only needs a bump when the service raises its floor.
-	FreePiClientVersion = "0.6.28"
+	// synced against (live floor is still 0.6.28, latest is 0.6.45).
+	FreePiClientVersion = "0.6.45"
 
 	// FreePiMeURL is the account endpoint the CLI polls for allowance and
 	// credits (GET {baseUrl}/me, Bearer). It lives at the origin, outside the
@@ -105,47 +105,95 @@ var freePiSessionID = uuid.NewString()
 func FreePiSessionID() string { return freePiSessionID }
 
 // FreePiModels is the catalogue published at FreePiCatalogURL, minus the
-// `section: "defense"` entries — the CLI serves those under a second provider
-// name ("free-pi-defense") so the uncensored set stays a separate picker, and
-// this gateway keeps the same split rather than mixing them into one catalogue.
+// `section: "defense"` and `section: "private"` entries — the CLI serves those
+// under separate provider names ("free-pi-defense" / "free-pi-private") so they
+// stay distinct pickers, and this gateway keeps the same split rather than
+// mixing them into one catalogue.
 //
-// Order follows the feed: the free-unlimited seats first, then the credit-priced
-// ones. Keep it in step with the feed and with web/src/lib/models.ts (the
-// dashboard block is asserted by TestDashboardCatalogListsEveryRoutedModel).
+// Order follows the feed: the free-unlimited and free-daily-allowance seats
+// first, then the credit-priced (and currently benched) ones. Keep it in step
+// with the feed and with web/src/lib/models.ts (the dashboard block is asserted
+// by TestDashboardCatalogListsEveryRoutedModel).
 var FreePiModels = append(append([]string{}, FreePiFreeModels...), FreePiPremiumModels...)
 
-// FreePiFreeModels are the seats the daily allowance covers (`free: true` or
-// `access: "free_unlimited"` in GET /client-version). They are listed separately
-// because the dashboard marks them: nothing about the id says "free", so the
-// badge has to come from this table rather than from a suffix or a price.
+// FreePiFreeModels are the seats covered by the free tier (`free: true`,
+// `access: "free_unlimited"`, or `access: "free"` in GET /client-version).
+// They are listed separately because the dashboard marks them: nothing about
+// the id says "free", so the badge has to come from this table rather than from
+// a suffix or a price.
 var FreePiFreeModels = []string{
+	// Free Unlimited (free: true, access: "free_unlimited").
 	"particle",
 	"deepseek-v4.1-flash",
-	"glm-5.3-flash",
+	"glm-5.3-flash", // limited capacity upstream
+	// Free Daily Allowance (access: "free").
 	"gpt-oss-20b",
 	"hy4-flash",
-	"ling-3.0-flash",
 	"ling-3.1-flash",
 	"qwen3.7-flash",
 	"solar-mini-4",
 }
 
-// FreePiPremiumModels are the credit-priced seats (`access: "premium_only"`):
-// they still route, and a free-tier account gets `model_requires_credits` from
-// them, which parks that seat only.
+// FreePiPremiumModels are the non-free seats (`access: "premium_only"`, plus
+// temporarily benched seats that carry no free access flag): they still route,
+// and a free-tier account gets `model_requires_credits` from credit-gated ones,
+// which parks that seat only.
 var FreePiPremiumModels = []string{
+	"amazon-ergo-1.0",
+	"claude-opus-5.6",
+	"claude-sonnet-5.6",
 	"deepseek-v4.1-flash-1017-ultrafast",
 	"deepseek-v4-pro",
 	"gemini-4-carbon",
 	"gemini-4-hydrogen",
 	"gemini-4-neon",
+	"glm-5.4",
 	"gpt-6.2-astra",
+	"gpt-6.3-astra",
 	"inkling-2-mini",
 	"kimi-k3.1-pro",
+	"ling-3.0-flash", // temporarily unavailable in live /client-version (access: null, unavailable: true)
 	"mimo-v2.6-flash",
+	"mistral-5-flash",
+	"mistral-5-nano",
 	"qwen3.5-35b-darkbloom",
+	"qwen4-35b-a3b",
 	"solar-pro-4",
 	"ultra-ultra-fast-credits",
+}
+
+// freePiVisionModels lists the seats marked `vision: true` in GET /client-version
+// (native multimodal image input introduced in free-pi-cli 0.6.41).
+var freePiVisionModels = map[string]bool{
+	"particle":                           true,
+	"deepseek-v4.1-flash":                true,
+	"glm-5.3-flash":                      true,
+	"claude-opus-5.6":                    true,
+	"claude-sonnet-5.6":                  true,
+	"deepseek-v4.1-flash-1017-ultrafast": true,
+	"gemini-4-carbon":                    true,
+	"gemini-4-hydrogen":                  true,
+	"gemini-4-neon":                      true,
+	"glm-5.4":                            true,
+	"gpt-6.2-astra":                      true,
+	"gpt-6.3-astra":                      true,
+	"hy4-flash":                          true,
+	"inkling-2-mini":                     true,
+	"kimi-k3.1-pro":                      true,
+	"mimo-v2.6-flash":                    true,
+	"mistral-5-flash":                    true,
+	"mistral-5-nano":                     true,
+	"qwen3.7-flash":                      true,
+	"qwen4-35b-a3b":                      true,
+}
+
+// IsFreePiVisionModel reports whether a free-pi seat accepts image input.
+func IsFreePiVisionModel(modelID string) bool {
+	id := strings.TrimSpace(modelID)
+	if idx := strings.LastIndex(id, "/"); idx != -1 {
+		id = id[idx+1:]
+	}
+	return freePiVisionModels[strings.ToLower(id)]
 }
 
 // IsFreePiFreeModel reports whether a free-pi seat is covered by the daily

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"axonrouter/proxy/internal/handlerutil"
@@ -265,13 +266,15 @@ func filterVercelFree(models []map[string]any) []suggestedModel {
 // handler already unwraps, and each row names its own access tier rather than
 // pricing: `free: true` or `access: "free_unlimited"` for a seat the daily
 // allowance covers, `access: "premium_only"` for one paid from credits. The
-// `section: "defense"` rows are the CLI's separate uncensored provider, which
-// this gateway does not register, so they stay out of the suggestion list.
+// `section: "defense"` and `section: "private"` rows are the CLI's separate
+// providers ("free-pi-defense" / "free-pi-private"), which this gateway does
+// not register, so they stay out of the suggestion list.
 func filterFreePiFree(models []map[string]any) []suggestedModel {
 	out := []suggestedModel{}
 	for _, m := range models {
 		id := getString(m, "id")
-		if id == "" || getString(m, "section") == "defense" {
+		section := getString(m, "section")
+		if id == "" || section == "defense" || section == "private" {
 			continue
 		}
 		access := getString(m, "access")
@@ -302,6 +305,34 @@ func contextLengthOf(m suggestedModel) int64 {
 		return 0
 	}
 	return *m.ContextLength
+}
+
+var (
+	suggestedModelsAllowOnce sync.Once
+	suggestedModelsAllowMap  map[string]struct{}
+	// allowSuggestedModelURL validates feedURL against the provider registry's
+	// declared ModelsFetcher URLs. Replaced only by tests serving local httptest feeds.
+	allowSuggestedModelURL = isAllowedSuggestedModelURL
+	// suggestedModelsClient reuses a pooled SSRF-safe transport across requests
+	// so private/loopback/link-local targets are blocked even after DNS resolution.
+	suggestedModelsClient = &http.Client{
+		Timeout:   15 * time.Second,
+		Transport: proxy.NewFallbackTransport(proxy.NewSafeTransport()),
+	}
+)
+
+func isAllowedSuggestedModelURL(rawURL string) bool {
+	suggestedModelsAllowOnce.Do(func() {
+		allowed := make(map[string]struct{}, len(providers.ProviderRegistry))
+		for _, meta := range providers.ProviderRegistry {
+			if meta.ModelsFetcher != nil && meta.ModelsFetcher.URL != "" {
+				allowed[strings.TrimSpace(meta.ModelsFetcher.URL)] = struct{}{}
+			}
+		}
+		suggestedModelsAllowMap = allowed
+	})
+	_, ok := suggestedModelsAllowMap[strings.TrimSpace(rawURL)]
+	return ok
 }
 
 // HandleSuggestedModels serves GET /api/providers/suggested-models?url=..&type=..,
@@ -338,11 +369,17 @@ func HandleSuggestedModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client := &http.Client{
-		Timeout:   15 * time.Second,
-		Transport: proxy.NewFallbackTransport(http.DefaultTransport),
+	if !allowSuggestedModelURL(feedURL) {
+		handlerutil.WriteJSONError(w, http.StatusForbidden, "URL is not an allowed provider catalog")
+		return
 	}
-	resp, err := client.Get(feedURL)
+
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, feedURL, nil)
+	if err != nil {
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"data": []suggestedModel{}})
+		return
+	}
+	resp, err := suggestedModelsClient.Do(req)
 	if err != nil {
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"data": []suggestedModel{}})
 		return

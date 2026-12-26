@@ -75,6 +75,54 @@ func TestClassifyFreePiVerdicts(t *testing.T) {
 			body:         `429: {"code":"queue_wait","retry_after_seconds":45,"message":"free-pi is near its daily budget"}`,
 			wantFallback: true, wantScoped: true, minCooldown: 46, maxCooldown: 46,
 		},
+		{
+			name:         "context_ceiling (0.6.45) is request-level",
+			status:       http.StatusBadRequest,
+			body:         `{"code":"context_ceiling","message":"this conversation is too large for Freepi's context limit"}`,
+			wantFallback: false, wantScoped: false, minCooldown: 0, maxCooldown: 0,
+		},
+		{
+			name:         "context_length_exceeded (0.6.45) is request-level",
+			status:       http.StatusBadRequest,
+			body:         `{"code":"context_length_exceeded","message":"context too long"}`,
+			wantFallback: false, wantScoped: false, minCooldown: 0, maxCooldown: 0,
+		},
+		{
+			name:         "image_input_disabled (0.6.45) is request-level",
+			status:       http.StatusBadRequest,
+			body:         `{"code":"image_input_disabled","message":"Image reading is temporarily turned off"}`,
+			wantFallback: false, wantScoped: false, minCooldown: 0, maxCooldown: 0,
+		},
+		{
+			name:         "cap_hit (0.6.45) parks the seat only",
+			status:       http.StatusTooManyRequests,
+			body:         `{"code":"cap_hit","message":"free cap hit"}`,
+			wantFallback: true, wantScoped: true, minCooldown: 600, maxCooldown: 600,
+		},
+		{
+			name:         "premium_required (0.6.45) parks the seat only",
+			status:       http.StatusPaymentRequired,
+			body:         `{"code":"premium_required","message":"needs premium credits"}`,
+			wantFallback: true, wantScoped: true, minCooldown: 1800, maxCooldown: 1800,
+		},
+		{
+			name:         "rate_limited (0.6.45) parks the seat only",
+			status:       http.StatusTooManyRequests,
+			body:         `{"code":"rate_limited","message":"too many requests"}`,
+			wantFallback: true, wantScoped: true, minCooldown: 60, maxCooldown: 60,
+		},
+		{
+			name:         "image_screen_unavailable (0.6.45) is request-level",
+			status:       http.StatusServiceUnavailable,
+			body:         `{"code":"image_screen_unavailable","message":"Image safety checking is offline"}`,
+			wantFallback: false, wantScoped: false, minCooldown: 0, maxCooldown: 0,
+		},
+		{
+			name:         "attribution_unavailable (0.6.45) parks briefly",
+			status:       http.StatusServiceUnavailable,
+			body:         `{"code":"attribution_unavailable","message":"temporarily unavailable"}`,
+			wantFallback: true, wantScoped: true, minCooldown: 60, maxCooldown: 60,
+		},
 	}
 
 	for _, tt := range tests {

@@ -29,11 +29,13 @@ func TestSuggestedModelsFreePiFree(t *testing.T) {
 				{"id":"deepseek-v4.1-flash","name":"DeepSeek V4.1 Flash · 🔥 Free Unlimited","display_name":"DeepSeek V4.1 Flash","free":true,"access":"free_unlimited"},
 				{"id":"solar-mini-4","name":"Solar Mini 4","display_name":"Solar Mini 4","free":false,"access":"free"},
 				{"id":"deepseek-v4-pro","name":"DeepSeek V4 Pro","display_name":"DeepSeek V4 Pro","free":false,"access":"premium_only"},
-				{"id":"abliterated-large-v2","name":"Abliterated Large V2","display_name":"Abliterated Large V2","free":false,"access":"premium_only","section":"defense"}
+				{"id":"abliterated-large-v2","name":"Abliterated Large V2","display_name":"Abliterated Large V2","free":false,"access":"premium_only","section":"defense"},
+				{"id":"private-free-seat","name":"Private Free Seat","display_name":"Private Free Seat","free":true,"access":"free_unlimited","section":"private"}
 			]
 		}`))
 	}))
 	defer feed.Close()
+	allowSuggestedModelsFeedForTest(t, feed.URL, feed.Client())
 
 	req := httptest.NewRequest(http.MethodGet,
 		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=freepi-free", nil)

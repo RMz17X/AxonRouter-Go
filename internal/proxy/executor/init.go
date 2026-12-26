@@ -115,6 +115,8 @@ func RegisterAll() {
 	Register("bluesminds", func() Executor { return ForwardOpenAI })
 	Register("devin-cli", func() Executor { return ForwardOpenAI })
 	Register("freebuff", func() Executor { return ForwardFreebuff })
+	Register("free-pi", func() Executor { return ForwardFreePi })
+	Register("fp", func() Executor { return ForwardFreePi })
 	// The Lebrel provider has two shapes. A bridge connection is
 	// OpenAI-compatible on /v1, so the plain OpenAI forwarder serves it.
 	// A native connection carries session accounts and the gateway speaks

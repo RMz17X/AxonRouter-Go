@@ -160,27 +160,36 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
 };
 
 const FREE_PI_MODELS: ProviderModel[] = [
-  // Allowance-covered seats (free / free_unlimited in GET /client-version).
-  { "id": "particle", "name": "Particle-1", "capabilities": ["reasoning"] },
-  { "id": "deepseek-v4.1-flash", "name": "DeepSeek V4.1 Flash", "capabilities": ["reasoning"] },
-  { "id": "glm-5.3-flash", "name": "GLM 5.3 Flash", "capabilities": ["reasoning"] },
+  // Free Unlimited (free: true, access: "free_unlimited" in GET /client-version).
+  { "id": "particle", "name": "Particle-1", "capabilities": ["reasoning", "vision"] },
+  { "id": "deepseek-v4.1-flash", "name": "DeepSeek V4.1 Flash", "capabilities": ["reasoning", "vision"] },
+  { "id": "glm-5.3-flash", "name": "GLM 5.3 Flash (limited capacity)", "capabilities": ["reasoning", "vision"] },
+  // Free Daily Allowance (access: "free").
   { "id": "gpt-oss-20b", "name": "GPT-OSS 20B", "capabilities": ["reasoning"] },
-  { "id": "hy4-flash", "name": "Hy4 Flash", "capabilities": ["reasoning"] },
-  { "id": "ling-3.0-flash", "name": "Ling 3.0 Flash", "capabilities": ["reasoning"] },
+  { "id": "hy4-flash", "name": "Hy4 Flash", "capabilities": ["reasoning", "vision"] },
   { "id": "ling-3.1-flash", "name": "Ling 3.1 Flash", "capabilities": ["reasoning"] },
-  { "id": "qwen3.7-flash", "name": "Qwen 3.7 Flash", "capabilities": ["reasoning"] },
+  { "id": "qwen3.7-flash", "name": "Qwen 3.7 Flash", "capabilities": ["reasoning", "vision"] },
   { "id": "solar-mini-4", "name": "Solar Mini 4", "capabilities": ["reasoning"] },
-  // Credit-priced seats (premium_only).
-  { "id": "deepseek-v4.1-flash-1017-ultrafast", "name": "DeepSeek V4.1 Flash 600tps", "capabilities": ["reasoning"] },
+  // Credit-priced seats (premium_only) and temporarily benched seats.
+  { "id": "amazon-ergo-1.0", "name": "Amazon Ergo", "capabilities": ["reasoning"] },
+  { "id": "claude-opus-5.6", "name": "Claude Opus 5.6", "capabilities": ["reasoning", "vision"] },
+  { "id": "claude-sonnet-5.6", "name": "Claude Sonnet 5.6", "capabilities": ["reasoning", "vision"] },
+  { "id": "deepseek-v4.1-flash-1017-ultrafast", "name": "DeepSeek V4.1 Flash 600tps", "capabilities": ["reasoning", "vision"] },
   { "id": "deepseek-v4-pro", "name": "DeepSeek V4 Pro", "capabilities": ["reasoning"] },
-  { "id": "gemini-4-carbon", "name": "Gemini 4 Carbon", "capabilities": ["reasoning"] },
-  { "id": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen", "capabilities": ["reasoning"] },
-  { "id": "gemini-4-neon", "name": "Gemini 4 Neon", "capabilities": ["reasoning"] },
-  { "id": "gpt-6.2-astra", "name": "GPT-6.2 Astra", "capabilities": ["reasoning"] },
-  { "id": "inkling-2-mini", "name": "Inkling 2 Mini", "capabilities": ["reasoning"] },
-  { "id": "kimi-k3.1-pro", "name": "Kimi K3.1 Pro", "capabilities": ["reasoning"] },
-  { "id": "mimo-v2.6-flash", "name": "MiMo V2.6 Flash (Xiaomi)", "capabilities": ["reasoning"] },
+  { "id": "gemini-4-carbon", "name": "Gemini 4 Carbon", "capabilities": ["reasoning", "vision"] },
+  { "id": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen", "capabilities": ["reasoning", "vision"] },
+  { "id": "gemini-4-neon", "name": "Gemini 4 Neon", "capabilities": ["reasoning", "vision"] },
+  { "id": "glm-5.4", "name": "GLM 5.4", "capabilities": ["reasoning", "vision"] },
+  { "id": "gpt-6.2-astra", "name": "GPT-6.2 Astra", "capabilities": ["reasoning", "vision"] },
+  { "id": "gpt-6.3-astra", "name": "GPT-6.3 Astra", "capabilities": ["reasoning", "vision"] },
+  { "id": "inkling-2-mini", "name": "Inkling 2 Mini", "capabilities": ["reasoning", "vision"] },
+  { "id": "kimi-k3.1-pro", "name": "Kimi K3.1 Pro", "capabilities": ["reasoning", "vision"] },
+  { "id": "ling-3.0-flash", "name": "Ling 3.0 Flash", "capabilities": ["reasoning"] },
+  { "id": "mimo-v2.6-flash", "name": "MiMo V2.6 Flash (Xiaomi)", "capabilities": ["reasoning", "vision"] },
+  { "id": "mistral-5-flash", "name": "Mistral 5 Flash", "capabilities": ["reasoning", "vision"] },
+  { "id": "mistral-5-nano", "name": "Mistral 5 Nano", "capabilities": ["reasoning", "vision"] },
   { "id": "qwen3.5-35b-darkbloom", "name": "Qwen3.5 35B (Darkbloom)", "capabilities": ["reasoning"] },
+  { "id": "qwen4-35b-a3b", "name": "Qwen 4 35B A3B", "capabilities": ["reasoning", "vision"] },
   { "id": "solar-pro-4", "name": "Solar Pro 4", "capabilities": ["reasoning"] },
   { "id": "ultra-ultra-fast-credits", "name": "Ultra Ultra Fast (credits)", "capabilities": ["reasoning"] }
 ];
