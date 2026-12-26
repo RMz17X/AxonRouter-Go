@@ -87,8 +87,18 @@ func fetchFreePiUsage(ctx context.Context, apiKey string) usageResult {
 
 	quotas := map[string]any{}
 	// Today's allowance: the CLI shows it as a percentage of cap_usd_today.
+	// Clamp used at 0 and widen cap when remaining exceeds cap (e.g. a top-up
+	// or mid-day cap adjustment) so the dashboard quota bar never goes negative.
 	if me.CapUSDToday > 0 {
-		quotas["Daily allowance"] = usageQuota(me.CapUSDToday-me.RemainingUSDToday, me.CapUSDToday, me.RefillAt)
+		capUSD := me.CapUSDToday
+		if me.RemainingUSDToday > capUSD {
+			capUSD = me.RemainingUSDToday
+		}
+		usedUSD := capUSD - me.RemainingUSDToday
+		if usedUSD < 0 {
+			usedUSD = 0
+		}
+		quotas["Daily allowance"] = usageQuota(usedUSD, capUSD, me.RefillAt)
 	}
 	// Credit wallets pay for the premium_only seats; they are balances, not
 	// rate limits, so they render as availability rows.

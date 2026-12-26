@@ -119,6 +119,23 @@ func TestPeekFirstStreamEvent_RefusesErrorEvent(t *testing.T) {
 	}
 }
 
+func TestPeekFirstStreamEvent_PreservesFreePiRefusalBody(t *testing.T) {
+	payload := `{"error":{"code":"model_at_capacity","message":"busy right now","type":"free_pi_error"},"retry_after_seconds":90}`
+	stream := "data: " + payload + "\n\n"
+
+	_, _, err := PeekFirstStreamEvent(context.Background(), strings.NewReader(stream), 0)
+	if err == nil {
+		t.Fatal("expected in-stream refusal frame to be refused")
+	}
+	var ue *UpstreamError
+	if !errors.As(err, &ue) {
+		t.Fatalf("expected *UpstreamError, got %T: %v", err, err)
+	}
+	if string(ue.Body) != payload {
+		t.Fatalf("UpstreamError.Body = %s, want raw payload %s", ue.Body, payload)
+	}
+}
+
 // TestPeekFirstStreamEvent_HonoursCancellation keeps a client that hung up
 // from buying the gateway a blocked read: the caller reports 499 and must be
 // able to tell cancellation apart from an unusable upstream.

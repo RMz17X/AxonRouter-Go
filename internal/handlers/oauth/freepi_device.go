@@ -180,7 +180,7 @@ func freepiPoll(ctx context.Context, code string, session map[string]any) (devic
 		if token := strVal(resp, "token"); token != "" {
 			// The session is spent: the next start must buy a new one.
 			forgetFreePiSession()
-			return freepiTokensFor(token), nil
+			return freepiTokensFor(ctx, token), nil
 		}
 		// {status:"pending", retry_after?} — honour the server's pacing the way
 		// the CLI's pollForToken raises waitSeconds from retry_after.
@@ -224,9 +224,9 @@ func freepiPoll(ctx context.Context, code string, session map[string]any) (devic
 // the CLI makes right after sign-in — and takes the account handle as the
 // connection identity, so a re-login updates the operator's existing row
 // instead of piling up credential-hash duplicates.
-func freepiTokensFor(token string) deviceTokens {
+func freepiTokensFor(parent context.Context, token string) deviceTokens {
 	t := deviceTokens{access: token}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	if me, status, err := getJSON(ctx, freePiAuthBase+"/me", map[string]string{
 		"Authorization": "Bearer " + token,

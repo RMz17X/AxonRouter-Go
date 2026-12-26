@@ -8,6 +8,20 @@ import (
 	"testing"
 )
 
+func allowSuggestedModelsFeedForTest(t *testing.T, feedURL string, client *http.Client) {
+	t.Helper()
+	prevAllow := allowSuggestedModelURL
+	prevClient := suggestedModelsClient
+	allowSuggestedModelURL = func(rawURL string) bool { return rawURL == feedURL }
+	if client != nil {
+		suggestedModelsClient = client
+	}
+	t.Cleanup(func() {
+		allowSuggestedModelURL = prevAllow
+		suggestedModelsClient = prevClient
+	})
+}
+
 // TestSuggestedModelsVercelFree covers the Vercel AI Gateway free-tier filter.
 // The feed is the real /v1/models shape, which differs from openrouter's in the
 // two fields this filter reads: the price keys are input/output rather than
@@ -30,6 +44,7 @@ func TestSuggestedModelsVercelFree(t *testing.T) {
 		]}`))
 	}))
 	defer feed.Close()
+	allowSuggestedModelsFeedForTest(t, feed.URL, feed.Client())
 
 	req := httptest.NewRequest(http.MethodGet,
 		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=vercel-free", nil)
@@ -87,6 +102,7 @@ func TestSuggestedModelsCommandCodeFree(t *testing.T) {
 		]}`))
 	}))
 	defer feed.Close()
+	allowSuggestedModelsFeedForTest(t, feed.URL, feed.Client())
 
 	req := httptest.NewRequest(http.MethodGet,
 		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=commandcode-free", nil)
@@ -131,6 +147,7 @@ func TestSuggestedModelsOpencodeFree(t *testing.T) {
 		]}`))
 	}))
 	defer feed.Close()
+	allowSuggestedModelsFeedForTest(t, feed.URL, feed.Client())
 
 	req := httptest.NewRequest(http.MethodGet,
 		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=opencode-free", nil)
@@ -167,6 +184,7 @@ func TestSuggestedModelsOpenRouterFree(t *testing.T) {
 		]}`))
 	}))
 	defer feed.Close()
+	allowSuggestedModelsFeedForTest(t, feed.URL, feed.Client())
 
 	req := httptest.NewRequest(http.MethodGet,
 		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=openrouter-free", nil)
@@ -199,11 +217,26 @@ func TestSuggestedModelsBadRequests(t *testing.T) {
 		}
 	}
 
-	// Unreachable feed → 200 with empty data (upstream parity). The type
-	// must be a live filter: mimo-free's was removed with that provider,
-	// and unknown types are the 400 case pinned above.
+	// Disallowed / SSRF URLs must be refused before any outbound dial.
+	for _, blocked := range []string{
+		"http://127.0.0.1:1/nope",
+		"http://169.254.169.254/latest/meta-data/",
+		"https://evil.example/models",
+	} {
+		req := httptest.NewRequest(http.MethodGet,
+			"/api/providers/suggested-models?url="+url.QueryEscape(blocked)+"&type=opencode-free", nil)
+		rec := httptest.NewRecorder()
+		HandleSuggestedModels(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("%s: expected 403, got %d", blocked, rec.Code)
+		}
+	}
+
+	// Unreachable allowlisted feed → 200 with empty data (upstream parity).
+	unreachable := "http://127.0.0.1:1/nope"
+	allowSuggestedModelsFeedForTest(t, unreachable, http.DefaultClient)
 	req := httptest.NewRequest(http.MethodGet,
-		"/api/providers/suggested-models?url=http://127.0.0.1:1/nope&type=opencode-free", nil)
+		"/api/providers/suggested-models?url="+url.QueryEscape(unreachable)+"&type=opencode-free", nil)
 	rec := httptest.NewRecorder()
 	HandleSuggestedModels(rec, req)
 	if rec.Code != http.StatusOK {
@@ -231,6 +264,7 @@ func TestSuggestedModelsNousFree(t *testing.T) {
 		]}`))
 	}))
 	defer feed.Close()
+	allowSuggestedModelsFeedForTest(t, feed.URL, feed.Client())
 
 	req := httptest.NewRequest(http.MethodGet,
 		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=nous-free", nil)

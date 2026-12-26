@@ -116,11 +116,12 @@ type sseCopier struct {
 	// (e.g. the reasoning-alias lift); nil slices relay verbatim.
 	patchers []func([]byte) []byte
 	// seenInbandError tracks a provider-injected error event swallowed from
-	// the relay. inbandCode/Msg hold the first one seen; the turn fails only
-	// when no completion preceded it (inbandFailure).
+	// the relay. inbandCode/Msg/Raw hold the first one seen; the turn fails
+	// only when no completion preceded it (inbandFailure).
 	seenInbandError bool
 	inbandCode      int
 	inbandMsg       string
+	inbandRaw       []byte
 }
 
 // feed observes a raw read, forwards complete lines, and holds back the
@@ -288,6 +289,12 @@ func (c *sseCopier) swallowInbandError(line []byte) bool {
 	if !c.seenInbandError {
 		c.seenInbandError = true
 		c.inbandCode, c.inbandMsg = code, msg
+		// Preserve the raw JSON refusal envelope (bounded to 64 KiB) so
+		// body-aware classifiers (e.g. free-pi's string error codes,
+		// retry_after_seconds, clears_at) see the real verdict on HTTP 200 SSE.
+		if raw := inbandPayload(line); len(raw) > 0 && len(raw) <= 64<<10 {
+			c.inbandRaw = append([]byte(nil), raw...)
+		}
 	}
 	return true
 }
@@ -298,6 +305,9 @@ func (c *sseCopier) swallowInbandError(line []byte) bool {
 // as successful as before.
 func (c *sseCopier) inbandFailure() error {
 	if c.seenInbandError && !c.hasTerminal {
+		if len(c.inbandRaw) > 0 {
+			return &UpstreamError{StatusCode: c.inbandCode, Body: c.inbandRaw}
+		}
 		return UpstreamFailure(c.inbandCode, c.inbandMsg)
 	}
 	return nil
@@ -317,7 +327,12 @@ func (c *sseCopier) writeErrorClose() error {
 	// Build the failure before marking the stream closed: inbandFailure only
 	// fires while no completion was recorded, and the flags below would
 	// disarm it.
-	failure := UpstreamFailure(c.inbandCode, c.inbandMsg)
+	var failure error
+	if len(c.inbandRaw) > 0 {
+		failure = &UpstreamError{StatusCode: c.inbandCode, Body: c.inbandRaw}
+	} else {
+		failure = UpstreamFailure(c.inbandCode, c.inbandMsg)
+	}
 	c.hasTerminal = true
 	c.hasDone = true
 	return failure

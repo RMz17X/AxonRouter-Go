@@ -205,12 +205,21 @@ func inbandErrorCarried(data []byte) bool {
 }
 
 // inbandEventError turns a provider error frame into the failure the fallback
-// layer retries on, preserving the provider's own status when it gave one.
+// layer retries on, preserving both the provider's own status and its original
+// JSON envelope so body-aware classifiers (e.g. free-pi's string error codes,
+// retry_after_seconds, clears_at) see the real refusal instead of a wrapped 502.
 func inbandEventError(ev SSEEvent) error {
+	trimmed := bytes.TrimSpace(ev.Data)
 	if code, msg, found := DetectInbandSSEError(append([]byte("data: "), ev.Data...)); found {
+		if len(trimmed) > 0 && trimmed[0] == '{' {
+			return &UpstreamError{StatusCode: code, Body: append([]byte(nil), trimmed...)}
+		}
 		return UpstreamFailure(code, msg)
 	}
-	if msg := strings.TrimSpace(string(ev.Data)); msg != "" {
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		return &UpstreamError{StatusCode: http.StatusBadGateway, Body: append([]byte(nil), trimmed...)}
+	}
+	if msg := strings.TrimSpace(string(trimmed)); msg != "" {
 		return UpstreamFailure(http.StatusBadGateway, InbandStreamErrorMessage+": "+msg)
 	}
 	return UpstreamFailure(http.StatusBadGateway, InbandStreamErrorMessage)
